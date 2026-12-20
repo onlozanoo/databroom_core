@@ -231,8 +231,9 @@ MESSAGES = {
         "Guardar el resultado como dataset con este nombre y dejar los datos sin cambios",
     "Minimum share of non-missing values (0 to 1)":
         "Proporción mínima de valores no faltantes (0 a 1)",
-    "Share of missing values from which a column counts as empty":
-        "Proporción de faltantes a partir de la cual una columna se considera vacía",
+    "Minimum share of filled values to keep a column (0.9: more than 10% missing removes it)":
+        "Proporción mínima de valores presentes para conservar una columna (0.9: con más de un 10 % de faltantes se "
+        "elimina)",
     "Remove the empty rows / columns":
         "Eliminar las filas / columnas vacías",
     "Remove accents":
@@ -576,8 +577,8 @@ MESSAGES = {
         "Para quitar filas en blanco o casi vacías de archivos exportados.",
     "Default threshold":
         "Umbral por defecto",
-    "Stricter":
-        "Más estricto",
+    "Keep if at least half is filled":
+        "Conservar si al menos la mitad tiene valor",
     "To control exactly which columns must be complete use handle_missing with strategy='drop_any' or 'drop_all'.":
         "Para controlar exactamente qué columnas deben estar completas usa handle_missing con strategy='drop_any' o 'drop_all'.",
     # remove_empty_cols

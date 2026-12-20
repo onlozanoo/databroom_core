@@ -521,7 +521,7 @@ def _render_column_operations():
                 t("Empty threshold"), 0.0, 1.0, 
                 value=st.session_state.get('clean_cols_threshold', 0.9), 
                 step=0.1,
-                help=t("Columns with more missing values will be removed"),
+                help=t("Minimum share of filled values to keep a column (0.9: more than 10% missing removes it)"),
                 key="col_threshold_slider"
             )
             st.session_state['no_snake_case_cols'] = st.checkbox(

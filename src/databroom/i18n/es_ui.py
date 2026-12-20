@@ -256,7 +256,9 @@ Carga un archivo de datos desde la barra lateral para empezar a limpiar tu DataF
     "Configure column cleaning options": "Configurar la limpieza de columnas",
     "Column Cleaning Configuration:": "Configuración de la limpieza de columnas:",
     "Empty threshold": "Umbral de vacío",
-    "Columns with more missing values will be removed": "Se eliminan las columnas con más valores faltantes",
+    "Minimum share of filled values to keep a column (0.9: more than 10% missing removes it)":
+        "Proporción mínima de valores presentes para conservar una columna (0.9: con más de un 10 % de faltantes se "
+        "elimina)",
     "Keep original column case": "Conservar mayúsculas y minúsculas",
     "Don't convert to snake_case": "No convertir a snake_case",
     "Keep accents in columns": "Conservar acentos en las columnas",

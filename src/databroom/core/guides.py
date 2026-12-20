@@ -276,13 +276,13 @@ GUIDES_LIST: List[Guide] = [
     Guide("remove_empty_rows", "Remove empty rows (original)",
           "Removes the rows with too many missing values, according to a threshold.",
           "To drop blank or almost empty rows from exported files.",
-          "text", [S("Default threshold", {}), S("Stricter", {"threshold": 0.5})],
+          "text", [S("Default threshold", {}), S("Keep if at least half is filled", {"threshold": 0.5})],
           tips=["To control exactly which columns must be complete use handle_missing with "
                 "strategy='drop_any' or 'drop_all'."]),
     Guide("remove_empty_cols", "Remove empty columns (original)",
           "Removes the columns with too many missing values, according to a threshold.",
           "To discard columns without information.",
-          "text", [S("Default threshold", {}), S("Stricter", {"threshold": 0.5})]),
+          "text", [S("Default threshold", {}), S("Keep if at least half is filled", {"threshold": 0.5})]),
     Guide("edit_cells", "Edit cells by hand",
           "Writes new values in individual cells. Each change remembers the row position, the column and the value "
           "it replaces; if the cell no longer holds that value when the step runs again, the step stops instead of "
@@ -667,7 +667,7 @@ COMMON_PARAM_HELP = {
     "order_by": "Order of the rows within each group",
     "output": "Store the result as a dataset with this name and leave the data unchanged",
     "threshold": "Minimum share of non-missing values (0 to 1)",
-    "empty_threshold": "Share of missing values from which a column counts as empty",
+    "empty_threshold": "Minimum share of filled values to keep a column (0.9: more than 10% missing removes it)",
     "remove_empty": "Remove the empty rows / columns",
     "remove_accents": "Remove accents",
     "snake_case": "Convert to snake_case",

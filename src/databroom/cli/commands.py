@@ -135,7 +135,7 @@ def clean_command(
 
     # PARAMETERS
     empty_threshold: Annotated[float, typer.Option("--empty-threshold",
-                                                  help=r"[bold blue]\[PARAMS][/bold blue] Threshold for removing empty columns/rows (0.9 = 90% missing) [dim]default: 0.9[/dim]")] = 0.9,
+                                                  help=r"[bold blue]\[PARAMS][/bold blue] Minimum share of filled values to keep a column (--clean-columns) or a row (--remove-empty-rows): with 0.9, more than 10% missing removes it [dim]default: 0.9[/dim]")] = 0.9,
     remove_empty_cols_threshold: Annotated[float, typer.Option("--remove-empty-cols-threshold",
                                                               help=r"[bold yellow]\[LEGACY PARAMS][/bold yellow] Legacy parameter (use --empty-threshold instead)")] = 0.9,
     promote_headers_row_index: Annotated[int, typer.Option("--promote-headers-row-index",
@@ -271,7 +271,8 @@ def clean_command(
 
         # Apply legacy operations
         applier = OperationApplier(janitor, verbose=verbose)
-        operations_applied = applier.apply_operations(operation_flags, operation_params)
+        if any(operation_flags.values()) or not steps:  # with only --step there is nothing to report missing
+            operations_applied = applier.apply_operations(operation_flags, operation_params)
 
     if steps:
         if verbose:
