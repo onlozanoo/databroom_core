@@ -667,7 +667,7 @@ COMMON_PARAM_HELP = {
     "order_by": "Order of the rows within each group",
     "output": "Store the result as a dataset with this name and leave the data unchanged",
     "threshold": "Minimum share of non-missing values (0 to 1)",
-    "empty_threshold": "Minimum share of filled values to keep a column (0.9: more than 10% missing removes it)",
+    "empty_threshold": "Minimum share of filled values to keep a column or a row (0.9: more than 10% missing removes it)",
     "remove_empty": "Remove the empty rows / columns",
     "remove_accents": "Remove accents",
     "snake_case": "Convert to snake_case",

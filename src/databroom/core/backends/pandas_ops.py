@@ -42,11 +42,12 @@ def clean_rows(df: pd.DataFrame,
                remove_empty: bool = True,
                clean_text: bool = True,
                remove_accents: bool = True,
-               snakecase: bool = True) -> pd.DataFrame:
+               snakecase: bool = True,
+               empty_threshold: float = 0.9) -> pd.DataFrame:
     """Remove empty rows and clean text values."""
     result_df = copy_df(df)
     if remove_empty:
-        result_df = remove_empty_rows(result_df)
+        result_df = remove_empty_rows(result_df, threshold=empty_threshold)
     if clean_text:
         result_df = result_df.map(
             lambda val: clean_text_value(val, remove_accents=remove_accents, snakecase=snakecase)

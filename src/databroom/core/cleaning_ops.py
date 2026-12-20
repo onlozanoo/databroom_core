@@ -65,13 +65,15 @@ def clean_rows(df,
                remove_empty: bool = True,
                clean_text: bool = True,
                remove_accents: bool = True,
-               snakecase: bool = True):
+               snakecase: bool = True,
+               empty_threshold: float = 0.9):
     """Comprehensive row cleaning with all operations enabled by default."""
     return _impl(df).clean_rows(df,
                                 remove_empty=remove_empty,
                                 clean_text=clean_text,
                                 remove_accents=remove_accents,
-                                snakecase=snakecase)
+                                snakecase=snakecase,
+                                empty_threshold=empty_threshold)
 
 
 def rename_column(df, old: str, new: str):
@@ -134,9 +136,9 @@ def remove_n_rows(df, n: int, last: bool = False):
 # Composite and legacy operations (engine-agnostic compositions)
 # ---------------------------------------------------------------------------
 
-def clean_all(df):
+def clean_all(df, empty_threshold: float = 0.9):
     """Ultimate cleaning function - applies both column and row cleaning with all defaults."""
-    return clean_rows(clean_columns(df))
+    return clean_rows(clean_columns(df, empty_threshold=empty_threshold), empty_threshold=empty_threshold)
 
 
 def standardize_column_names(df):

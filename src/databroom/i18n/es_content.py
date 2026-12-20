@@ -231,9 +231,9 @@ MESSAGES = {
         "Guardar el resultado como dataset con este nombre y dejar los datos sin cambios",
     "Minimum share of non-missing values (0 to 1)":
         "Proporción mínima de valores no faltantes (0 a 1)",
-    "Minimum share of filled values to keep a column (0.9: more than 10% missing removes it)":
-        "Proporción mínima de valores presentes para conservar una columna (0.9: con más de un 10 % de faltantes se "
-        "elimina)",
+    "Minimum share of filled values to keep a column or a row (0.9: more than 10% missing removes it)":
+        "Proporción mínima de valores presentes para conservar una columna o una fila (0.9: con más de un 10 % de "
+        "faltantes se elimina)",
     "Remove the empty rows / columns":
         "Eliminar las filas / columnas vacías",
     "Remove accents":

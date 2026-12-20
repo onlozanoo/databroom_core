@@ -136,9 +136,9 @@ def clean_command(
 
     # PARAMETERS
     empty_threshold: Annotated[float, typer.Option("--empty-threshold",
-                                                  help=r"[bold blue]\[PARAMS][/bold blue] Minimum share of filled values to keep a column (--clean-columns) or a row (--remove-empty-rows): with 0.9, more than 10% missing removes it [dim]default: 0.9[/dim]")] = 0.9,
-    remove_empty_cols_threshold: Annotated[float, typer.Option("--remove-empty-cols-threshold",
-                                                              help=r"[bold yellow]\[LEGACY PARAMS][/bold yellow] Legacy parameter (use --empty-threshold instead)")] = 0.9,
+                                                  help=r"[bold blue]\[PARAMS][/bold blue] Minimum share of filled values to keep a column or a row (--clean-*, --remove-empty-*): with 0.9, more than 10% missing removes it [dim]default: 0.9[/dim]")] = 0.9,
+    remove_empty_cols_threshold: Annotated[Optional[float], typer.Option("--remove-empty-cols-threshold",
+                                                              help=r"[bold yellow]\[LEGACY PARAMS][/bold yellow] Legacy parameter (use --empty-threshold instead)")] = None,
     promote_headers_row_index: Annotated[int, typer.Option("--promote-headers-row-index",
                                                           help=r"[bold blue]\[PARAMS][/bold blue] Row index to promote as headers (0=first row) [dim]default: 0[/dim]")] = 0,
     promote_headers_drop_row: Annotated[bool, typer.Option("--promote-headers-drop-row/--promote-headers-keep-row",
@@ -217,7 +217,7 @@ def clean_command(
 
         # Apply smart operations
         if clean_all:
-            janitor.clean_all()
+            janitor.clean_all(empty_threshold=empty_threshold)
         else:
             if clean_columns:
                 janitor.clean_columns(
@@ -231,7 +231,8 @@ def clean_command(
                     remove_empty=not no_remove_empty_rows,
                     clean_text=not no_clean_text,
                     remove_accents=not no_remove_accents_vals,
-                    snakecase=not no_snakecase
+                    snakecase=not no_snakecase,
+                    empty_threshold=empty_threshold
                 )
 
         operations_applied = True

@@ -164,10 +164,11 @@ def _maybe_list(value):
 def _legacy_lowering(name: str, p: Dict[str, Any]) -> Optional[List[Tuple[str, Dict[str, Any]]]]:
     """Expansion of the original composite operations (mirrors cleaning_ops)."""
     if name == "clean_all":
-        return [("clean_columns", {"remove_empty": True, "empty_threshold": 0.9,
+        threshold = p.get("empty_threshold", 0.9)
+        return [("clean_columns", {"remove_empty": True, "empty_threshold": threshold,
                                    "snake_case": True, "remove_accents": True}),
                 ("clean_rows", {"remove_empty": True, "clean_text": True,
-                                "remove_accents": True, "snakecase": True})]
+                                "remove_accents": True, "snakecase": True, "empty_threshold": threshold})]
     if name == "standardize_column_names":
         return [("clean_columns", {"remove_empty": False, "empty_threshold": 0.9,
                                    "snake_case": True, "remove_accents": False})]
@@ -198,7 +199,7 @@ def _legacy_lowering(name: str, p: Dict[str, Any]) -> Optional[List[Tuple[str, D
     if name == "clean_rows":
         steps = []
         if p.get("remove_empty", True):
-            steps.append(("remove_empty_rows", {"threshold": 0.9}))
+            steps.append(("remove_empty_rows", {"threshold": p.get("empty_threshold", 0.9)}))
         if p.get("clean_text", True) and (p.get("remove_accents", True) or p.get("snakecase", True)):
             steps.append(("_clean_text_values", {"remove_accents": p.get("remove_accents", True),
                                                  "snakecase": p.get("snakecase", True),

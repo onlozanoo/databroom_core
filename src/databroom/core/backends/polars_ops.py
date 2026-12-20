@@ -72,11 +72,12 @@ def clean_rows(df: pl.DataFrame,
                remove_empty: bool = True,
                clean_text: bool = True,
                remove_accents: bool = True,
-               snakecase: bool = True) -> pl.DataFrame:
+               snakecase: bool = True,
+               empty_threshold: float = 0.9) -> pl.DataFrame:
     """Remove empty rows and clean text values."""
     result_df = df.clone()
     if remove_empty:
-        result_df = remove_empty_rows(result_df)
+        result_df = remove_empty_rows(result_df, threshold=empty_threshold)
     if clean_text and (remove_accents or snakecase):
         exprs = []
         for name, dtype in result_df.schema.items():

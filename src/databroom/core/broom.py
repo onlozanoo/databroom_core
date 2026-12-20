@@ -2,7 +2,7 @@
 
 import warnings
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 import inspect
 
@@ -15,6 +15,12 @@ from databroom.core.file_io import DatabroomFallbackWarning, LoadReport
 from databroom.core.pipeline import CleaningPipeline
 
 _LOADER_ERROR_LABELS = {"csv": "CSV", "excel": "Excel", "json": "JSON", "parquet": "Parquet", "pickle": "pickle"}
+
+
+def _given_threshold(value: float) -> Dict[str, Any]:
+    """``empty_threshold`` is recorded only when it is not the default: pipelines without it still run in versions of
+    Databroom whose clean_rows and clean_all do not have it."""
+    return {} if value == 0.9 else {"empty_threshold": value}
 
 
 class Broom:
@@ -397,21 +403,22 @@ class Broom:
         debug_log("clean_columns operation completed", "BROOM")
         return self
     
-    def clean_rows(self, remove_empty=True, clean_text=True, remove_accents=True, snakecase=True):
+    def clean_rows(self, remove_empty=True, clean_text=True, remove_accents=True, snakecase=True, empty_threshold=0.9):
         """Comprehensive row cleaning with all operations enabled by default."""
         debug_log(f"Broom.clean_rows called with params: remove_empty={remove_empty}, clean_text={clean_text}, remove_accents={remove_accents}, snakecase={snakecase}", "BROOM")
         self.pipeline.execute_operation('clean_rows',
                                        remove_empty=remove_empty,
                                        clean_text=clean_text,
                                        remove_accents=remove_accents,
-                                       snakecase=snakecase)
+                                       snakecase=snakecase,
+                                       **_given_threshold(empty_threshold))
         debug_log("clean_rows operation completed", "BROOM")
         return self
     
-    def clean_all(self):
+    def clean_all(self, empty_threshold=0.9):
         """Ultimate cleaning function - applies both column and row cleaning with all defaults."""
         debug_log("Broom.clean_all called", "BROOM")
-        self.pipeline.execute_operation('clean_all')
+        self.pipeline.execute_operation('clean_all', **_given_threshold(empty_threshold))
         debug_log("clean_all operation completed", "BROOM")
         return self
 

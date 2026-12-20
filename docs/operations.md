@@ -95,6 +95,10 @@ databroom clean data.csv --step 'select_columns={"dtypes": ["numeric"], "mode": 
 
 Ultimate cleaning function - applies both column and row cleaning with all defaults.
 
+| Parameter | Kind | Default | Description |
+|---|---|---|---|
+| `empty_threshold` | float | `0.9` |  |
+
 ### clean_rows
 
 *original · transform*
@@ -107,6 +111,7 @@ Comprehensive row cleaning with all operations enabled by default.
 | `clean_text` | bool | `true` |  |
 | `remove_accents` | bool | `true` |  |
 | `snakecase` | bool | `true` |  |
+| `empty_threshold` | float | `0.9` |  |
 
 ### drop_duplicates
 
