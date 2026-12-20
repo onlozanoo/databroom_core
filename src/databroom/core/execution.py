@@ -323,7 +323,7 @@ def preview_step(data, function: str, args: Iterable[Any] = (), kwargs: Optional
         step=clean_step(record),
         total_rows=total_rows,
         sample_rows=eng.shape(sample)[0],
-        row_local=spec.row_local,
+        row_local=spec.is_row_local(record.get("kwargs")),
         output=output,
     )
 

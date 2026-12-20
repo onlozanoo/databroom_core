@@ -7,9 +7,10 @@ back, and the named datasets used by multi-table operations.
 
 import os
 from collections import Counter
+from contextlib import nullcontext
 
 from databroom.core import cleaning_ops  # noqa: F401  (registers every operation)
-from databroom.core import registry
+from databroom.core import custom, registry
 from databroom.core.datasets import DatasetRegistry
 from databroom.core.debug_logger import debug_log
 from databroom.core.engine import copy_df, detect_backend
@@ -22,7 +23,7 @@ from databroom.core.pipeline_io import (
     save_pipeline,
 )
 
-# Every registered operation (original cleaning operations + catalog operations)
+# Every operation of the catalog (original cleaning operations + catalog operations)
 available_functions = registry.names()
 
 
@@ -127,7 +128,8 @@ class CleaningPipeline:
         which are always kept; columns shared by several states count once. Over
         the limit the oldest states are released. Going back to one of them runs
         its steps again from the closest earlier state, so the DataFrame given
-        by ``get_df()`` must not be changed in place.
+        by ``get_df()`` must not be changed in place. The result of a user's own
+        function is never released: running it again could give another one.
         """
         if max_bytes is not None and (isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 0):
             raise ValueError("the limit must be a whole number of bytes, 0 or more, or None")
@@ -150,8 +152,8 @@ class CleaningPipeline:
         for i, blocks in extra.items():  # oldest first
             if total <= self.state_limit:
                 break
-            if not blocks:
-                continue  # it takes no memory of its own
+            if not blocks or self.history_list[i - 1]["function"] == custom.OPERATION:
+                continue  # it takes no memory of its own, or it is the result of a user's function
             self.df_snapshots[i] = self._buffers[i] = None
             for key, size in blocks.items():
                 uses[key] -= 1
@@ -231,7 +233,10 @@ class CleaningPipeline:
             output = call.pop("output", None)
             if spec.resolve is not None:
                 extra["resolved"] = spec.resolve(before, **call)
-            result = spec.impl(before, **call)
+            if spec.recorded is not None:
+                result, extra["resolved"] = spec.recorded(before, **call)
+            else:
+                result = spec.impl(before, **call)
             if output:
                 self.datasets.add(output, result, derived=True, step=len(self.history_list))
                 extra["output"] = {"name": output, "shape": result.shape}
@@ -297,7 +302,7 @@ class CleaningPipeline:
         """Load a pipeline file as a full v2 document (steps + datasets)."""
         return load_pipeline_document(path)
 
-    def run_pipeline(self, path=None, loaded_history=False):
+    def run_pipeline(self, path=None, loaded_history=False, trust_code=False):
         """
         Re-run a pipeline from the original DataFrame.
 
@@ -305,6 +310,10 @@ class CleaningPipeline:
             path: pipeline JSON file (used when ``loaded_history`` is not given;
                 relative dataset paths are resolved from its folder).
             loaded_history: steps (v1 list) or a v2 document already loaded.
+            trust_code: allow the users' own Python functions the pipeline
+                carries and run them in this process. Without it, such a
+                pipeline raises ``custom.CodeNotAllowedError`` before anything
+                runs (unless the caller allowed them with ``custom.use_runner``).
         """
         base_dir = None
         if loaded_history is False or loaded_history is None:
@@ -318,10 +327,14 @@ class CleaningPipeline:
                 base_dir = os.path.dirname(os.path.abspath(path))
 
         steps = document["steps"]
+        own = custom.code_in_steps(steps)
+        if own and not trust_code and not custom.allowed():
+            raise custom.CodeNotAllowedError("', '".join(code["name"] for code in own), own[0]["source"])
         debug_log(f"Running pipeline with {len(steps)} steps", "PIPELINE")
         self._ensure_datasets(document.get("datasets"), base_dir=base_dir, engine=detect_backend(self.df_original))
 
         self.restore()
-        for record in steps:
-            self.execute_operation(record["function"], *record.get("args", []), **record.get("kwargs", {}))
+        with custom.trusted() if own and trust_code else nullcontext():
+            for record in steps:
+                self.execute_operation(record["function"], *record.get("args", []), **record.get("kwargs", {}))
         debug_log(f"Pipeline reconstructed - shape: {self.df.shape}", "PIPELINE")

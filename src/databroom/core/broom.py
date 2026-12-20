@@ -6,6 +6,7 @@ from typing import Optional
 
 import inspect
 
+from databroom.core import custom
 from databroom.core import engine as eng
 from databroom.core import file_io
 from databroom.core import registry
@@ -231,9 +232,15 @@ class Broom:
         """Load a pipeline file as a full v2 document (steps + dataset sources)."""
         return self.pipeline.load_pipeline_document(path)
 
-    def run_pipeline(self, loaded_history=False, path: str = "pipeline.json"):
-        """Re-run a saved pipeline (file path, steps list or v2 document) from the original data."""
-        self.pipeline.run_pipeline(path=path, loaded_history=loaded_history)
+    def run_pipeline(self, loaded_history=False, path: str = "pipeline.json", trust_code: bool = False):
+        """
+        Re-run a saved pipeline (file path, steps list or v2 document) from the original data.
+
+        A pipeline can carry Python functions written by a user, which can do
+        anything you can do: pass trust_code=True only after reviewing them
+        (``databroom.core.custom.code_in_steps`` lists them).
+        """
+        self.pipeline.run_pipeline(path=path, loaded_history=loaded_history, trust_code=trust_code)
         return self
 
     # ------------------------------------------------------------------
@@ -245,6 +252,24 @@ class Broom:
         debug_log(f"Broom.apply {operation_name} args={args} params={params}", "BROOM")
         self.pipeline.execute_operation(operation_name, *args, **params)
         return self
+
+    def apply_function(self, function, /, **params):
+        """
+        Run your own function as a step: ``broom.apply_function(clean_phone, column="phone")``.
+
+        ``function`` is a function object, the path of a ``.py`` file or the
+        text of one. It receives the table and returns it, and the type of its
+        first parameter says the engine it is written for
+        (``def clean_phone(df: pd.DataFrame, column: Column)``). The step keeps
+        the function's code, so the pipeline can be saved and translated to
+        Python; see :mod:`databroom.core.custom`.
+
+        The code runs in this process: use it with functions you wrote or reviewed.
+        """
+        source, name = custom.as_source(function)
+        definition = custom.read_definition(source, name)
+        with custom.trusted():
+            return self.apply(custom.OPERATION, name=definition.name, source=definition.source, params=params)
 
     def add_dataset(self, alias: str, source, **read_options):
         """

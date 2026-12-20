@@ -3,6 +3,7 @@
 import typer
 from typing import Optional, Dict, Any, Annotated, List
 from rich.console import Console
+from databroom.core import custom
 from .config import CLEANING_OPERATIONS, MESSAGES
 from .operations import OperationApplier, parse_operation_flags_and_params
 from .utils import (
@@ -379,6 +380,8 @@ def run_command(
                                                         help=r"[bold green]\[CATALOG][/bold green] Named dataset used by the pipeline, repeatable: [cyan]alias=path[/cyan] (overrides the path saved in the pipeline)")] = None,
     trust_pickle: Annotated[bool, typer.Option("--trust-pickle",
                                               help=r"[bold red]\[SECURITY][/bold red] Allow reading .pkl files (only for files you trust)")] = False,
+    trust_code: Annotated[bool, typer.Option("--trust-code",
+                                            help=r"[bold red]\[SECURITY][/bold red] Run the Python functions written by a user that the pipeline carries (only after reviewing them: they can do anything you can do)")] = False,
 ):
     """
     [bold]Run a saved cleaning pipeline on DataFrame and generate executable code.[/bold]
@@ -447,9 +450,22 @@ def run_command(
         if verbose:
             console.print(f"Loaded pipeline with {len(loaded_history)} operations")
             console.print("Executing pipeline operations...")
-        janitor.run_pipeline(path=pipeline_file)
+        own_code = custom.code_in_steps(loaded_history)
+        if own_code and not trust_code:
+            console.print("This pipeline runs Python code written by a user, which can do anything you can do:",
+                          style="yellow")
+            for code in own_code:
+                steps = ", ".join(str(index + 1) for index in code["steps"])
+                console.print(f"  {code['name']} (step {steps}, {len(code['source'].splitlines())} lines, "
+                              f"SHA-256 {code['sha256'][:12]})", markup=False, highlight=False)
+            console.print(f"Review it in {pipeline_file} and, if you trust it, run the command again with --trust-code",
+                          style="yellow", markup=False)
+            raise typer.Exit(1)
+        janitor.run_pipeline(path=pipeline_file, trust_code=trust_code)
         operations_applied = len(loaded_history) > 0
 
+    except typer.Exit:
+        raise
     except Exception as e:
         console.print(f"Error executing pipeline: {e}", style="red")
         raise typer.Exit(1)

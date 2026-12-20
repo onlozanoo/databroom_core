@@ -169,6 +169,20 @@ class OperationSpec:
     # rows (sorting, duplicates, aggregates, windows, data-dependent thresholds...), so a
     # preview on a sample is only approximate.
     row_local: bool = False
+    # Internal: not part of the catalog (lists, forms and API methods skip it). Its definition travels in
+    # the step (users' own functions and macros)
+    internal: bool = False
+    # Checks between parameters: prepare(df, params) -> params as they are recorded
+    prepare: Optional[Callable[[Any, Dict[str, Any]], Dict[str, Any]]] = None
+    # Runs the operation and says how it went: recorded(df, **params) -> (result, details). The
+    # details are kept in the history as "resolved"; used instead of ``impl`` the first time
+    recorded: Optional[Callable[..., Tuple[Any, Dict[str, Any]]]] = None
+    # When being row-local depends on the parameters: row_local_for(params) -> bool
+    row_local_for: Optional[Callable[[Dict[str, Any]], bool]] = None
+
+    def is_row_local(self, params: Optional[Dict[str, Any]] = None) -> bool:
+        """``row_local`` of the operation with these (already checked) parameters."""
+        return self.row_local if self.row_local_for is None else self.row_local_for(dict(params or {}))
 
     @property
     def is_preset(self) -> bool:
@@ -249,6 +263,8 @@ class OperationSpec:
                     raise OperationError(f"Missing required parameter '{p.name}' for {self.name}")
                 continue
             normalized[p.name] = _normalize_value(self.name, p, bound[p.name], columns, datasets)
+        if self.prepare is not None:
+            normalized = self.prepare(df, normalized)
         _ensure_serializable(self.name, normalized)
         return normalized
 
@@ -475,11 +491,12 @@ def exists(name: str) -> bool:
 
 
 def names() -> List[str]:
-    return list(_REGISTRY)
+    """Names of the catalog's operations (without the internal ones, see ``OperationSpec.internal``)."""
+    return [name for name, spec in _REGISTRY.items() if not spec.internal]
 
 
 def all_operations(category: Optional[str] = None, include_legacy: bool = True) -> List[OperationSpec]:
-    specs = list(_REGISTRY.values())
+    specs = [s for s in _REGISTRY.values() if not s.internal]
     if category:
         specs = [s for s in specs if s.category == category]
     if not include_legacy:
@@ -543,7 +560,7 @@ def operation(name: Optional[str] = None, *, category: str, params: Sequence[Par
               kind: str = TRANSFORM, summary: Optional[str] = None,
               order_sensitive: bool = False, supports_output: bool = False,
               expand=None, example: Optional[Dict[str, Any]] = None, resolve=None, dataset_refs=None,
-              row_local: bool = False):
+              row_local: bool = False, internal: bool = False, prepare=None, recorded=None, row_local_for=None):
     """
     Register a new operation.
 
@@ -594,6 +611,10 @@ def operation(name: Optional[str] = None, *, category: str, params: Sequence[Par
             resolve=resolve,
             dataset_refs=dataset_refs,
             row_local=row_local,
+            internal=internal,
+            prepare=prepare,
+            recorded=recorded,
+            row_local_for=row_local_for,
         )
         register(spec)
         return public
