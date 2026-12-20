@@ -158,6 +158,27 @@ run_steps(broom, pasos, datasets={"clientes": info})               # registra lo
   registrados siguen disponibles tras `step_back`, y `check_steps` / `preview_step` los usan.
 - El código generado lee el snapshot como cualquier otra fuente Parquet; no repite la comprobación del hash.
 
+## Perfil de los datos (0.9.1)
+
+`databroom.core.profiling.profile_data(datos, top=5)` resume un `Broom` o un DataFrame sin cambiarlo. Lee
+**todas** las filas (nunca una muestra) y da lo mismo con pandas y con polars:
+
+```python
+from databroom.core.profiling import profile_data
+
+perfil = profile_data(broom)      # DataProfile
+perfil.rows, perfil.duplicate_rows, perfil.missing_percent, perfil.memory_bytes
+for columna in perfil.columns:    # ColumnProfile
+    print(columna.name, columna.dtype, columna.category, columna.missing, columna.unique)
+perfil.to_dict()                  # valores JSON, para interfaces
+```
+
+- Números: `min`, `max` y `mean`. Fechas: `min` y `max` en texto ISO. El resto: `top`, los valores más
+  frecuentes con su número de apariciones (a igual número, el que aparece primero).
+- Nulo y NaN cuentan como faltantes; `unique` no los incluye. Una fila es duplicada si es igual a una anterior.
+- `unique` y `duplicate_rows` son `None` si los valores no se pueden comparar (listas, por ejemplo).
+- Distribuciones, correlaciones y valores atípicos quedan fuera.
+
 ## Seguridad
 
 - Las expresiones nunca se evalúan con `eval` / `exec`.
