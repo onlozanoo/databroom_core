@@ -1,56 +1,67 @@
-# 🧹 Databroom
-
-*A powerful DataFrame cleaning tool with **Command Line Interface**, **Interactive GUI**, and **Programmatic API** - automatically generates reproducible **Python/pandas**, **R/tidyverse** code, and **CLI** Commands*
-
-[![PyPI version](https://badge.fury.io/py/databroom.svg)](https://pypi.org/project/databroom/)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
-[![MIT License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-
-🌐 [**Try the Demo App**](https://databroom.streamlit.app/) – Interactive GUI in the browser, no install needed.
-
-<p align='center'>
-<img width="612" height="612" alt="Image" src="https://github.com/user-attachments/assets/33b7c8fe-4aee-4459-ab68-61ff4004ac98" />
+<p align="center">
+  <img src="assets/logo.svg" width="96" height="96" alt="Databroom logo">
 </p>
+
+<h1 align="center">Databroom</h1>
+
+<p align="center">
+  <em>Clean DataFrames from the <strong>command line</strong>, from <strong>Python</strong> or from a <strong>visual interface</strong>,<br>
+  and get reproducible <strong>Python</strong>, <strong>R</strong> and <strong>SQL Server</strong> code for every step.</em>
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/databroom/"><img src="https://badge.fury.io/py/databroom.svg" alt="PyPI version"></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.8+-blue.svg" alt="Python 3.8+"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License"></a>
+</p>
+
+> **Two parallel projects.** This repository is **Databroom Core**: the engine, the Python API, the command line and
+> the code generators. If you prefer a visual workspace with projects, a full table and editable steps, use
+> **[Databroom GUI](https://github.com/onlozanoo/databroom_gui)**, built on top of this package. Each has its own
+> repository, versions and PyPI package; see [The Databroom projects](#-the-databroom-projects).
+
+🌐 [**Try the demo app**](https://databroom.streamlit.app/): the built-in Streamlit interface in your browser, no install needed.
 
 ## 📑 Table of Contents
 
-- [🧹 Databroom](#-databroom)
-  - [📑 Table of Contents](#-table-of-contents)
-  - [🆚 Why Databroom?](#-why-databroom)
-    - [**The Problem: Manual Data Cleaning is Tedious**](#the-problem-manual-data-cleaning-is-tedious)
-    - [**The Benefits**](#the-benefits)
-    - [**When to Use Databroom**](#when-to-use-databroom)
-  - [🚀 Quick Start](#-quick-start)
-    - [Installation](#installation)
-    - [Command Line Interface (Primary Interface)](#command-line-interface-primary-interface)
-    - [Interactive GUI](#interactive-gui)
-    - [GUI Screenshots](#gui-screenshots)
-    - [Programmatic API](#programmatic-api)
-  - [✨ Features](#-features)
-    - [**🖥️ Command Line Interface**](#️-command-line-interface)
-    - [**🎨 Interactive GUI**](#-interactive-gui)
-    - [**⚙️ Programmatic API**](#️-programmatic-api)
-    - [**🔄 Code Generation**](#-code-generation)
-  - [🧰 Available Cleaning Operations](#-available-cleaning-operations)
-    - [CLI Parameters](#cli-parameters)
-  - [📊 Example Workflows](#-example-workflows)
-    - [**Data Science Pipeline**](#data-science-pipeline)
-    - [**R/Tidyverse Workflow**](#rtidyverse-workflow)
-    - [**Batch Processing Setup**](#batch-processing-setup)
-  - [🏗️ Architecture](#️-architecture)
-  - [🛠️ Development](#️-development)
-    - [Local Development](#local-development)
-    - [Testing](#testing)
-    - [Code Quality](#code-quality)
-  - [📈 Project Status](#-project-status)
-  - [🤝 Contributing](#-contributing)
-    - [**Ways to Contribute**](#ways-to-contribute)
-  - [📄 License](#-license)
-  - [🔗 Links](#-links)
+- [🧭 The Databroom projects](#-the-databroom-projects)
+- [🆚 Why Databroom?](#-why-databroom)
+- [🚀 Quick Start](#-quick-start)
+  - [Installation](#installation)
+  - [Command Line Interface](#command-line-interface)
+  - [Programmatic API](#programmatic-api)
+  - [Visual interfaces](#visual-interfaces)
+- [✨ Features](#-features)
+- [🧰 Available Operations](#-available-operations)
+  - [Original cleaning operations](#original-cleaning-operations)
+  - [CLI Parameters](#cli-parameters)
+- [📊 Example Workflows](#-example-workflows)
+- [🏗️ Architecture](#️-architecture)
+- [🛠️ Development](#️-development)
+- [📈 Project Status](#-project-status)
+- [🤝 Contributing](#-contributing)
+- [📄 License](#-license)
+- [🔗 Links](#-links)
 
 ---
 
-## 🆚 Why Databroom? 
+## 🧭 The Databroom projects
+
+| | Databroom Core (this repository) | [Databroom GUI](https://github.com/onlozanoo/databroom_gui) |
+|---|---|---|
+| **What it is** | The cleaning engine: Python API, CLI and code generators | A local web app on top of that engine |
+| **Use it to** | Automate, schedule, or clean inside your own scripts | Explore a file, try steps and see their effect |
+| **Install** | `pip install databroom` | `pip install databroom-gui` (installs Core too) |
+| **Start** | `databroom clean data.csv --clean-all` | `databroom-gui` |
+| **Python** | 3.8+ | 3.10+ |
+
+They are developed side by side. Core works on its own and never depends on the GUI; the GUI runs every operation through
+Core's public Python API. Pipelines are shared: save the steps in the GUI and run them here with `databroom run`, or the
+other way round.
+
+---
+
+## 🆚 Why Databroom?
 
 ### **The Problem: Manual Data Cleaning is Tedious**
 
@@ -101,7 +112,8 @@ databroom clean survey_data.xlsx \
   --verbose
 ```
 
-**Result:** Same output, 1 command, includes reproducible script generation.
+**Result:** one command that also writes a reproducible script.
+
 ### **The Benefits**
 
 | Feature | Manual Pandas | Databroom |
@@ -110,8 +122,8 @@ databroom clean survey_data.xlsx \
 | **Time to implement** | 10-15 minutes | 10 seconds |
 | **Error prone** | High (manual logic) | Low (tested operations) |
 | **Reproducible** | Need to save script | Auto-generates code |
-| **Cross-language** | Python only | Python + R output |
-| **GUI option** | No | Yes (`databroom gui`) |
+| **Cross-language** | Python only | Python, R and SQL Server output |
+| **GUI option** | No | Yes ([Databroom GUI](https://github.com/onlozanoo/databroom_gui)) |
 | **Parameter tuning** | Manual coding | CLI flags & GUI sliders |
 
 ### **When to Use Databroom**
@@ -123,7 +135,7 @@ databroom clean survey_data.xlsx \
 - Learning data cleaning best practices
 - Generating reproducible cleaning scripts
 - Teams needing consistent data preprocessing
-- Converting workflows between Python and R
+- Converting workflows between Python, R and SQL Server
 
 ---
 
@@ -138,14 +150,11 @@ pip install databroom
 # Verify installation
 databroom --version
 
-# Add the Streamlit GUI (streamlit, ydata-profiling)
-pip install "databroom[gui]"
+# Optional: the visual workspace (a separate package, see "Visual interfaces")
+pip install databroom-gui
 ```
 
-> **Since 0.7:** Streamlit and ydata-profiling are no longer installed by default.
-> `databroom gui` needs the `[gui]` extra.
-
-### Command Line Interface (Primary Interface)
+### Command Line Interface
 
 Clean your data files instantly with powerful CLI commands:
 
@@ -165,87 +174,67 @@ databroom clean data.csv --clean-rows --output-code analysis.R --lang r
 # Advanced options with verbose output
 databroom clean dataset.json --clean-all --no-snakecase --verbose --info
 
-# Launch interactive GUI
-databroom gui
-
 # List all available operations
 databroom list
 ```
-
-### Interactive GUI
-
-Launch the web-based interface for visual data cleaning:
-
-```bash
-databroom gui
-# Opens http://localhost:8501 in your browser
-```
-
-New to an operation? The **🎓 Learn** tab (also available before loading any file) has an interactive
-example for every operation. You can switch between ready-made scenarios, edit the parameters and see:
-- the input and the result, with new, modified and removed values highlighted;
-- the same step as an API call, pipeline JSON, CLI command, and pandas / polars / R / SQL Server code.
-
-From there, **"Usar esta operación con mis datos"** loads the operation into the sidebar form. In the terminal,
-`databroom list <operation> --demo` explains the operation and runs the same examples.
-
-### GUI Screenshots
-
-
-<!-- Animated GIF -->
-
-![Animated preview of Databroom GUI showing data upload, cleaning operations, and code export](assets/gui_demo.gif)
-
-<!-- Current Data -->
-<p align="center">
-<img src="assets/gui_current_data.png" width="800"
-     alt="Databroom GUI showing the Current Data tab with a preview of the loaded DataFrame, memory usage, and missing values summary">
-</p>
-
-<!-- History & Pipeline -->
-<p align="center">
-<img src="assets/gui_history.png" width="800"
-     alt="Databroom GUI displaying the History & Pipeline tab to view past cleaning steps and save or run a cleaning pipeline">
-</p>
-
-<!-- Data Info -->
-<p align="center">
-<img src="assets/gui_data_info.png" width="800"
-     alt="Databroom GUI presenting the Data Info tab with column types, non-null counts, and sample values">
-</p>
-
-<!-- Export Code -->
-<p align="center">
-<img src="assets/gui_code.png" width="800"
-     alt="Databroom GUI in the Export Code tab showing auto-generated Python pandas code for the performed cleaning operations">
-</p>
 
 ### Programmatic API
 
 Use Databroom directly in your Python scripts:
 
 ```python
-from databroom import Broom
+from databroom import Broom, CodeGenerator
 
-# Load and clean data with method chaining
-broom = Broom.from_file('data.csv')
-result = broom.clean_all()  # Smart clean everything
+broom = Broom.from_file("orders.csv")
+(broom
+    .clean_columns(empty_threshold=0.1)
+    .drop_duplicates()
+    .handle_missing("median", columns=["unit_price"])
+    .derive({"total": "unit_price * units"}))
 
-# Or use specific operations
-result = (broom
-    .clean_columns(empty_threshold=0.9)
-    .clean_rows())
+df = broom.get_df()                       # the cleaned DataFrame (pandas or polars)
+broom.save_pipeline("clean_orders.json")  # the steps, to run them on other files
 
-# Get cleaned DataFrame
-cleaned_df = result.get_df()
-print(f"Cleaned {cleaned_df.shape[0]} rows × {cleaned_df.shape[1]} columns")
-
-# Generate reproducible code
-from databroom import CodeGenerator
-generator = CodeGenerator('python')
-generator.load_history(result.get_history())
-generator.export_code('my_cleaning_pipeline.py')
+# The script that reproduces it: "python", "pandas", "polars", "r" or "sql"
+generator = CodeGenerator("pandas")
+generator.load_history(broom.get_history())
+generator.export_code("clean_orders.py")
 ```
+
+Try the steps on part of a large file first, and look at the data without changing it:
+
+```python
+from databroom.core.file_io import count_rows
+from databroom.core.profiling import profile_data
+
+count_rows("orders.csv")                                              # without loading the file
+sample = Broom.from_file("orders.csv", nrows=1000, take="random")     # or "first", "last"
+profile = profile_data(sample)                                        # types, missing, unique, min, max, mean...
+```
+
+### Visual interfaces
+
+**[Databroom GUI](https://github.com/onlozanoo/databroom_gui)** is the visual workspace of the family: projects, a full
+table with editable cells, steps you can edit, reorder or undo, snapshots, and a module with the generated code.
+
+```bash
+pip install databroom-gui
+databroom-gui
+```
+
+See it in light and dark in its [screenshots](https://github.com/onlozanoo/databroom_gui#-screenshots).
+
+**Built-in Streamlit interface.** This package also includes a simpler interface. It is the one in the
+[demo app](https://databroom.streamlit.app/), and needs the `[gui]` extra:
+
+```bash
+pip install "databroom[gui]"
+databroom gui          # opens http://localhost:8501
+```
+
+Its **🎓 Learn** tab has an interactive example of every operation: choose a scenario, edit the parameters and see the
+result with the changes highlighted, next to the same step as Python, JSON, CLI, pandas, polars, R and SQL Server code.
+In the terminal, `databroom list <operation> --demo` runs the same examples.
 
 ---
 
@@ -260,26 +249,13 @@ generator.export_code('my_cleaning_pipeline.py')
 - **Rich help** system with examples and colored output
 - **Verbose mode** for detailed operation feedback
 
-### **🎨 Interactive GUI**
-- **Drag & drop** file upload (CSV, Excel, JSON, Parquet; pickle after an explicit trust confirmation)
-- **Operation catalog** panel with a form for every operation, plus additional named datasets
-- **Validation & Datasets** tab with validation reports
-- **🎓 Learn** tab: an interactive example of every operation on demo data (scenarios, editable parameters,
-  highlighted changes, equivalent code in every language)
-- **Language switch** (English / Español) at the top of the sidebar; `?lang=es` in the URL opens it in Spanish
-- **Live preview** of cleaning operations
-- **Interactive parameter tuning** with sliders and inputs
-- **Real-time code generation** with syntax highlighting
-- **One-click download** of cleaned data and generated scripts
-- **Operation history** with undo functionality
-- **Pipeline management**: save current cleaning pipelines to JSON and re-upload them to reproduce or continue work
-
 ### **⚙️ Programmatic API**
 - **Chainable methods** for fluent data cleaning workflows
-- **Factory methods** for easy file loading (`from_csv()`, `from_excel()`, etc.)
-- **History tracking** for reproducible operations
-- **Template-based code generation** with Jinja2
-- **Pipeline I/O**: export and load pipelines directly from Python for automated cleaning sessions
+- **One loader for every file type** (`from_file()`: CSV, TXT, TSV, Excel, JSON, Parquet), whole or only some rows
+- **pandas or polars**, chosen from the file size or by you, with the same results
+- **Editable history**: go back to any state, and insert, replace, move or disable steps
+- **Profile** of a dataset: types, missing, unique and most frequent values, minimum, maximum and mean
+- **Pipelines**: save the steps as JSON and run them on other data, from Python, the CLI or the GUI
 
 ### **🔄 Code Generation**
 - **Complete scripts** with imports, file loading, and execution
@@ -295,19 +271,18 @@ generator.export_code('my_cleaning_pipeline.py')
 - **Template system** for customizable output formats
 - **Reproducible workflows** that can be shared and version controlled
 
-
 ---
 
 ## 🧰 Available Operations
 
 Databroom covers a catalog of 44 data preparation and validation operations (selection, cleaning,
 standardization, structure, integration, aggregation, time series, transformation and validation)
-through ~20 generic operations plus presets. Every operation runs on pandas and polars, is stored in
-JSON pipelines and is exported to every code target.
+through 52 operations (`databroom list`). Every operation runs on pandas and polars, is stored in
+JSON pipelines and is exported to the code targets that can express it faithfully.
 
 - Reference with parameters and examples: [docs/operations.md](docs/operations.md)
-- Coverage matrix and limitations: [docs/coverage.md](docs/coverage.md) (`databroom catalog --check`)
-- Pipelines, datasets and compatibility: [docs/pipelines.md](docs/pipelines.md)
+- Coverage matrix and limitations: [docs/coverage.md](docs/coverage.md), in Spanish (`databroom catalog --check`)
+- Pipelines, history, snapshots and large files: [docs/pipelines.md](docs/pipelines.md), in Spanish
 
 ```python
 from databroom import Broom
@@ -364,7 +339,8 @@ report = broom.get_dataset("quality_report")
 --no-remove-empty-cols               # Keep empty columns
 
 # Parameters
---empty-threshold 0.8                # Custom missing value threshold (default: 0.9)
+--empty-threshold 0.5                # Share of filled values a column or row needs to be kept (default: 0.9,
+                                     # so more than 10 % missing removes it; lower it to keep more)
 
 # Catalog operations and datasets
 --step 'filter_rows={"where": "amount > 0"}'   # Any operation (repeatable, applied in order)
@@ -440,48 +416,40 @@ done
 
 ## 🏗️ Architecture
 
-Databroom follows a modular architecture designed for extensibility and maintainability:
+Every interface uses the same engine, and the operation registry is the single source of truth: API methods, CLI
+`--step`, forms, pipelines and code generators all read it.
 
 ```
 src/databroom/
-├── cli/                 # Command line interface (Typer + Rich)
-│   ├── main.py          # Entry point and app configuration
-│   ├── commands.py      # clean, run, convert, list, catalog, gui
-│   ├── operations.py    # Original-operation flags
-│   └── utils.py         # File handling, --step / --dataset, code generation
-├── core/                # Processing engine (all interfaces use it)
+├── core/                # Processing engine
 │   ├── broom.py         # Fluent API (methods generated from the registry)
 │   ├── registry.py      # Operation registry: parameter schema, validation, presets
-│   ├── pipeline.py      # Execution, history, step back, named datasets
+│   ├── pipeline.py      # Execution, history and named datasets
 │   ├── pipeline_io.py   # Pipeline JSON (v2, migrates v1)
-│   ├── datasets.py      # Named datasets for multi-table operations
-│   ├── catalog.py       # 44-item coverage catalog with runnable examples
-│   ├── cleaning_ops.py  # Original operations (+ re-export of all operations)
-│   ├── ops/             # Catalog operations by family (selection ... validation)
-│   ├── expr/            # Safe expression engine (parser, pandas, polars, printers)
-│   ├── backends/        # pandas and polars implementations (mirrors)
+│   ├── history.py       # Edit a list of steps: insert, replace, move, disable, remove
+│   ├── execution.py     # Run, resume, check and preview steps
+│   ├── snapshots.py     # Frozen copies of secondary datasets
+│   ├── profiling.py     # Schema and statistics of a dataset
+│   ├── memory.py        # Memory used by the states of a history
+│   ├── file_io.py       # Readers / writers, partial reads, trusted pickle, clipboard
 │   ├── engine.py        # Engine selection (pandas / polars)
-│   ├── guides.py        # Explanations and runnable scenarios of every operation
-│   └── file_io.py       # Readers / writers, Parquet bridge, trusted pickle, clipboard
+│   ├── ops/             # Operations by family (selection ... validation)
+│   ├── backends/        # pandas and polars implementations (mirrors)
+│   ├── expr/            # Safe expression engine (parser, pandas, polars, printers)
+│   ├── catalog.py       # 44-item coverage catalog with runnable examples
+│   └── guides.py        # Explanations and runnable scenarios of every operation
 ├── generators/          # Code generation
 │   ├── base.py          # CodeGenerator (python, pandas, polars, r, sql)
 │   ├── emitters/        # One emitter per target language
 │   └── templates/       # Jinja2 script templates
-├── gui/                 # Modular Streamlit web interface
-│   ├── app.py           # Main orchestrator (83 lines)
-│   ├── components/      # Reusable UI components
-│   │   ├── file_upload.py    # File upload and processing
-│   │   ├── operations.py     # Data cleaning operations
-│   │   ├── op_forms.py       # Forms generated from the registry (catalog)
-│   │   ├── playground.py     # "Learn" tab: interactive example of every operation
-│   │   ├── datasets.py       # Additional named datasets
-│   │   ├── controls.py       # Step back, reset, reload controls
-│   │   └── tabs.py          # Data display and export tabs
-│   └── utils/           # GUI utilities
-│       ├── session.py        # Session state management
-│       └── styles.py         # CSS styling and theming
-└── tests/               # Comprehensive test suite
+├── cli/                 # Command line interface (Typer + Rich)
+├── gui/                 # Built-in Streamlit interface
+└── i18n/                # Spanish texts of the Streamlit interface
+tests/                   # Test suite (pytest)
 ```
+
+Databroom GUI (React + FastAPI) lives in [its own repository](https://github.com/onlozanoo/databroom_gui) and uses this
+package as a dependency.
 
 ---
 
@@ -491,8 +459,8 @@ src/databroom/
 
 ```bash
 # Clone repository
-git clone https://github.com/onlozanoo/databroom.git
-cd databroom
+git clone https://github.com/onlozanoo/databroom_core.git
+cd databroom_core
 
 # Create virtual environment
 python -m venv venv
@@ -541,42 +509,12 @@ mypy src/databroom/
 
 ## 📈 Project Status
 
-Current Version: v0.4 – Portable Pipelines Across GUI, CLI, and API
-Design a cleaning pipeline once — apply it anywhere.
+Databroom is in **beta** and published on [PyPI](https://pypi.org/project/databroom/). Operation names, their parameters
+and the pipeline format stay compatible between versions: pipelines saved by earlier versions are migrated when they are
+loaded. What changed in each version is on the PyPI page.
 
-- Create a cleaning workflow visually in the GUI
-- Export it as a JSON pipeline
-- Run it headlessly via CLI or integrate into scripts and APIs
-- Re-import it to GUI for review or extension
-
-This update makes your data prep workflows reusable, versionable, and automatable across any environment — without code duplication or switching tools.
-
-✅ **Fully Implemented**
-- **Smart Operations**: `--clean-all`, `--clean-columns`, `--clean-rows`, `--promote-headers`
-- **Modular GUI Architecture**: Organized components with 86% code reduction
-- Complete CLI with simplified and legacy operations
-- Interactive Streamlit GUI with live preview and organized operations
-- Programmatic API with method chaining
-- Python and R code generation with parameter filtering
-- Comprehensive test suite
-- Save/load cleaning pipelines as JSON
-- **Live on PyPI**: `pip install databroom`
-- Dynamic new operations loading system
-- Extensible component-based GUI structure
-
-🚧 **In Active Development**  
-- Extended cleaning operations library
-- Advanced parameter validation
-- Performance optimizations
-- Enhanced error handling
-
-📋 **Planned Features**
-- Preview in CLI
-- Configuration presets and templates
-- Enhanced batch processing workflows
-- Custom cleaning operation plugins system
-- Integration with pandas-profiling and data validation tools
-- Advanced data quality reporting and metrics
+> This page describes the development version (0.9.1). Reading the last or random rows, `count_rows` and `profile_data`
+> are not in the published 0.9.0.
 
 ---
 
@@ -585,7 +523,7 @@ This update makes your data prep workflows reusable, versionable, and automatabl
 I welcome contributions! Here's how you can help:
 
 ### **Ways to Contribute**
-- 🐛 **Bug Reports**: Submit issues with detailed reproduction steps
+- 🐛 **Bug Reports**: Submit issues with detailed reproduction steps (for the visual workspace, in [databroom_gui](https://github.com/onlozanoo/databroom_gui/issues))
 - 💡 **Feature Requests**: Propose new cleaning operations or CLI features
 - 📝 **Documentation**: Improve examples, tutorials, or API docs
 - 🧪 **Testing**: Add test cases or improve test coverage
@@ -601,10 +539,9 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## 🔗 Links
 
-- **PyPI Package**: https://pypi.org/project/databroom/
-- **GitHub Repository**: https://github.com/onlozanoo/databroom
-- **Documentation**: This README
-- **Issues & Support**: https://github.com/onlozanoo/databroom/issues
+- **Databroom Core**: [PyPI](https://pypi.org/project/databroom/) · [GitHub](https://github.com/onlozanoo/databroom_core) · [Issues](https://github.com/onlozanoo/databroom_core/issues)
+- **Databroom GUI**: [PyPI](https://pypi.org/project/databroom-gui/) · [GitHub](https://github.com/onlozanoo/databroom_gui) · [Issues](https://github.com/onlozanoo/databroom_gui/issues)
+- **Operations reference**: [docs/operations.md](docs/operations.md)
 
 *Built with ❤️ for the data science community*
 
