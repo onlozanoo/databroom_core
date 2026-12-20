@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from databroom.core import registry
+from databroom.core import custom, macros, registry
 
 
 class Unsupported(Exception):
@@ -56,6 +56,18 @@ class Step:
     output: Optional[str] = None    # store result as dataset instead of replacing df
     origin: Optional[str] = None    # preset / composite this step was lowered from
     resolved: Optional[Dict[str, Any]] = None  # data-dependent details recorded at execution
+    label: Optional[str] = None     # how the step is called in comments and messages (own functions, macros)
+    summary: Optional[str] = None   # its description, when it is not the operation's
+
+    @property
+    def shown(self) -> str:
+        """Name of the step in comments and messages."""
+        return self.label or self.origin or self.function
+
+    @property
+    def heading(self) -> str:
+        """The name, plus the operation when the name does not say it."""
+        return self.shown if self.shown == self.function else f"{self.shown} ({self.function})"
 
     def schema_before(self) -> List[str]:
         if self.columns_before is None:
@@ -82,28 +94,63 @@ class Step:
 
 def steps_from_history(history: List[Dict[str, Any]]) -> List[Step]:
     steps = []
+    index = 0
     for record in history:
         name = record.get("function")
         if not name:
             continue
-        spec = registry.get(name)
-        given = spec.bind(list(record.get("args") or []), dict(record.get("kwargs") or {}))
-        params = {**spec.defaults(), **given}
-        output = params.pop("output", None) if spec.supports_output else None
-        given.pop("output", None)
-        steps.append(Step(
-            index=len(steps) + 1,
-            function=spec.name,
-            params=params,
-            given=given,
-            columns_before=_maybe_list(record.get("columns_before")),
-            dtypes_before=_maybe_list(record.get("dtypes_before")),
-            columns_after=_maybe_list(record.get("columns_after")),
-            dtypes_after=_maybe_list(record.get("dtypes_after")),
-            output=output,
-            resolved=record.get("resolved"),
-        ))
+        index += 1
+        if name == macros.OPERATION:
+            steps.extend(_macro_steps(record, index))
+            continue
+        step = _step(record, index)
+        if name == custom.OPERATION:
+            step.label = step.params["name"]
+            step.summary = _function_title(step)
+        steps.append(step)
     return steps
+
+
+def _step(record: Dict[str, Any], index: int) -> Step:
+    spec = registry.get(record["function"])
+    given = spec.bind(list(record.get("args") or []), dict(record.get("kwargs") or {}))
+    params = {**spec.defaults(), **given}
+    output = params.pop("output", None) if spec.supports_output else None
+    given.pop("output", None)
+    return Step(
+        index=index,
+        function=spec.name,
+        params=params,
+        given=given,
+        columns_before=_maybe_list(record.get("columns_before")),
+        dtypes_before=_maybe_list(record.get("dtypes_before")),
+        columns_after=_maybe_list(record.get("columns_after")),
+        dtypes_after=_maybe_list(record.get("dtypes_after")),
+        output=output,
+        resolved=record.get("resolved"),
+    )
+
+
+def _macro_steps(record: Dict[str, Any], index: int) -> List[Step]:
+    """The steps of a macro, as if each one had been applied (all of them keep the macro's position)."""
+    params = registry.get(macros.OPERATION).bind(list(record.get("args") or []), dict(record.get("kwargs") or {}))
+    macro = macros.read_macro(params["definition"])
+    records = (record.get("resolved") or {}).get("records")
+    if not records:  # a pipeline that has not run: without the columns of each step
+        records = [{"function": function, "kwargs": kwargs} for function, kwargs in macro.expand(params.get("params"))]
+        records[0].update({key: record[key] for key in ("columns_before", "dtypes_before") if key in record})
+        records[-1].update({key: record[key] for key in ("columns_after", "dtypes_after") if key in record})
+    steps = [_step(item, index) for item in records]
+    for step in steps:
+        step.label, step.summary = f"macro {macro.name}", macro.title
+    return steps
+
+
+def _function_title(step: Step) -> Optional[str]:
+    try:
+        return custom.read_definition(step.params["source"], step.params["name"]).title
+    except custom.DefinitionError:
+        return None
 
 
 def _maybe_list(value):
@@ -197,6 +244,8 @@ def _lower_step(step: Step, origin: str) -> List[Step]:
             dtypes_after=step.dtypes_after if last else None,
             output=step.output if last else None,
             origin=step.origin or origin,
+            label=step.label,
+            summary=step.summary,
         )
         lowered.extend(_lower_step(sub, origin))
         columns = None

@@ -9,7 +9,7 @@ from databroom.core.backends.polars import table as T
 from databroom.core.expr import polars_funcs
 from databroom.core.expr.parser import parse_condition, parse_expression
 from databroom.core.expr.printers import PolarsPrinter, helper_sources
-from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported
+from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, own
 from databroom.generators.emitters.inline import collect
 from databroom.generators.emitters.pandas import _cols, edits_literal
 
@@ -257,8 +257,8 @@ def _edit_cells(step, state):
 # ---------------------------------------------------------------------------
 
 def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
-    from databroom.generators.emitters.pandas import assemble as _assemble
-    return _assemble(pieces, state)
+    from databroom.generators.emitters.pandas import assemble_steps
+    return own.resolve(assemble_steps(pieces), state, prelude(state))
 
 
 def prelude(state: EmitState) -> str:
@@ -272,7 +272,17 @@ def prelude(state: EmitState) -> str:
 
 
 def context(state: EmitState) -> Dict[str, Any]:
-    return {"prelude": prelude(state)}
+    helpers = prelude(state)
+    return {"prelude": helpers, **own.context(state, helpers)}
+
+
+# ---------------------------------------------------------------------------
+# The user's own functions
+# ---------------------------------------------------------------------------
+
+@emitter.handles("custom_function")
+def _custom_function(step, state):
+    return own.call_lines(step, state, "polars", _inline)
 
 
 # ---------------------------------------------------------------------------

@@ -241,7 +241,7 @@ class CodeGenerator:
             try:
                 pieces.append((step, emitter.emit(step, state)))
             except Unsupported as exc:
-                problems.append((step.index, step.origin or step.function, exc.reason))
+                problems.append((step.index, step.shown, exc.reason))
                 pieces.append((step, exc))
         self.problems = problems
         if problems and strict:
@@ -388,8 +388,8 @@ class CodeGenerator:
             cells.append(_code_cell(_without_banner("\n".join(lines[:first - 1]))))
             for index, group in self._step_groups():
                 step = group[0][0]
-                name = step.origin or step.function
-                summary = registry.get(name).summary if registry.exists(name) else ""
+                name = step.shown
+                summary = step.summary or (registry.get(name).summary if registry.exists(name) else "")
                 cells.append(_markdown_cell(f"## Step {index}: `{name}`" + (f"\n\n{summary}" if summary else "")))
                 code = _without_step_title(self._assemble(group))
                 if code.strip():

@@ -31,7 +31,7 @@ from databroom.core.expr.printers import (
     sql_literal,
     sql_string,
 )
-from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported
+from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, own
 
 TEMPLATE = "tsql_pipeline.sql.j2"
 ROW = "[_db_row]"
@@ -1122,6 +1122,9 @@ def _reconcile(step, state):
 # Assembly
 # ---------------------------------------------------------------------------
 
+emitter.handles("custom_function")(own.unavailable("SQL Server"))
+
+
 def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
     st = _st(state)
     current = "#s0"
@@ -1129,8 +1132,8 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
     blocks = []
     final_columns = None
     for step, piece in pieces:
-        label = step.origin or step.function
-        title = f"-- Step {step.index}: {label}" + (f" ({step.function})" if step.origin else "")
+        label = step.shown
+        title = f"-- Step {step.index}: {step.heading}"
         if isinstance(piece, Unsupported):
             blocks.append(f"{title}\n" + _throw(f"{label} cannot be exported to SQL Server: {piece.reason}"))
             break

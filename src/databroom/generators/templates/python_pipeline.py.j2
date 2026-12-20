@@ -3,7 +3,20 @@
 {{ macros.header(date) }}
 
 # Required installation: pip install databroom
+{% if future %}
+from __future__ import annotations
+
+{% endif %}
 from databroom import Broom
+{% if own_code %}
+
+# ---------------------------------------------------------------------------
+# Your own functions
+# ---------------------------------------------------------------------------
+
+{{ own_code }}
+
+{% endif %}
 
 # Load your dataset using Databroom
 {% if engine and engine != 'auto' %}

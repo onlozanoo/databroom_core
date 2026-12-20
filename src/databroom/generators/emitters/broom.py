@@ -1,9 +1,10 @@
 # databroom/generators/emitters/broom.py
 """Python code that replays the pipeline through the Broom API (exact by construction)."""
 
-from typing import Any, List, Tuple
+from typing import Any, Dict, List, Tuple
 
-from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported
+from databroom.core import custom
+from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, own
 
 TEMPLATE = "python_pipeline.py.j2"
 
@@ -12,6 +13,8 @@ class _BroomEmitter(Emitter):
     """Every registered operation is a Broom method, so every step is supported."""
 
     def emit(self, step: Step, state: EmitState):
+        if step.function == custom.OPERATION:
+            return f".apply_function({own.use(state, step)[1]}{own.arguments(step)})"
         params = dict(step.given)
         if step.output:
             params["output"] = step.output
@@ -39,4 +42,8 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
             code += f"\nraise NotImplementedError({piece.reason!r})"
             break
         code = f"df = df{piece}" if not code else code + " \\\n    " + piece
-    return code
+    return own.resolve(code, state)
+
+
+def context(state: EmitState) -> Dict[str, Any]:
+    return own.context(state)

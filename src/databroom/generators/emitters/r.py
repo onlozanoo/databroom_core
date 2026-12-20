@@ -6,7 +6,7 @@ import math
 import re
 from typing import Any, List, Tuple
 
-from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported
+from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, own
 
 TEMPLATE = "R_pipeline.R.j2"
 
@@ -969,7 +969,7 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
     for step, piece in pieces:
         if isinstance(piece, Unsupported):
             flush()
-            lines.append(f"stop({string(f'databroom: step {step.index} ({step.origin or step.function}) has no faithful R translation: {piece.reason}')})")
+            lines.append(f"stop({string(f'databroom: step {step.index} ({step.shown}) has no faithful R translation: {piece.reason}')})")
             break
         if piece is None:
             continue
@@ -1004,6 +1004,9 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
         chain.append(piece)
     flush()
     return "\n\n".join(lines)
+
+
+emitter.handles("custom_function")(own.unavailable("R"))
 
 
 class RStatement:

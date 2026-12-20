@@ -9,7 +9,7 @@ from databroom.core.backends.pandas import table as T
 from databroom.core.expr import pandas_funcs
 from databroom.core.expr.parser import parse_condition, parse_expression
 from databroom.core.expr.printers import PandasPrinter, helper_sources
-from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported
+from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, own
 from databroom.generators.emitters.inline import collect
 
 TEMPLATE = "pandas_pipeline.py.j2"
@@ -271,12 +271,15 @@ def _edit_cells(step, state):
 # ---------------------------------------------------------------------------
 
 def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
+    return own.resolve(assemble_steps(pieces), state, prelude(state))
+
+
+def assemble_steps(pieces: List[Tuple[Step, Any]]) -> str:
     blocks = []
     for step, piece in pieces:
-        label = step.origin or step.function
-        title = f"# Step {step.index}: {label}" + (f" ({step.function})" if step.origin else "")
+        title = f"# Step {step.index}: {step.heading}"
         if isinstance(piece, Unsupported):
-            blocks.append(f"{title}\nraise NotImplementedError({f'databroom: {label} cannot be exported: {piece.reason}'!r})")
+            blocks.append(f"{title}\nraise NotImplementedError({f'databroom: {step.shown} cannot be exported: {piece.reason}'!r})")
             break
         dst = f"datasets[{step.output!r}]" if step.output else "df"
         lines = [line.replace(SRC, "df").replace(DST, dst) for line in piece]
@@ -295,7 +298,8 @@ def prelude(state: EmitState) -> str:
 
 
 def context(state: EmitState) -> Dict[str, Any]:
-    return {"prelude": prelude(state)}
+    helpers = prelude(state)
+    return {"prelude": helpers, **own.context(state, helpers)}
 
 
 # ---------------------------------------------------------------------------
@@ -406,6 +410,15 @@ def _aggregate(step, state):
 def _window(step, state):
     from databroom.core.backends.pandas import groups
     return window_lines(step, state, groups)
+
+
+# ---------------------------------------------------------------------------
+# The user's own functions
+# ---------------------------------------------------------------------------
+
+@emitter.handles("custom_function")
+def _custom_function(step, state):
+    return own.call_lines(step, state, "pandas", _inline)
 
 
 # ---------------------------------------------------------------------------
