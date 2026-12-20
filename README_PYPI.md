@@ -39,6 +39,25 @@ pip install databroom            # engine, API and CLI
 pip install "databroom[gui]"     # adds the Streamlit GUI
 ```
 
+Prefer a visual workspace, with projects, a full table and editable steps?
+[Databroom GUI](https://pypi.org/project/databroom-gui/) is a parallel project built on this package:
+`pip install databroom-gui`.
+
+## What's new in 0.9.1
+
+Large files and a quick look at the data, for scripts and for front ends (such as the Databroom GUI 0.4.1). Additive:
+existing code and pipelines keep working, and generated scripts do not change.
+
+- **Work on some rows of a file**: `Broom.from_file(..., nrows=100_000, take="first" | "last" | "random", seed=0)`
+  gives exactly those rows, in the order of the file, for every file type and both engines. `file_io.count_rows`
+  tells how many rows a file has without loading it (`None` when only reading it whole would tell).
+- **Profile**: `databroom.core.profiling.profile_data(data)` gives rows, missing cells, duplicate rows and memory
+  and, per column, its type, missing and distinct values, minimum / maximum / mean or most frequent values. Same
+  figures with pandas and polars.
+- **States of the history**: `Broom.at(n)` gives the state after n steps as another `Broom`, `Broom.rewind(n)` goes
+  back to it, and `Broom.limit_states(mb)` limits the memory of the earlier states: those released are computed
+  again when needed. With pandas 3, states share the columns a step does not change, as they already did with polars.
+
 ## What's new in 0.9
 
 Better generated code, for front ends that show and export it (such as the Databroom GUI 0.4). Additive:

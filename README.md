@@ -513,9 +513,6 @@ Databroom is in **beta** and published on [PyPI](https://pypi.org/project/databr
 and the pipeline format stay compatible between versions: pipelines saved by earlier versions are migrated when they are
 loaded. What changed in each version is on the PyPI page.
 
-> This page describes the development version (0.9.1). Reading the last or random rows, `count_rows` and `profile_data`
-> are not in the published 0.9.0.
-
 ---
 
 ## 🤝 Contributing
