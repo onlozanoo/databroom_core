@@ -201,6 +201,23 @@ generator.load_history(broom.get_history())
 generator.export_code("clean_orders.py")
 ```
 
+Use your own functions as steps, or save several steps as one ([docs/custom-operations.md](docs/custom-operations.md)):
+
+```python
+import pandas as pd
+from databroom.custom import Column
+
+def clean_phone(df: pd.DataFrame, column: Column, prefix: str = "+57") -> pd.DataFrame:
+    df[column] = prefix + df[column].astype(str).str.replace(r"\D", "", regex=True)
+    return df
+
+broom.apply_function(clean_phone, column="phone")   # works on pandas and polars data
+broom.save_pipeline("clean_orders.json")            # the pipeline carries the function's code
+
+# A pipeline with someone's code only runs when you say you trust it
+Broom.from_file("orders_2025.csv").run_pipeline(path="clean_orders.json", trust_code=True)
+```
+
 Try the steps on part of a large file first, and look at the data without changing it:
 
 ```python
@@ -256,6 +273,7 @@ In the terminal, `databroom list <operation> --demo` runs the same examples.
 - **Editable history**: go back to any state, and insert, replace, move or disable steps
 - **Profile** of a dataset: types, missing, unique and most frequent values, minimum, maximum and mean
 - **Pipelines**: save the steps as JSON and run them on other data, from Python, the CLI or the GUI
+- **Your own operations**: Python functions (they only run with your permission) and macros that join several steps
 
 ### **🔄 Code Generation**
 - **Complete scripts** with imports, file loading, and execution
@@ -283,6 +301,7 @@ JSON pipelines and is exported to the code targets that can express it faithfull
 - Reference with parameters and examples: [docs/operations.md](docs/operations.md)
 - Coverage matrix and limitations: [docs/coverage.md](docs/coverage.md), in Spanish (`databroom catalog --check`)
 - Pipelines, history, snapshots and large files: [docs/pipelines.md](docs/pipelines.md), in Spanish
+- Your own functions and macros: [docs/custom-operations.md](docs/custom-operations.md)
 
 ```python
 from databroom import Broom
@@ -428,6 +447,8 @@ src/databroom/
 │   ├── pipeline_io.py   # Pipeline JSON (v2, migrates v1)
 │   ├── history.py       # Edit a list of steps: insert, replace, move, disable, remove
 │   ├── execution.py     # Run, resume, check and preview steps
+│   ├── custom.py        # Your own Python functions: signature, permission, execution
+│   ├── macros.py        # Several steps saved as one operation
 │   ├── snapshots.py     # Frozen copies of secondary datasets
 │   ├── profiling.py     # Schema and statistics of a dataset
 │   ├── memory.py        # Memory used by the states of a history

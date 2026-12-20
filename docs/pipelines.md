@@ -28,6 +28,11 @@ se vuelve a ejecutar sobre los mismos datos u otros, y sirve de base para genera
   integridad referencial). Las rutas relativas se resuelven desde la carpeta del archivo de pipeline.
   Los datasets producidos por los pasos (`output=...`) no se guardan: se recrean al ejecutar.
 
+- Un paso `custom_function` lleva el código de una función de Python escrita por un usuario. Un pipeline así no se
+  ejecuta hasta que lo autorizas, con `trust_code=True` o `--trust-code`. Un paso `macro` lleva varios pasos en uno y
+  no necesita permiso. Las versiones anteriores a la que incluye estas operaciones indican que no están disponibles.
+  Ver [custom-operations.md](custom-operations.md).
+
 ## Compatibilidad con versiones anteriores
 
 Los pipelines de databroom <= 0.4 son una lista de pasos. Se cargan y ejecutan sin cambios: `migrate()`
