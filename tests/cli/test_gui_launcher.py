@@ -35,8 +35,17 @@ def test_invalid_limit():
 
 @pytest.fixture
 def captured_run(monkeypatch):
+    """Record the Streamlit launches instead of starting a server. Any other command really runs:
+    importing the GUI can start some (matplotlib calls fc-list when it has no font cache)."""
     calls = []
-    monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: calls.append(args))
+    real_run = subprocess.run
+
+    def fake_run(args, **kwargs):
+        if "streamlit" not in args:
+            return real_run(args, **kwargs)
+        calls.append(args)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
     return calls
 
 
