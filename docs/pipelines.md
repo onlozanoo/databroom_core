@@ -227,6 +227,25 @@ perfil.to_dict()                  # valores JSON, para interfaces
 - `unique` y `duplicate_rows` son `None` si los valores no se pueden comparar (listas, por ejemplo).
 - Distribuciones, correlaciones y valores atípicos quedan fuera.
 
+## Archivos pickle e índices guardados (0.9.2)
+
+Leer un pickle puede ejecutar código, así que siempre hace falta decirlo: `trust_pickle=True` o `--trust-pickle`.
+Para no volver a abrirlo, se puede convertir una vez a Parquet:
+
+```bash
+databroom convert ventas.pkl --trust-pickle     # escribe ventas.parquet
+```
+
+- **El índice es una columna más.** pandas guarda el índice en los pickle y en los Parquet, pero las operaciones
+  trabajan con columnas y los archivos se escriben sin él. Al leer, lo que contiene pasa a las últimas columnas, con
+  su nombre (`index` si no tiene). Los números de fila no son datos y se descartan. En un Parquet, pandas da las mismas
+  columnas que polars.
+- Los nombres de columna de varios niveles de un pickle se unen con `_`: `("importe", "sum")` es `importe_sum`.
+- Al escribir Parquet, una columna con valores que no pueden ir juntos (números y textos) se guarda como texto.
+  `databroom.core.file_io.mixed_columns(tabla)` dice cuáles son.
+- El código en Databroom, pandas y polars lee el pickle igual que el motor. R no puede: la generación lo dice, y con
+  `strict=False` el script se detiene en esa línea.
+
 ## Seguridad
 
 - Las expresiones nunca se evalúan con `eval` / `exec`.

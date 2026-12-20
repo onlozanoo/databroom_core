@@ -164,7 +164,7 @@ def generate_and_save_code(broom: Broom, output_path: str, language: str,
     except UntranslatableStepError as e:
         console.print(f"Cannot generate code: {e}", style="red")
         for index, op, reason in e.problems:
-            console.print(f"  step {index} ({op}): {reason}", style="yellow")
+            console.print(f"  step {index} ({op}): {reason}" if index else f"  {op}: {reason}", style="yellow")
         console.print("Use --allow-partial-code to write the script with an explicit stop at those steps.",
                       style="dim")
         return False

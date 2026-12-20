@@ -84,7 +84,41 @@ def _read_pickle(source: Any, trust_pickle: bool):
     obj = pd.read_pickle(source)
     if not eng.is_dataframe(obj):
         raise ValueError(f"The pickle file does not contain a DataFrame (found {type(obj).__name__})")
-    return obj
+    return pickled_table(obj) if eng.is_pandas(obj) else obj
+
+
+def index_to_columns(df: pd.DataFrame, stored: bool = False) -> pd.DataFrame:
+    """
+    The data kept in the index of a pandas table, as its last columns.
+
+    Operations work with columns and files are written without the index, so what
+    it holds would be lost. Row numbers are not data: a range, or whole numbers
+    without a name (what a filter leaves). ``stored``: the index comes from a
+    Parquet file, which keeps those numbers as a column: it is given the same
+    name and place as when polars reads the file.
+    """
+    index = df.index
+    unnamed = list(index.names) == [None]
+    if unnamed and isinstance(index, pd.RangeIndex) and index.start == 0 and index.step == 1:
+        return df
+    data = df.reset_index(drop=True)
+    if unnamed and (isinstance(index, pd.RangeIndex) or (not stored and pd.api.types.is_integer_dtype(index))):
+        return data
+    for level, name in enumerate(index.names):
+        if name is None:
+            name = f"__index_level_{level}__" if stored else "index" if index.nlevels == 1 else f"level_{level}"
+        while name in data.columns:
+            name = f"{name}_index"
+        data[name] = index.get_level_values(level)
+    return data
+
+
+def pickled_table(df: pd.DataFrame) -> pd.DataFrame:
+    """A pandas table read from a pickle file, as Databroom uses it: column names of several levels joined with
+    ``_`` (``amount_sum``) and the data of the index as columns."""
+    if isinstance(df.columns, pd.MultiIndex):
+        df = df.set_axis(["_".join(str(part) for part in name if str(part)) for name in df.columns], axis=1)
+    return index_to_columns(df)
 
 
 @dataclass
@@ -255,18 +289,29 @@ def make_arrow_safe(df: pd.DataFrame) -> pd.DataFrame:
         result = result.copy()
         result.columns = [str(col) for col in result.columns]
 
-    for col in result.columns:
-        series = result[col]
+    for col in mixed_columns(result):
+        if result is df:
+            result = df.copy()
+        result[col] = result[col].map(lambda v: v if v is None or (isinstance(v, float) and v != v) else str(v))
+        debug_log(f"Column '{col}' has mixed types; stored as strings for Arrow/Parquet", "IO")
+    return result
+
+
+def mixed_columns(df: Any) -> List[Any]:
+    """Columns of a pandas table with values that a Parquet column cannot hold together, such as numbers and text:
+    :func:`make_arrow_safe` (so every Parquet file Databroom writes) stores them as text."""
+    found = []
+    if eng.is_polars(df):
+        return found
+    for position, name in enumerate(df.columns):
+        series = df.iloc[:, position]
         if series.dtype != object:
             continue
         try:
             pa.array(series, from_pandas=True)
         except (pa.ArrowException, TypeError, ValueError):
-            if result is df:
-                result = df.copy()
-            result[col] = series.map(lambda v: v if v is None or (isinstance(v, float) and v != v) else str(v))
-            debug_log(f"Column '{col}' has mixed types; stored as strings for Arrow/Parquet", "IO")
-    return result
+            found.append(name)
+    return found
 
 
 def _parquet_compression(compression: Optional[str]) -> Optional[str]:
@@ -297,7 +342,8 @@ def _read_pandas(source: Any, file_type: str, **kwargs) -> pd.DataFrame:
         return pd.read_json(source, **kwargs)
     if file_type == "parquet":
         kwargs.pop("nrows", None)
-        return pd.read_parquet(source, **kwargs)
+        df = pd.read_parquet(source, **kwargs)
+        return df if kwargs.get("columns") is not None else index_to_columns(df, stored=True)
     raise ValueError(f"Unsupported file type: {file_type}")
 
 
@@ -784,10 +830,10 @@ def convert_to_parquet(
     **read_kwargs,
 ) -> str:
     """
-    Convert a CSV / Excel / JSON / Parquet file to Parquet and return the output path.
+    Convert a CSV / Excel / JSON / Parquet / pickle file to Parquet and return the output path.
 
     Large CSV files on the polars engine are streamed (scan_csv -> sink_parquet),
-    so they never need to fit in memory.
+    so they never need to fit in memory. Pickle files need ``trust_pickle=True``.
     """
     input_path = os.fspath(input_path)
     if not os.path.exists(input_path):
@@ -819,6 +865,9 @@ def convert_to_parquet(
         except Exception as exc:
             debug_log(f"Streaming conversion failed ({_short_error(exc)}); reading the file instead", "IO")
 
-    df, _ = read_file(input_path, file_type=file_type, engine=selected, **read_kwargs)
+    if file_type == "pickle":  # written by the library it was made with, so no type changes on the way
+        df = _read_pickle(input_path, read_kwargs.get("trust_pickle", False))
+    else:
+        df, _ = read_file(input_path, file_type=file_type, engine=selected, **read_kwargs)
     write_file(df, output_path, compression=compression)
     return output_path

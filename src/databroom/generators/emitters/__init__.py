@@ -37,7 +37,7 @@ class UntranslatableStepError(ValueError):
     def __init__(self, language: str, problems: List[Tuple[int, str, str]]):
         self.language = language
         self.problems = problems
-        details = "; ".join(f"step {i} {name}: {reason}" for i, name, reason in problems)
+        details = "; ".join(f"step {i} {name}: {reason}" if i else f"{name}: {reason}" for i, name, reason in problems)
         super().__init__(f"Cannot generate faithful {language} code - {details}")
 
 

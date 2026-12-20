@@ -508,13 +508,15 @@ def run_command(
 
 
 def convert_command(
-    input_file: Annotated[str, typer.Argument(help="[bold cyan]Input file path[/bold cyan] ([green]CSV, Excel, JSON, Parquet[/green])")],
+    input_file: Annotated[str, typer.Argument(help="[bold cyan]Input file path[/bold cyan] ([green]CSV, Excel, JSON, Parquet, pickle[/green])")],
     output_file: Annotated[Optional[str], typer.Option("--output-file", "-o",
                                                       help=r"[bold blue]\[OUTPUT][/bold blue] Output .parquet path [dim]default: input name with .parquet[/dim]")] = None,
     compression: Annotated[str, typer.Option("--compression",
                                             help=r"[bold blue]\[OUTPUT][/bold blue] Parquet compression ([green]zstd, snappy, gzip, lz4, brotli, none[/green])")] = "zstd",
     engine: Annotated[str, typer.Option("--engine", "-e",
                                        help=r"[bold magenta]\[ENGINE][/bold magenta] [green]auto[/green], [green]pandas[/green] or [green]polars[/green] (polars streams large CSVs)")] = "auto",
+    trust_pickle: Annotated[bool, typer.Option("--trust-pickle",
+                                               help=r"[bold red]\[SECURITY][/bold red] Allow reading .pkl files (only for files you trust: unpickling can execute code)")] = False,
     polars_threshold_mb: Annotated[Optional[float], typer.Option("--polars-threshold-mb",
                                                                 help=r"[bold magenta]\[ENGINE][/bold magenta] File size (MB) from which auto mode uses polars [dim]default: 50[/dim]")] = None,
     quiet: Annotated[bool, typer.Option("--quiet", "-q",
@@ -547,6 +549,7 @@ def convert_command(
             engine=engine,
             compression=compression,
             threshold_mb=polars_threshold_mb,
+            **({"trust_pickle": True} if trust_pickle else {}),
         )
     except Exception as e:
         console.print(f"Error converting file: {e}", style="red")

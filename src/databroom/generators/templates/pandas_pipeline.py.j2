@@ -42,7 +42,16 @@ def read_data(path, sep=",", encoding=None, sheet_name=0):
     if lower.endswith((".json", ".ndjson", ".jsonl")):
         return pd.read_json(path, lines=lower.endswith((".ndjson", ".jsonl")))
     if lower.endswith((".parquet", ".pq")):
+{% if "parquet" in (kinds or []) %}
+        return index_to_columns(pd.read_parquet(path), stored=True)
+{% else %}
         return pd.read_parquet(path)
+{% endif %}
+{% if "pickle" in (kinds or []) %}
+    if lower.endswith((".pkl", ".pickle")):  # reading a pickle can run code: only open files you trust
+        data = pd.read_pickle(path)
+        return pickled_table(data) if isinstance(data, pd.DataFrame) else data.to_pandas()
+{% endif %}
     if encoding is None:
         try:
             return pd.read_csv(path, sep=sep)

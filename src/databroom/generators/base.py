@@ -126,6 +126,10 @@ def _py_read_kwargs(source: Optional[Dict[str, Any]]) -> str:
     return "".join(f", {key}={value!r}" for key, value in _read_options(source).items())
 
 
+#: Why the R script of a pickle source stops where the file would be read.
+_R_PICKLE = "R cannot read pickle files. Convert it to Parquet first: databroom convert FILE --trust-pickle"
+
+
 def _r_string(value: str) -> str:
     import json
 
@@ -138,6 +142,8 @@ def _r_reader(source: Optional[Dict[str, Any]], fallback: str = "data.csv") -> s
     path = _r_string(source.get("path") or fallback)
     kind = _source_type(source)
     options = _read_options(source)
+    if kind == "pickle":
+        return f"stop({_r_string(_R_PICKLE)})"
     if kind == "parquet":
         return f"arrow::read_parquet({path})"
     if kind == "excel":
@@ -302,7 +308,8 @@ class CodeGenerator:
         ``{"file_type", "read_options"}``. The script repeats its file type and
         the read options in ``READ_OPTIONS`` (separator, encoding, Excel sheet);
         without it the file type comes from the extension and ``csv_sep`` gives
-        the separator.
+        the separator. Pickle files can run code when they are read: the
+        Python scripts of one read it as Databroom did, and R cannot.
 
         SQL options: ``sql_source_table`` (default: the data file name) and
         ``sql_order_column`` (column that defines the row order of the source
@@ -325,6 +332,11 @@ class CodeGenerator:
                 "read_options": main_options}
         main["file_type"] = _source_type(main)
         csv_sep = _source_sep(main) if main["file_type"] == "csv" else None
+        sources = [main, *state.datasets.values()]
+        kinds = {_source_type(source) for source in sources}
+        if self.target == "r" and strict and "pickle" in kinds:
+            raise UntranslatableStepError(LANGUAGE_LABELS["r"], [(0, "data file", _R_PICKLE)])
+        self._inline_readers(state, kinds)
         context = {
             "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "steps": body,
@@ -332,8 +344,9 @@ class CodeGenerator:
             "engine": engine,
             "csv_sep": csv_sep,
             # how each file is read, computed here so the templates need no custom filter
-            "main_read_kwargs": _py_read_kwargs(main),
-            "dataset_read_kwargs": {alias: _py_read_kwargs(src) for alias, src in state.datasets.items()},
+            "main_read_kwargs": self._read_kwargs(main),
+            "dataset_read_kwargs": {alias: self._read_kwargs(src) for alias, src in state.datasets.items()},
+            "kinds": kinds,
             "main_reader": _r_reader(main),
             "dataset_readers": {alias: _r_reader(src, f"{alias}.csv") for alias, src in state.datasets.items()},
             "datasets": state.datasets,
@@ -344,7 +357,7 @@ class CodeGenerator:
         if hasattr(self.module, "context"):
             context.update(self.module.context(state))
         if self.target == "r":
-            context["reader_packages"] = _r_packages([main, *state.datasets.values()])
+            context["reader_packages"] = _r_packages(sources)
         if hasattr(self.module, "source_options"):
             context.update(self.module.source_options(data_filename, options))
         context.update(options)
@@ -359,6 +372,22 @@ class CodeGenerator:
                                    for index, first, last in self._body_spans()]
                 return marked.replace(_STEPS_MARK, body)
         return template.render(context)
+
+    def _read_kwargs(self, source: Optional[Dict[str, Any]]) -> str:
+        trusted = self.target == "broom" and _source_type(source) == "pickle"
+        return _py_read_kwargs(source) + (", trust_pickle=True" if trusted else "")
+
+    def _inline_readers(self, state, kinds) -> None:
+        """The functions of Databroom that ``read_data`` calls for these types of file."""
+        from databroom.core import file_io
+
+        if self.target not in ("pandas", "polars"):
+            return
+        needed = [file_io.pickled_table] if "pickle" in kinds else []
+        if "parquet" in kinds and self.target == "pandas":
+            needed.append(file_io.index_to_columns)
+        bucket = state.data.setdefault("functions", [])
+        bucket.extend(function for function in needed if function not in bucket)
 
     def render_notebook(self, data_filename=None, engine=None, strict: bool = True,
                         source: Optional[Dict[str, Any]] = None, title: Optional[str] = None,

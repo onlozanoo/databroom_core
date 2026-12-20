@@ -268,7 +268,8 @@ In the terminal, `databroom list <operation> --demo` runs the same examples.
 
 ### **⚙️ Programmatic API**
 - **Chainable methods** for fluent data cleaning workflows
-- **One loader for every file type** (`from_file()`: CSV, TXT, TSV, Excel, JSON, Parquet), whole or only some rows
+- **One loader for every file type** (`from_file()`: CSV, TXT, TSV, Excel, JSON, Parquet), whole or only some rows; pickle
+  files only with your permission (`trust_pickle=True`), because reading one can run code
 - **pandas or polars**, chosen from the file size or by you, with the same results
 - **Editable history**: go back to any state, and insert, replace, move or disable steps
 - **Profile** of a dataset: types, missing, unique and most frequent values, minimum, maximum and mean
@@ -364,7 +365,7 @@ report = broom.get_dataset("quality_report")
 # Catalog operations and datasets
 --step 'filter_rows={"where": "amount > 0"}'   # Any operation (repeatable, applied in order)
 --dataset clients=clients.csv        # Named dataset for joins / reconcile (repeatable)
---trust-pickle                       # Allow reading .pkl files you trust
+--trust-pickle                       # Allow reading .pkl files you trust (also in `databroom convert`)
 
 # Output options
 --output-file cleaned.csv            # Save cleaned data
