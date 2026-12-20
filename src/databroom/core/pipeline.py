@@ -6,13 +6,15 @@ back, and the named datasets used by multi-table operations.
 """
 
 import os
+from collections import Counter
 
 from databroom.core import cleaning_ops  # noqa: F401  (registers every operation)
 from databroom.core import registry
 from databroom.core.datasets import DatasetRegistry
 from databroom.core.debug_logger import debug_log
 from databroom.core.engine import copy_df, detect_backend
-from databroom.core.history_tracker import build_log_entry
+from databroom.core.history_tracker import build_log_entry, schema_of
+from databroom.core.memory import frame_buffers
 from databroom.core.pipeline_io import (
     load_pipeline,
     load_pipeline_document,
@@ -31,9 +33,14 @@ class CleaningPipeline:
         self.df_original = copy_df(df)  # Store the original DataFrame
         self.operations = registry.names()
         self.history_list = []
-        self.df_snapshots = [copy_df(df)]  # Store DataFrame snapshots for step back
+        # The state after 0, 1, 2... steps, for step back. None: released to save memory (see
+        # limit_states); it is computed again when it is needed
+        self.df_snapshots = [self.df_original]
         self.datasets = DatasetRegistry()
         self.dataset_snapshots = [self.datasets.snapshot()]
+        self.state_limit = None  # bytes
+        self._step_datasets = []  # the datasets each step could use when it ran
+        self._buffers = [None]  # memory blocks of each state, once known
         debug_log(f"Pipeline initialized with {len(self.operations)} operations", "PIPELINE")
 
     @property
@@ -67,25 +74,125 @@ class CleaningPipeline:
         """
         if not self.can_step_back():
             raise ValueError("No previous state available to step back to")
+        return self.rewind(len(self.history_list) - 1)
 
-        self.df_snapshots.pop()
-        self.dataset_snapshots.pop()
-        if self.history_list:
-            removed_operation = self.history_list.pop()
-            debug_log(f"Removed operation from history: {removed_operation.get('function')}", "PIPELINE")
-
-        self.df = copy_df(self.df_snapshots[-1])
+    def rewind(self, count):
+        """Go back to the state after the first ``count`` steps, forgetting the later ones."""
+        if count == len(self.history_list):
+            return self.df
+        state = self.at(count)  # raises before anything changes
+        debug_log(f"Going back from {len(self.history_list)} to {count} steps", "PIPELINE")
+        datasets = self.datasets
+        self.__dict__.update(state.__dict__)
+        self.datasets = datasets
         self.datasets.restore_derived(self.dataset_snapshots[-1])
         return self.df
+
+    def at(self, count):
+        """
+        Another pipeline with the state after the first ``count`` steps (0: the
+        original data) and those steps as its history. This one does not change.
+
+        Raises:
+            ValueError: there is no such step, or a released state could not be
+                computed again as it was.
+        """
+        steps = len(self.history_list)
+        if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= steps:
+            raise ValueError(f"count must be a whole number between 0 and {steps}")
+        other = type(self).__new__(type(self))
+        other.operations = self.operations
+        other.df_original = self.df_original
+        other.history_list = self.history_list[:count]
+        other.df_snapshots = self.df_snapshots[:count + 1]
+        other.dataset_snapshots = self.dataset_snapshots[:count + 1]
+        other.state_limit = self.state_limit
+        other._step_datasets = self._step_datasets[:count]
+        other._buffers = self._buffers[:count + 1]
+        other.datasets = self.datasets.copy()
+        other.datasets.restore_derived(other.dataset_snapshots[-1])
+        other._compute_released()
+        other.df = copy_df(other.df_snapshots[-1])
+        return other
+
+    # ------------------------------------------------------------------
+    # Memory of the states
+    # ------------------------------------------------------------------
+
+    def limit_states(self, max_bytes):
+        """
+        Limit the memory of the earlier states (``None``: no limit).
+
+        It counts what they add to the original data and the current state,
+        which are always kept; columns shared by several states count once. Over
+        the limit the oldest states are released. Going back to one of them runs
+        its steps again from the closest earlier state, so the DataFrame given
+        by ``get_df()`` must not be changed in place.
+        """
+        if max_bytes is not None and (isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 0):
+            raise ValueError("the limit must be a whole number of bytes, 0 or more, or None")
+        self.state_limit = max_bytes
+        self._release_states(len(self.df_snapshots) - 1)
+
+    def _release_states(self, current):
+        """Release the oldest states until the ones before ``current`` fit in the limit."""
+        if self.state_limit is None:
+            return
+        states = [i for i in range(current + 1) if self.df_snapshots[i] is not None]
+        for i in states:
+            if self._buffers[i] is None:
+                self._buffers[i] = frame_buffers(self.df_snapshots[i])
+        always = self._buffers[0].keys() | self._buffers[current].keys()
+        extra = {i: {key: size for key, size in self._buffers[i].items() if key not in always}
+                 for i in states if 0 < i < current}
+        uses = Counter(key for blocks in extra.values() for key in blocks)
+        total = sum({key: size for blocks in extra.values() for key, size in blocks.items()}.values())
+        for i, blocks in extra.items():  # oldest first
+            if total <= self.state_limit:
+                break
+            if not blocks:
+                continue  # it takes no memory of its own
+            self.df_snapshots[i] = self._buffers[i] = None
+            for key, size in blocks.items():
+                uses[key] -= 1
+                if not uses[key]:
+                    total -= size
+
+    def _compute_released(self):
+        """Compute the last state again if it was released (and the ones on the way, within the limit)."""
+        last = len(self.df_snapshots) - 1
+        known = max(i for i, state in enumerate(self.df_snapshots) if state is not None)
+        for index in range(known, last):
+            self.df_snapshots[index + 1] = self._run_again(index, self.df_snapshots[index])
+            self._release_states(index + 1)
+
+    def _run_again(self, index, before):
+        """The state after step ``index``, from the state before it."""
+        record = self.history_list[index]
+        if record.get("output"):
+            return before  # its result was stored as a dataset
+        spec = registry.get(record["function"])
+        if spec.legacy:
+            result = spec.func(before, *record["args"], **record["kwargs"])
+        else:
+            result = spec.impl(before, **spec.call_kwargs(record["kwargs"], datasets=self._step_datasets[index],
+                                                          engine=detect_backend(before)))
+        recorded = (record["shape_change"]["after"], record["columns_after"], record["dtypes_after"])
+        if (result.shape, *schema_of(result)) != recorded:
+            raise ValueError(f"Step {index + 1} ({record['function']}) no longer gives the result it gave: "
+                             "was the data changed outside the pipeline?")
+        return result
 
     def restore(self):
         """Restore the DataFrame to its original state."""
         debug_log("Restoring DataFrame to original state", "PIPELINE")
         self.df = copy_df(self.df_original)
         self.history_list = []
-        self.df_snapshots = [copy_df(self.df_original)]
+        self.df_snapshots = [self.df_original]
         self.datasets.clear_derived()
         self.dataset_snapshots = [self.datasets.snapshot()]
+        self._step_datasets = []
+        self._buffers = [None]
         return self.df
 
     # ------------------------------------------------------------------
@@ -114,10 +221,12 @@ class CleaningPipeline:
             # Original operations: parameters are recorded exactly as given
             result = spec.func(before, *args, **kwargs)
             record_args, record_kwargs = args, kwargs
+            datasets = self.datasets.copy()
             new_df = result
         else:
             record_kwargs = spec.normalize(before, args, kwargs, datasets=self.datasets)
             record_args = ()
+            datasets = self.datasets.copy()  # with the DataFrames just given as parameters
             call = spec.call_kwargs(record_kwargs, datasets=self.datasets, engine=detect_backend(before))
             output = call.pop("output", None)
             if spec.resolve is not None:
@@ -136,6 +245,9 @@ class CleaningPipeline:
         )
         self.df_snapshots.append(copy_df(self.df))
         self.dataset_snapshots.append(self.datasets.snapshot())
+        self._step_datasets.append(datasets)
+        self._buffers.append(None)
+        self._release_states(len(self.df_snapshots) - 1)
         debug_log(f"After {spec.name} - shape {self.df.shape}, history {len(self.history_list)}", "PIPELINE")
         return self.df
 

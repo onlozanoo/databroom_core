@@ -186,7 +186,7 @@ def with_column(df, name: str, node: Node, zero_division: str = "null"):
         expr, divisors = compile_polars(node, dict(df.schema), zero_division)
         check_divisors_polars(df, divisors)
         return df.with_columns(expr.alias(name))
-    result = df.copy()
+    result = _engine.copy_df(df)
     result[name] = pandas_column(node, df, zero_division)
     return result
 

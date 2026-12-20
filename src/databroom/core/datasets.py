@@ -141,6 +141,13 @@ class DatasetRegistry:
     # Snapshots (step back / restore)
     # ------------------------------------------------------------------
 
+    def copy(self) -> "DatasetRegistry":
+        """Another registry with the same datasets (the DataFrames are shared)."""
+        other = DatasetRegistry()
+        other._entries = dict(self._entries)
+        other._anonymous = self._anonymous
+        return other
+
     def snapshot(self) -> Dict[str, DatasetEntry]:
         """Shallow snapshot of the derived datasets (source datasets never change)."""
         return {alias: entry for alias, entry in self._entries.items() if entry.derived}

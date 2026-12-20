@@ -13,6 +13,8 @@ import re
 import types
 from typing import Callable, Dict, Iterable, List
 
+from databroom.core.engine import copy_df
+
 _STDLIB_MODULES = {"re", "warnings", "unicodedata", "math", "datetime"}
 
 
@@ -28,11 +30,17 @@ def _is_databroom(obj) -> bool:
     return (getattr(obj, "__module__", "") or "").startswith("databroom.")
 
 
+def _source(func: Callable) -> str:
+    """Source of ``func``. The engine copies tables with ``copy_df`` so the states of a history share memory;
+    a script has no history: it uses the plain pandas copy."""
+    return re.sub(r"\bcopy_df\((\w+)\)", r"\1.copy()", inspect.getsource(func).rstrip())
+
+
 def collect(functions: Iterable[Callable]) -> str:
     """Source of ``functions`` and their databroom dependencies, in dependency order."""
     ordered: List[Callable] = []
     constants: Dict[str, object] = {}
-    seen = set()
+    seen = {(copy_df.__module__, copy_df.__name__)}  # written as df.copy(), see _source
 
     def visit(func):
         key = (func.__module__, func.__name__)
@@ -62,5 +70,5 @@ def collect(functions: Iterable[Callable]) -> str:
             value = set(sorted(value))
         parts.append(f"{name} = {value!r}")
     for func in ordered:
-        parts.append(inspect.getsource(func).rstrip())
+        parts.append(_source(func))
     return "\n\n\n".join(parts)

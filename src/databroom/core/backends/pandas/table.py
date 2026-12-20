@@ -9,6 +9,7 @@ import pandas as pd
 
 from databroom.core.backends._text import strip_accents
 from databroom.core.backends.common import conversion_error, parse_bool_text
+from databroom.core.engine import copy_df
 
 _TMP = "__databroom_pos__"
 
@@ -40,7 +41,7 @@ def _mode_value(s: pd.Series):
 def handle_missing(df: pd.DataFrame, columns: List[str], strategy: str, value: Any = None,
                    group_by: Optional[List[str]] = None, order_by: Optional[List[str]] = None,
                    add_indicator: bool = False, indicator_suffix: str = "_missing") -> pd.DataFrame:
-    result = df.copy()
+    result = copy_df(df)
     if strategy in ("drop_any", "drop_all"):
         missing = result[columns].isna()
         mask = missing.any(axis=1) if strategy == "drop_any" else missing.all(axis=1)
@@ -90,7 +91,7 @@ def handle_missing(df: pd.DataFrame, columns: List[str], strategy: str, value: A
 def drop_duplicates(df: pd.DataFrame, subset: Optional[List[str]] = None, keep: str = "first",
                     order_by: Optional[List[str]] = None) -> pd.DataFrame:
     subset = list(subset) if subset else list(df.columns)
-    work = df.copy()
+    work = copy_df(df)
     work[_TMP] = np.arange(len(df))
     if order_by:
         work = work.sort_values(order_by, kind="mergesort")
@@ -127,7 +128,7 @@ def _text_series(s: pd.Series, steps: List[Dict[str, Any]]) -> pd.Series:
 
 
 def transform_text(df: pd.DataFrame, columns: List[str], steps: List[Dict[str, Any]]) -> pd.DataFrame:
-    result = df.copy()
+    result = copy_df(df)
     for col in columns:
         result[col] = _text_series(df[col], steps)
     return result
@@ -139,7 +140,7 @@ def transform_text(df: pd.DataFrame, columns: List[str], steps: List[Dict[str, A
 
 def replace_values(df: pd.DataFrame, pairs: Dict[str, List[Tuple[Any, Any]]], match: str = "exact",
                    unmapped: str = "keep", default: Any = None) -> pd.DataFrame:
-    result = df.copy()
+    result = copy_df(df)
     ctx = _quiet()
     try:
         for col, col_pairs in pairs.items():
@@ -225,7 +226,7 @@ def _cast(s: pd.Series, target: str, fmt: Optional[str]) -> pd.Series:
 
 def cast_types(df: pd.DataFrame, types: Dict[str, str], errors: str = "raise",
                formats: Optional[Dict[str, str]] = None) -> pd.DataFrame:
-    result = df.copy()
+    result = copy_df(df)
     formats = formats or {}
     for col, target in types.items():
         s = df[col]
@@ -252,7 +253,7 @@ def sort_rows(df: pd.DataFrame, by: List[str], descending: List[bool], nulls_las
 
 
 def add_row_index(df: pd.DataFrame, name: str = "row_id", offset: int = 0) -> pd.DataFrame:
-    result = df.copy().reset_index(drop=True)
+    result = copy_df(df).reset_index(drop=True)
     result.insert(0, name, np.arange(offset, offset + len(df), dtype="int64"))
     return result
 
@@ -342,7 +343,7 @@ def edit_cells(df: pd.DataFrame, edits: List[Dict[str, Any]]) -> pd.DataFrame:
                     f"edit_cells: row {e['row']}, column '{column}' holds {_edit_shown(current)}, expected "
                     f"{_edit_shown(_edit_value(s, e['old']))} (the data changed before this step)"
                 )
-    out = df.copy()
+    out = copy_df(df)
     for column, items in by_column.items():
         s = out[column].copy()
         news = [_edit_value(s, e["new"]) for e in items]

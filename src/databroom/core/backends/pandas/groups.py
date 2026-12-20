@@ -7,6 +7,8 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from databroom.core.engine import copy_df
+
 _POS = "__databroom_pos__"
 
 
@@ -52,7 +54,7 @@ def aggregate(df: pd.DataFrame, group_by: Optional[List[str]], aggs: List[Dict[s
                for a in aggs}
         result = pd.DataFrame([row])
     else:
-        work = df.copy()
+        work = copy_df(df)
         work[_POS] = np.arange(total)
         groups = work.groupby(group_by, dropna=False, sort=False)
         keys = groups[_POS].min().rename(_POS)
@@ -139,7 +141,7 @@ def window(df: pd.DataFrame, column: str, func: str, alias: str, group_by: Optio
            order_by: Optional[List[str]] = None, descending: bool = False, periods: int = 1,
            size: Optional[int] = None, min_periods: int = 1, direction: str = "backward",
            rank_method: str = "min", weight: Optional[str] = None) -> pd.DataFrame:
-    work = df.copy()
+    work = copy_df(df)
     work[_POS] = np.arange(len(df))
     if order_by:
         work = work.sort_values(order_by, kind="mergesort", na_position="last")
@@ -161,7 +163,7 @@ def window(df: pd.DataFrame, column: str, func: str, alias: str, group_by: Optio
     else:
         values = run(source)
     values.index = work[_POS].to_numpy()
-    result = df.copy()
+    result = copy_df(df)
     result[alias] = values.sort_index().to_numpy()
     if func in ("cumcount", "size", "count", "nunique"):
         result[alias] = result[alias].astype("int64")

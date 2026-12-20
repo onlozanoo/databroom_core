@@ -190,9 +190,19 @@ def ensure_dataframe(df: Any) -> None:
 # Backend-agnostic helpers
 # ---------------------------------------------------------------------------
 
+_PANDAS_COPY_ON_WRITE = int(pd.__version__.split(".")[0]) >= 3  # always on since pandas 3
+
+
 def copy_df(df):
-    """Copy a DataFrame (polars clones are cheap: buffers are shared)."""
-    return df.clone() if is_polars(df) else df.copy()
+    """
+    An independent copy of a DataFrame: changing one never changes the other.
+
+    It takes no memory until one of them changes, except with pandas < 3, which
+    has to copy everything.
+    """
+    if is_polars(df):
+        return df.clone()
+    return df.copy(deep=not _PANDAS_COPY_ON_WRITE)
 
 
 def shape(df) -> Tuple[int, int]:

@@ -69,6 +69,24 @@ adicionales* los datasets que el pipeline necesite.
   originales.
 - Los parámetros se validan antes de ejecutar: un error no modifica los datos ni el historial.
 
+### Estados anteriores y memoria (0.9.1)
+
+```python
+antes = broom.at(3)          # otro Broom con el estado tras los 3 primeros pasos; broom no cambia
+broom.rewind(3)              # vuelve a ese estado y olvida los pasos posteriores
+broom.limit_states(200)      # como mucho 200 MB para los estados anteriores (None: sin límite)
+```
+
+- Los estados comparten la memoria de las columnas que un paso no cambia: siempre con polars y, con pandas,
+  desde la versión 3. Con pandas < 3 cada estado es una copia completa.
+- Por defecto se conservan todos los estados. Con `limit_states`, al superar el límite se liberan los más
+  antiguos. Los datos originales y el estado actual se conservan siempre y no cuentan para el límite.
+- Volver a un estado liberado ejecuta otra vez sus pasos desde el estado conservado más cercano, con los
+  datasets que había cuando se ejecutó cada paso. El resultado es el mismo; solo tarda más.
+- Con un límite no se debe modificar en el sitio el DataFrame de `get_df()`: ese cambio no es un paso y no se
+  puede repetir. Si al repetir un paso cambian la forma o el esquema del resultado, se produce un `ValueError`
+  y el historial no se modifica.
+
 ## Editar el historial y reanudar la ejecución (0.8)
 
 Las interfaces que guardan los pasos fuera de un `Broom` (por ejemplo, Databroom GUI, que los guarda en el

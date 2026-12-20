@@ -10,6 +10,7 @@ from databroom.core.backends._text import (
     coerce_columns_list,
     transform_column_names,
 )
+from databroom.core.engine import copy_df
 
 
 def remove_empty_cols(df: pd.DataFrame, threshold: float = 0.9) -> pd.DataFrame:
@@ -30,7 +31,7 @@ def clean_columns(df: pd.DataFrame,
                   snake_case: bool = True,
                   remove_accents: bool = True) -> pd.DataFrame:
     """Remove empty columns, strip accents and snake_case column names."""
-    result_df = df.copy()
+    result_df = copy_df(df)
     if remove_empty:
         result_df = remove_empty_cols(result_df, threshold=empty_threshold)
     result_df.columns = transform_column_names(result_df.columns, remove_accents, snake_case)
@@ -43,7 +44,7 @@ def clean_rows(df: pd.DataFrame,
                remove_accents: bool = True,
                snakecase: bool = True) -> pd.DataFrame:
     """Remove empty rows and clean text values."""
-    result_df = df.copy()
+    result_df = copy_df(df)
     if remove_empty:
         result_df = remove_empty_rows(result_df)
     if clean_text:
@@ -55,29 +56,32 @@ def clean_rows(df: pd.DataFrame,
 
 def rename_column(df: pd.DataFrame, old: str, new: str) -> pd.DataFrame:
     """Rename a single column."""
-    return df.copy().rename(columns={old: new})
+    return copy_df(df).rename(columns={old: new})
 
 
 def reorder_columns(df: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
     """Move the given columns to the front, keeping the rest in order."""
     desired_order = coerce_columns_list(columns)
     remaining = [col for col in df.columns if col not in desired_order]
-    return df[desired_order + remaining].copy()
+    result_df = df[desired_order + remaining]
+    return copy_df(result_df)
 
 
 def drop_columns(df: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
     """Drop the given columns."""
-    return df.drop(columns=coerce_columns_list(columns)).copy()
+    result_df = df.drop(columns=coerce_columns_list(columns))
+    return copy_df(result_df)
 
 
 def keep_columns(df: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
     """Keep only the given columns, in the given order."""
-    return df[coerce_columns_list(columns)].copy()
+    result_df = df[coerce_columns_list(columns)]
+    return copy_df(result_df)
 
 
 def promote_headers(df: pd.DataFrame, row_index: int = 0, drop_promoted_row: bool = True) -> pd.DataFrame:
     """Use a row as the column headers."""
-    result_df = df.copy()
+    result_df = copy_df(df)
     result_df.columns = result_df.iloc[row_index].astype(str).tolist()
     if drop_promoted_row:
         result_df = result_df.drop(result_df.index[row_index]).reset_index(drop=True)
@@ -87,7 +91,7 @@ def promote_headers(df: pd.DataFrame, row_index: int = 0, drop_promoted_row: boo
 def remove_n_rows(df: pd.DataFrame, n: int, last: bool = False) -> pd.DataFrame:
     """Remove the first or last n rows."""
     if n == 0:
-        return df.copy()
+        return copy_df(df)
     if last:
         return df.iloc[:-n].copy()
     return df.iloc[n:].copy()

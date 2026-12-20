@@ -193,6 +193,32 @@ class Broom:
         self.pipeline.step_back()
         return self
     
+    def rewind(self, steps: int):
+        """Go back to the state after the first ``steps`` steps (0: the original data), forgetting the rest."""
+        self.pipeline.rewind(steps)
+        return self
+
+    def at(self, steps: int) -> "Broom":
+        """
+        Another Broom with the state after the first ``steps`` steps (0: the original data) and those steps
+        as its history. This one does not change, and both share the memory of what they have in common.
+        """
+        other = type(self).__new__(type(self))
+        other.df = self.df
+        other.load_report = self.load_report
+        other.pipeline = self.pipeline.at(steps)
+        return other
+
+    def limit_states(self, max_mb: Optional[float]):
+        """
+        Limit the memory of the earlier states kept for ``step_back``, ``rewind`` and ``at`` (None: no limit,
+        the default). The original data and the current state are always kept, besides the limit. Over it the
+        oldest states are released and computed again when needed: results are the same, going back to them
+        takes longer. With a limit, do not change the DataFrame of ``get_df()`` in place.
+        """
+        self.pipeline.limit_states(None if max_mb is None else int(max_mb * 1024 * 1024))
+        return self
+
     def save_pipeline(self, path:str = 'pipeline.json'):
         """ Save the data pipeline from a Broom instance. Return True if successful."""
         return self.pipeline.save_pipeline(path)
