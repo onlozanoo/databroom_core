@@ -79,6 +79,7 @@ def test_a_pickle_becomes_parquet_without_changing_its_types(tmp_path):
     assert not (tmp_path / "out.parquet").exists()
     file_io.convert_to_parquet(source, target, trust_pickle=True)  # a small file, but made with polars
     assert pl.read_parquet(target).schema == {"n": pl.Int64, "d": pl.String}
+    assert isinstance(file_io.read_pickle_table(source, trust_pickle=True), pl.DataFrame)
     frame = CASES["dates"][0].assign(c=pd.Categorical(["a", "b", "a"]))
     file_io.convert_to_parquet(source_with(frame, source), target, trust_pickle=True)
     back = file_io.read_file(target, engine="pandas")[0]

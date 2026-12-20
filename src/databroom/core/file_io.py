@@ -73,8 +73,12 @@ PICKLE_WARNING = (
 )
 
 
-def _read_pickle(source: Any, trust_pickle: bool):
-    """Read a pickled pandas / polars DataFrame (only with explicit trust)."""
+def read_pickle_table(source: Any, trust_pickle: bool = False):
+    """
+    The pandas or polars table of a pickle file, of the library it was saved with (only with explicit trust).
+
+    :func:`read_file` also converts it to the engine in use.
+    """
     if trust_pickle is not True:
         raise UntrustedPickleError(
             f"{PICKLE_WARNING} Pass trust_pickle=True (CLI: --trust-pickle) to read "
@@ -703,7 +707,7 @@ def read_file(
         limited = kwargs
 
     if file_type == "pickle":
-        df = chosen(eng.convert(_read_pickle(source, trust_pickle), selected))
+        df = chosen(eng.convert(read_pickle_table(source, trust_pickle), selected))
         debug_log(f"Loaded pickle - shape {df.shape}", "IO")
         return df, report
 
@@ -866,7 +870,7 @@ def convert_to_parquet(
             debug_log(f"Streaming conversion failed ({_short_error(exc)}); reading the file instead", "IO")
 
     if file_type == "pickle":  # written by the library it was made with, so no type changes on the way
-        df = _read_pickle(input_path, read_kwargs.get("trust_pickle", False))
+        df = read_pickle_table(input_path, read_kwargs.get("trust_pickle", False))
     else:
         df, _ = read_file(input_path, file_type=file_type, engine=selected, **read_kwargs)
     write_file(df, output_path, compression=compression)
