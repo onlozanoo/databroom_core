@@ -176,6 +176,31 @@ run_steps(broom, pasos, datasets={"clientes": info})               # registra lo
   registrados siguen disponibles tras `step_back`, y `check_steps` / `preview_step` los usan.
 - El código generado lee el snapshot como cualquier otra fuente Parquet; no repite la comprobación del hash.
 
+## Trabajar con una parte de las filas (0.9.1)
+
+```python
+from databroom.core.broom import Broom
+from databroom.core.file_io import count_rows
+
+count_rows("ventas.csv", sep=";")                   # filas sin cargar el archivo, o None si no se puede saber
+primeras = Broom.from_file("ventas.csv", sep=";", nrows=100_000)
+ultimas = Broom.from_file("ventas.csv", sep=";", nrows=100_000, take="last")
+al_azar = Broom.from_file("ventas.csv", sep=";", nrows=100_000, take="random", seed=7)
+```
+
+- `nrows` da exactamente ese número de filas en todos los tipos de archivo y con los dos motores: las primeras, las
+  últimas o unas al azar (`take`), siempre en el orden del archivo. La misma semilla (`seed`) da las mismas filas
+  del mismo archivo.
+- Las primeras se leen sin recorrer el resto (salvo en una lista JSON). Para las últimas y las aleatorias hay que
+  recorrer el archivo entero: polars lo hace sin guardarlo en memoria y pandas lo carga antes de recortarlo.
+- `count_rows` acepta las mismas opciones de lectura. Recorre el texto delimitado y el JSON por líneas, y usa los
+  metadatos de Parquet y el tamaño que declara la hoja de Excel. Devuelve `None` con una lista JSON, o si la hoja
+  declara la altura máxima del formato.
+- Las líneas en blanco de un CSV cuentan como filas, igual que las lee polars; pandas las omite.
+- Los pasos preparados con una parte de los datos pueden dar otras columnas o fallar con todos: los tipos, las
+  categorías y las columnas vacías dependen de las filas leídas. Para el resultado definitivo se ejecutan con
+  `run_steps` sobre el archivo completo, y el código se genera con ese historial.
+
 ## Perfil de los datos (0.9.1)
 
 `databroom.core.profiling.profile_data(datos, top=5)` resume un `Broom` o un DataFrame sin cambiarlo. Lee

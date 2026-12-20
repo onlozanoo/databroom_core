@@ -19,12 +19,15 @@ import shutil
 import tempfile
 import uuid
 from dataclasses import dataclass
+from numbers import Integral
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 import polars as pl
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 from databroom.core import engine as eng
 from databroom.core.debug_logger import debug_log
@@ -49,6 +52,7 @@ PARQUET_COMPRESSIONS = ("zstd", "snappy", "gzip", "lz4", "brotli", "none")
 # Delimited text: .csv keeps pandas' default (comma) unless a separator is given;
 # .tsv defaults to tab; .txt has no convention, so its separator is detected.
 SNIFF_DELIMITERS = ",;\t|"
+TAKE = ("first", "last", "random")  # which rows read_file(nrows=...) gives
 _SEPARATOR_KEYS = ("sep", "delimiter", "separator")
 
 _TEMP_DIR = Path(tempfile.gettempdir()) / "databroom"
@@ -292,9 +296,8 @@ def _read_pandas(source: Any, file_type: str, **kwargs) -> pd.DataFrame:
     if file_type == "json":
         return pd.read_json(source, **kwargs)
     if file_type == "parquet":
-        nrows = kwargs.pop("nrows", None)
-        df = pd.read_parquet(source, **kwargs)
-        return df.head(nrows) if nrows is not None else df
+        kwargs.pop("nrows", None)
+        return pd.read_parquet(source, **kwargs)
     raise ValueError(f"Unsupported file type: {file_type}")
 
 
@@ -455,11 +458,154 @@ def _short_error(exc: Exception, limit: int = 200) -> str:
 # Public API
 # ---------------------------------------------------------------------------
 
+def count_rows(source: Any, file_type: Optional[str] = None, **read_options) -> Optional[int]:
+    """
+    Number of data rows of a file without loading it, or ``None`` when that is not possible.
+
+    Parquet files store it, delimited text and line-delimited JSON are scanned, and Excel
+    sheets declare their size. A JSON array has to be read whole: ``None``. ``read_options``
+    are those of :func:`read_file` (separator, encoding, header, sheet...).
+
+    Blank lines of a delimited file count as rows, as polars reads them; pandas skips them.
+    An Excel sheet may declare empty rows at its end; one that declares the maximum height of
+    the format only has formatting applied to the whole sheet: ``None``.
+    """
+    file_type = file_type or detect_file_type(source)
+    options = {key: value for key, value in read_options.items() if key != "nrows"}
+    try:
+        _rewind(source)
+        if file_type == "parquet":
+            return int(pq.ParquetFile(source).metadata.num_rows)
+        if file_type == "csv":
+            return _count_csv_rows(source, _with_default_separator(source, options))
+        if file_type == "excel":
+            return _count_excel_rows(source, options)
+        if file_type == "json" and (options.get("lines") or _peek_json_layout(source) == "ndjson"):
+            return _count_lines(source)
+    except Exception as exc:  # the reader will explain what is wrong with the file
+        debug_log(f"Rows could not be counted: {_short_error(exc)}", "IO")
+    finally:
+        _rewind(source)
+    return None
+
+
+def _count_csv_rows(source: Any, options: Dict[str, Any]) -> Optional[int]:
+    translated = translate_csv_kwargs(options)
+    encoding = str(translated.pop("encoding", None) or "utf8").lower().replace("_", "-")
+    if encoding.startswith(("utf-16", "utf16", "utf-32", "utf32")):
+        return None  # more than one byte per character: a line break cannot be told in the raw file
+    for key in ("columns", "null_values"):
+        translated.pop(key, None)
+    # every column as text and lossy decoding: only the line breaks outside quotes matter
+    lazy = pl.scan_csv(source, encoding="utf8-lossy", infer_schema_length=0, truncate_ragged_lines=True, **translated)
+    return int(lazy.select(pl.len()).collect().item())
+
+
+def _count_excel_rows(source: Any, options: Dict[str, Any]) -> Optional[int]:
+    if set(options) - {"sheet_name", "header"}:
+        return None
+    sheet, header = options.get("sheet_name") or 0, options.get("header", 0)
+    if not isinstance(sheet, (int, str)) or not (header is None or isinstance(header, int)):
+        return None
+    if Path(source_name(source) or "").suffix.lower() == ".xls":
+        import xlrd
+
+        with xlrd.open_workbook(os.fspath(source), on_demand=True) as old_book:
+            height = old_book.sheet_by_index(sheet).nrows if isinstance(sheet, int) else \
+                old_book.sheet_by_name(sheet).nrows
+        limit = 65_536
+    else:
+        import openpyxl
+
+        book = openpyxl.load_workbook(source, read_only=True)
+        try:
+            found = book.worksheets[sheet] if isinstance(sheet, int) else book[sheet]
+            height = found.max_row
+        finally:
+            book.close()
+        limit = 1_048_576
+    if height is None or height >= limit:
+        return None
+    return max(height - (0 if header is None else header + 1), 0)
+
+
+def _count_lines(source: Any) -> int:
+    if hasattr(source, "read"):
+        return sum(1 for line in source if line.strip())
+    with open(os.fspath(source), "rb") as handle:
+        return sum(1 for line in handle if line.strip())
+
+
+def row_positions(total: int, nrows: int, take: str = "first", seed: int = 0) -> np.ndarray:
+    """Positions, in order, of the rows that ``read_file(nrows=, take=, seed=)`` gives of a file of ``total`` rows."""
+    if nrows >= total:
+        return np.arange(total)
+    if take == "random":
+        return np.sort(np.random.default_rng(seed).choice(total, nrows, replace=False, shuffle=False))
+    return np.arange(nrows) if take == "first" else np.arange(total - nrows, total)
+
+
+def _compact(df: pl.DataFrame) -> pl.DataFrame:
+    """The same polars data without memory it does not use: in one piece, and with its texts copied out of the
+    blocks where they were read, which would stay in memory whole for a few of their texts."""
+    df = df.rechunk()
+    try:
+        oldest = pl.CompatLevel.oldest()  # text stored one after another: converting to it copies only what is used
+        texts = [pl.Series(name, df[name].to_arrow(compat_level=oldest))
+                 for name, dtype in df.schema.items() if dtype == pl.String]
+    except (AttributeError, TypeError, pa.ArrowException):  # older polars: correct, with more memory
+        return df
+    return df.with_columns(texts) if texts else df
+
+
+def _take_rows(df: Any, nrows: int, take: str, seed: int) -> Any:
+    """The chosen rows of a DataFrame, in memory of their own (a slice would keep all of it alive)."""
+    total = eng.shape(df)[0]
+    if total <= nrows:
+        return df
+    positions = row_positions(total, nrows, take, seed)
+    return _compact(df[positions]) if eng.is_polars(df) else df.iloc[positions].reset_index(drop=True)
+
+
+_ROW = "__databroom_row"
+
+
+def _scan_rows(source: Any, file_type: str, nrows: int, take: str, seed: int, kwargs: Dict[str, Any]) -> pl.DataFrame:
+    """The last rows or random rows of a file with polars, without holding the rest in memory.
+
+    Raises when polars cannot do it for this file: the caller then reads it whole."""
+    _rewind(source)
+    if file_type == "csv":
+        options = translate_csv_kwargs(kwargs)
+        options.setdefault("infer_schema_length", 10000)  # the same types as _read_polars_csv
+        lazy = pl.scan_csv(source, **options)
+    elif file_type == "parquet" and not kwargs:
+        lazy = pl.scan_parquet(source)
+    elif file_type == "json" and set(kwargs) <= {"lines"} and (kwargs.get("lines") or
+                                                               _peek_json_layout(source) == "ndjson"):
+        lazy = pl.scan_ndjson(source)
+    else:
+        raise TypeError("this file can only be read whole")
+    total = int(lazy.select(pl.len()).collect().item())
+    if take == "last":
+        lazy = lazy.slice(max(total - nrows, 0), nrows)
+    elif total > nrows:
+        positions = pl.Series(row_positions(total, nrows, take, seed)).cast(pl.get_index_type())
+        lazy = lazy.with_row_index(_ROW).filter(pl.col(_ROW).is_in(positions.implode())).drop(_ROW)
+    df = _compact(lazy.collect(engine="streaming"))
+    if df.height != min(nrows, total):
+        raise ValueError("unexpected number of rows")
+    return df
+
+
 def read_file(
     source: Any,
     file_type: Optional[str] = None,
     engine: Optional[str] = eng.AUTO,
     threshold_mb: Optional[float] = None,
+    nrows: Optional[int] = None,
+    take: str = "first",
+    seed: int = 0,
     **kwargs,
 ) -> Tuple[Any, LoadReport]:
     """
@@ -468,6 +614,14 @@ def read_file(
     The engine is chosen from the file size when engine="auto". If polars fails
     to read the file, the Parquet bridge is used (see module docstring).
 
+    ``nrows`` gives only some rows, for every file type and engine: the first
+    ones, the ``"last"`` ones or ``"random"`` ones (``take``), always in the order
+    of the file. ``seed`` chooses the random rows: the same seed gives the same
+    rows of the same file. The first rows of CSV, Excel and (with polars) Parquet
+    files are read without the rest; the last and random rows need to go through
+    the whole file, which polars does without holding it in memory and pandas
+    loading it first.
+
     Returns:
         (DataFrame, LoadReport)
     """
@@ -475,6 +629,12 @@ def read_file(
     if file_type not in SUPPORTED_FILE_TYPES:
         raise ValueError(f"Unsupported file type: {file_type}")
     trust_pickle = kwargs.pop("trust_pickle", False)
+    if nrows is not None and (isinstance(nrows, bool) or not isinstance(nrows, Integral) or nrows < 0):
+        raise ValueError("nrows must be a whole number, 0 or more")
+    if take not in TAKE:
+        raise ValueError(f"take must be one of {TAKE}")
+    if take != "first" and nrows is None:
+        raise ValueError(f"take='{take}' needs nrows, the number of rows")
     if file_type == "csv":
         kwargs = _with_default_separator(source, kwargs)
 
@@ -488,18 +648,34 @@ def read_file(
         separator=(_given_separator(kwargs) or ",") if file_type == "csv" else None,
     )
 
+    def chosen(data):
+        return data if nrows is None else _take_rows(data, nrows, take, seed)
+
+    if nrows is not None and take == "first" and file_type != "json":  # these readers can stop there
+        limited = {**kwargs, "nrows": nrows}
+    else:
+        limited = kwargs
+
     if file_type == "pickle":
-        df = eng.convert(_read_pickle(source, trust_pickle), selected)
+        df = chosen(eng.convert(_read_pickle(source, trust_pickle), selected))
         debug_log(f"Loaded pickle - shape {df.shape}", "IO")
         return df, report
 
     if selected == eng.PANDAS:
-        df = _read_pandas(source, file_type, **kwargs)
+        df = chosen(_read_pandas(source, file_type, **limited))
         debug_log(f"Loaded with pandas - shape {df.shape}", "IO")
         return df, report
 
+    if take != "first":
+        try:
+            df = _scan_rows(source, file_type, nrows, take, seed, kwargs)
+            debug_log(f"Scanned with polars - shape {df.shape}", "IO")
+            return df, report
+        except Exception as exc:
+            debug_log(f"The file has to be read whole: {_short_error(exc)}", "IO")
+
     try:
-        df = _read_polars(source, file_type, **dict(kwargs))
+        df = chosen(_read_polars(source, file_type, **dict(limited)))
         debug_log(f"Loaded with polars - shape {df.shape}", "IO")
         return df, report
     except Exception as exc:
@@ -507,9 +683,9 @@ def read_file(
         debug_log(f"Polars could not read the file: {polars_error}", "IO")
 
     # Parquet bridge: pandas -> temporary Parquet -> polars
-    pdf = make_arrow_safe(_read_pandas(source, file_type, **kwargs))
+    pdf = make_arrow_safe(chosen(_read_pandas(source, file_type, **limited)))
 
-    if "nrows" in kwargs:
+    if nrows is not None:
         # Previews never write temp files
         return pl.from_pandas(pdf), report
 
