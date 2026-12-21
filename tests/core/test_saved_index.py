@@ -125,7 +125,7 @@ def test_scripts_read_the_pickle_and_the_parquet_as_databroom(language, name, tm
     table = {"broom": "df_cleaned", "pandas": "df", "polars": "df"}[language]
     code += f"\n{table}.{'to_csv' if engine == 'pandas' else 'write_csv'}({str(out)!r}" \
             f"{', index=False' if engine == 'pandas' else ''})\n"
-    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=tmp_path,
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", cwd=tmp_path,
                           env={**os.environ, "PYTHONUTF8": "1"})
     assert done.returncode == 0, done.stderr
     expected = tmp_path / "expected.csv"

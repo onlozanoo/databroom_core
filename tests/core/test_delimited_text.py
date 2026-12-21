@@ -1,6 +1,7 @@
 """Delimited text files: .txt / .tsv loading, separator detection and the separator in generated code."""
 
 import io
+import os
 import subprocess
 import sys
 
@@ -147,6 +148,7 @@ def test_generated_pandas_script_runs_on_txt(tmp_path):
     script = tmp_path / "script.py"
     script.write_text(gen.render_script(data_filename=str(data).replace("\\", "/"),
                                         csv_sep=broom.load_report.separator), encoding="utf-8")
-    result = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, cwd=tmp_path)
+    result = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, encoding="utf-8",
+                            cwd=tmp_path, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     assert result.returncode == 0, result.stderr
     assert "(1, 2)" in result.stdout
