@@ -43,6 +43,22 @@ Prefer a visual workspace, with projects, a full table and editable steps?
 [Databroom GUI](https://pypi.org/project/databroom-gui/) is a parallel project built on this package:
 `pip install databroom-gui`.
 
+## What's new in 0.9.3
+
+Fixes, with the Databroom GUI 0.4.3. Pipelines saved by earlier versions keep working, except the one case in the last
+point, and the requirements change in one point.
+
+- **JSON Lines**: pandas reads `.ndjson` and `.jsonl` files, and `.json` files with one object per line, as polars did
+  (it failed with "Trailing data"). A `.ndjson` file of a single line is read as lines by both engines.
+- **When polars cannot read a file**: `broom.load_report.fallback_used` and `fallback_reason` also say so when only some
+  rows were read (`nrows`); there is no temporary Parquet file then (`temp_parquet_path` is `None`).
+- **Scripts**: the generated pandas and polars scripts are the same in every run (the order of some sets changed).
+- **Requires polars 1.37 or later**, the first version that passes the tests: older versions lack functions Databroom
+  uses or count some rows differently. Samples of the first rows keep only their own memory with any version.
+- **Changes in what is computed**: in expressions (`derive`, `filter_rows`, `case_when`...), `*` multiplies numbers
+  only. With pandas, a text times a number repeated the text (`"ab" * 2` gave `"abab"`); polars, R and SQL Server
+  reject it, and now pandas does too, with a message that suggests `cast_types`.
+
 ## What's new in 0.9.2
 
 Your own operations, pickle files and a fix of the empty threshold (with the Databroom GUI 0.4.2). Pipelines saved by
