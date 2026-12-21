@@ -36,6 +36,25 @@ def _source(func: Callable) -> str:
     return re.sub(r"\bcopy_df\((\w+)\)", r"\1.copy()", inspect.getsource(func).rstrip())
 
 
+def literal(value: object) -> str:
+    """Python literal of a constant, the same in every run: ``repr`` of a set of strings follows the hash seed of
+    the process, so the items of sets are written in sorted order."""
+    if isinstance(value, (set, frozenset)):
+        items = sorted(literal(item) for item in value)
+        if not items:
+            return "set()" if isinstance(value, set) else "frozenset()"
+        text = "{" + ", ".join(items) + "}"
+        return text if isinstance(value, set) else f"frozenset({text})"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{literal(key)}: {literal(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(literal(item) for item in value) + "]"
+    if isinstance(value, tuple):
+        items = [literal(item) for item in value]
+        return f"({items[0]},)" if len(items) == 1 else "(" + ", ".join(items) + ")"
+    return repr(value)
+
+
 def collect(functions: Iterable[Callable]) -> str:
     """Source of ``functions`` and their databroom dependencies, in dependency order."""
     ordered: List[Callable] = []
@@ -66,9 +85,7 @@ def collect(functions: Iterable[Callable]) -> str:
         if isinstance(value, re.Pattern):
             parts.append(f"{name} = re.compile({value.pattern!r}, {int(value.flags)})")
             continue
-        if isinstance(value, set):
-            value = set(sorted(value))
-        parts.append(f"{name} = {value!r}")
+        parts.append(f"{name} = {literal(value)}")
     for func in ordered:
         parts.append(_source(func))
     return "\n\n\n".join(parts)

@@ -21,6 +21,45 @@ def test_repeated_steps_are_kept(broom):
     assert gen.generate_code().count(".remove_n_rows(n=1)") == 2
 
 
+SCRIPT = """
+import pandas as pd
+from databroom import Broom
+from databroom.generators.base import CodeGenerator
+broom = Broom(pd.DataFrame({"flag": ["yes", "no", "sí", None]})).cast_types(types={"flag": "bool"})
+for language in ("pandas", "polars"):
+    generator = CodeGenerator(language)
+    generator.load_history(broom.get_history())
+    print(generator.render_script("data.csv"))
+"""
+
+
+def test_scripts_are_the_same_in_every_run():
+    """0.9.3: sets in the generated code (the words read as true / false) used to follow the hash seed."""
+    import os
+    import subprocess
+    import sys
+
+    def script(seed):
+        env = {**os.environ, "PYTHONHASHSEED": str(seed), "PYTHONIOENCODING": "utf-8"}
+        text = subprocess.run([sys.executable, "-c", SCRIPT], env=env, capture_output=True, text=True,
+                              encoding="utf-8", check=True).stdout
+        return [line for line in text.splitlines() if not line.startswith("# Date:")]
+
+    first = script(1)
+    assert "TRUE_STRINGS = {'1', 'si', 's\u00ed', 't', 'true', 'y', 'yes'}" in "\n".join(first)
+    assert all(script(seed) == first for seed in (2, 3, 4))
+
+
+def test_literals_of_constants():
+    from databroom.generators.emitters.inline import literal
+
+    assert literal({"b", "a"}) == "{'a', 'b'}" and literal(set()) == "set()"
+    assert literal(frozenset({2, 1})) == "frozenset({1, 2})" and literal(frozenset()) == "frozenset()"
+    assert literal({"k": {"z", "y"}, "t": ("x",), "l": [1, 2]}) == "{'k': {'y', 'z'}, 't': ('x',), 'l': [1, 2]}"
+    for value in ({"b", "a"}, frozenset({2, 1}), {"k": {"z", "y"}, "t": ("x",)}, (), "text", 1.5, None):
+        assert eval(literal(value)) == value
+
+
 def test_language_aliases():
     assert resolve_language("py") == "broom"
     assert resolve_language("R") == "r"
