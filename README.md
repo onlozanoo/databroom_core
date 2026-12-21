@@ -268,9 +268,12 @@ In the terminal, `databroom list <operation> --demo` runs the same examples.
 
 ### **⚙️ Programmatic API**
 - **Chainable methods** for fluent data cleaning workflows
-- **One loader for every file type** (`from_file()`: CSV, TXT, TSV, Excel, JSON, Parquet), whole or only some rows; pickle
-  files only with your permission (`trust_pickle=True`), because reading one can run code
-- **pandas or polars**, chosen from the file size or by you, with the same results
+- **One loader for every file type** (`from_file()`: CSV, TXT, TSV, Excel, JSON and JSON Lines (`.ndjson` / `.jsonl`,
+  one object per line), Parquet), whole or only some rows; pickle files only with your permission (`trust_pickle=True`),
+  because reading one can run code
+- **pandas or polars** (1.37 or later), chosen from the file size or by you, with the same results. When polars cannot
+  read a file, pandas reads it and `broom.load_report` says so (`fallback_used`, `fallback_reason`), also when only
+  some rows were read
 - **Editable history**: go back to any state, and insert, replace, move or disable steps
 - **Profile** of a dataset: types, missing, unique and most frequent values, minimum, maximum and mean
 - **Pipelines**: save the steps as JSON and run them on other data, from Python, the CLI or the GUI
