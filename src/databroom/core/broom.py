@@ -68,10 +68,10 @@ class Broom:
         broom = cls(df, load_report=report)
         if report.fallback_used:
             name = Path(report.source_name or "data").name
+            keep = (f" Keep it with broom.save_temp_parquet('{Path(name).stem}.parquet') or run"
+                    if report.temp_parquet_path else " Make one with")
             warnings.warn(
-                report.fallback_message()
-                + f" Keep it with broom.save_temp_parquet('{Path(name).stem}.parquet')"
-                + f" or run `databroom convert {name}`.",
+                report.fallback_message() + keep + f" `databroom convert {name}`.",
                 DatabroomFallbackWarning,
                 stacklevel=3,
             )

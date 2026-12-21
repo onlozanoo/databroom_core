@@ -99,6 +99,37 @@ def test_ndjson_read_directly_by_polars(tmp_path):
     assert broom.get_df().shape == DATA.shape
 
 
+@pytest.mark.parametrize("name", ["lines.ndjson", "lines.jsonl", "lines.json"])
+@pytest.mark.parametrize("engine", ["pandas", "polars"])
+@pytest.mark.parametrize("rows", [3, 1])
+def test_ndjson_is_read_as_lines_by_both_engines(tmp_path, name, engine, rows):
+    """pandas too (0.9.3): one object per line, also with a single line when the name says so."""
+    path = tmp_path / name
+    DATA.head(rows).to_json(path, orient="records", lines=True)
+    if rows == 1 and name == "lines.json":  # one line of a .json file is a single object: a row of scalars
+        return
+    broom = Broom.from_file(str(path), engine=engine)
+    assert broom.load_report.fallback_used is False
+    assert broom.to_pandas().astype(str).values.tolist() == DATA.head(rows).astype(str).values.tolist()
+    sample, _ = file_io.read_file(str(path), engine=engine, nrows=2)
+    assert len(sample) == min(rows, 2)
+
+
+def test_ndjson_upload_is_read_as_lines(tmp_path):
+    upload = io.BytesIO(DATA.to_json(orient="records", lines=True).encode("utf-8"))
+    upload.name = "uploaded.jsonl"
+    broom = Broom.from_file(upload, engine="pandas")
+    assert broom.get_df().shape == DATA.shape
+
+
+def test_lines_false_reads_a_jsonl_name_as_plain_json(tmp_path):
+    path = tmp_path / "array.jsonl"
+    DATA.to_json(path, orient="records")
+    for engine in ("pandas", "polars"):
+        frame, _ = file_io.read_file(str(path), engine=engine, lines=False)
+        assert frame.shape == DATA.shape
+
+
 def test_uploaded_file_object(files):
     upload = io.BytesIO(files["parquet"].read_bytes())
     upload.name = "uploaded.parquet"
@@ -195,9 +226,14 @@ class TestParquetBridge:
     def test_preview_never_writes_temp_file(self, files, monkeypatch):
         monkeypatch.setattr(pl, "read_csv", lambda *a, **k: (_ for _ in ()).throw(ValueError("boom")))
         before = set(file_io._temp_files)
-        broom = Broom.from_file(str(files["csv"]), engine="polars", nrows=2)
+        with pytest.warns(DatabroomFallbackWarning, match="rows were read with pandas") as caught:
+            broom = Broom.from_file(str(files["csv"]), engine="polars", nrows=2)
         assert broom.engine == "polars"
-        assert broom.load_report.fallback_used is False
+        # 0.9.3: a sample says it was read with pandas too (it used to say nothing), without a temporary file
+        report = broom.load_report
+        assert report.fallback_used is True and "boom" in report.fallback_reason
+        assert report.temp_parquet_path is None
+        assert "save_temp_parquet" not in str(caught[0].message)
         assert set(file_io._temp_files) == before
 
     def test_save_temp_parquet_without_bridge_raises(self, files):

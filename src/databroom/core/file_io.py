@@ -31,6 +31,7 @@ import pyarrow.parquet as pq
 
 from databroom.core import engine as eng
 from databroom.core.debug_logger import debug_log
+from databroom.core.memory import frame_buffers
 
 SUPPORTED_FILE_TYPES = ("csv", "excel", "json", "parquet", "pickle")
 EXTENSION_TO_TYPE = {
@@ -47,6 +48,7 @@ EXTENSION_TO_TYPE = {
     ".pkl": "pickle",
     ".pickle": "pickle",
 }
+JSON_LINES_EXTENSIONS = (".ndjson", ".jsonl")  # one JSON object per line
 PARQUET_COMPRESSIONS = ("zstd", "snappy", "gzip", "lz4", "brotli", "none")
 
 # Delimited text: .csv keeps pandas' default (comma) unless a separator is given;
@@ -150,6 +152,12 @@ class LoadReport:
         if not self.fallback_used:
             return ""
         name = self.source_name or "the file"
+        if self.temp_parquet_path is None:  # only some rows were read: no temporary file
+            return (
+                f"Polars could not read '{name}' directly ({self.fallback_reason}). "
+                f"The rows were read with pandas; processing continues on polars. "
+                f"A Parquet copy of the file is much faster to load."
+            )
         return (
             f"Polars could not read '{name}' directly ({self.fallback_reason}). "
             f"It was read with pandas and converted to a temporary Parquet file "
@@ -343,6 +351,9 @@ def _read_pandas(source: Any, file_type: str, **kwargs) -> pd.DataFrame:
     if file_type == "excel":
         return pd.read_excel(source, **kwargs)
     if file_type == "json":
+        if "lines" not in kwargs and _peek_json_layout(source) == "ndjson":
+            kwargs = {**kwargs, "lines": True}  # one object per line, as polars reads it
+        _rewind(source)
         return pd.read_json(source, **kwargs)
     if file_type == "parquet":
         kwargs.pop("nrows", None)
@@ -440,7 +451,7 @@ def _read_polars_excel(source: Any, **kwargs) -> pl.DataFrame:
     return pl.read_excel(source, **options)
 
 
-def _peek_json_layout(source: Any, peek_bytes: int = 1 << 20) -> str:
+def _peek_json_layout(source: Any, peek_bytes: int = 1 << 20, by_name: bool = True) -> str:
     """
     Classify a JSON file without reading all of it.
 
@@ -448,7 +459,11 @@ def _peek_json_layout(source: Any, peek_bytes: int = 1 << 20) -> str:
     'object' (a single top-level object: pandas 'columns' / 'index' / 'split'
     layouts). polars only reads the first two correctly; it parses a single
     object as one row of structs, so 'object' must go through pandas.
+    A .ndjson / .jsonl file is 'ndjson' by its name (``by_name``), even with one line.
     """
+    name = source_name(source)
+    if by_name and name and Path(name).suffix.lower() in JSON_LINES_EXTENSIONS:
+        return "ndjson"
     head = _peek(source, peek_bytes)
     text = head.decode("utf-8", errors="ignore").lstrip("﻿ \t\r\n")
     if text.startswith("["):
@@ -467,11 +482,11 @@ def _peek_json_layout(source: Any, peek_bytes: int = 1 << 20) -> str:
 
 def _read_polars_json(source: Any, **kwargs) -> pl.DataFrame:
     nrows = kwargs.pop("nrows", None)
-    lines = kwargs.pop("lines", False)
+    lines = kwargs.pop("lines", None)
     if kwargs:
         raise TypeError(f"Options {sorted(kwargs)} are not supported by the polars JSON reader")
 
-    layout = "ndjson" if lines else _peek_json_layout(source)
+    layout = "ndjson" if lines else _peek_json_layout(source, by_name=lines is None)
     if layout == "object":
         raise TypeError(
             "JSON is a single top-level object (pandas 'columns'/'index'/'split' layout); "
@@ -608,6 +623,14 @@ def _compact(df: pl.DataFrame) -> pl.DataFrame:
     return df.with_columns(texts) if texts else df
 
 
+def _holds_more(df: pl.DataFrame) -> bool:
+    """True when a polars table keeps in memory much more than its own data."""
+    try:
+        return sum(frame_buffers(df).values()) > 2 * df.estimated_size() + (1 << 16)
+    except Exception:  # an unusual type: keep it as it is
+        return False
+
+
 def _take_rows(df: Any, nrows: int, take: str, seed: int) -> Any:
     """The chosen rows of a DataFrame, in memory of their own (a slice would keep all of it alive)."""
     total = eng.shape(df)[0]
@@ -699,7 +722,11 @@ def read_file(
     )
 
     def chosen(data):
-        return data if nrows is None else _take_rows(data, nrows, take, seed)
+        if nrows is None:
+            return data
+        if take == "first" and eng.is_polars(data) and _holds_more(data):
+            return _compact(data)  # some polars versions return the first rows in the blocks of many more
+        return _take_rows(data, nrows, take, seed)
 
     if nrows is not None and take == "first" and file_type != "json":  # these readers can stop there
         limited = {**kwargs, "nrows": nrows}
@@ -735,8 +762,11 @@ def read_file(
     # Parquet bridge: pandas -> temporary Parquet -> polars
     pdf = make_arrow_safe(chosen(_read_pandas(source, file_type, **limited)))
 
+    report.fallback_used = True
+    report.fallback_reason = polars_error
     if nrows is not None:
         # Previews never write temp files
+        debug_log(f"Read with pandas - shape {pdf.shape}", "IO")
         return pl.from_pandas(pdf), report
 
     temp_path = _new_temp_parquet_path(source)
@@ -744,8 +774,6 @@ def read_file(
     del pdf
     df = pl.read_parquet(temp_path)
 
-    report.fallback_used = True
-    report.fallback_reason = polars_error
     report.temp_parquet_path = str(temp_path)
     debug_log(f"Parquet bridge used - temp file {temp_path}, shape {df.shape}", "IO")
     return df, report
