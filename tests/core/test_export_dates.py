@@ -91,7 +91,9 @@ def test_csv_dates_are_written_by_polars_as_pandas_writes_them(tmp_path):
     expected = _pandas().to_csv(index=False).splitlines()  # what pandas wrote before 1.0, and still writes
     assert _csv(_pandas(), tmp_path, "pandas") == expected
     assert _csv(_polars(), tmp_path, "polars") == expected
-    assert expected[1].startswith("2024-01-31 10:30:00.000000000,2024-01-31 10:30:00-05:00,1 days 02:00:00,2024-01-31,")
+    # pandas 3 also gives the zone and duration columns the digits of their most precise value
+    assert expected[1].startswith("2024-01-31 10:30:00.000000000,2024-01-31 10:30:00")
+    assert ",1 days 02:00:00" in expected[1] and ",2024-01-31,10:30:05,1.5,a" in expected[1]
 
 
 @pytest.mark.parametrize("values", [

@@ -59,8 +59,9 @@ Since 1.0 both engines write the same text for dates, times, date-times and dura
 - JSON uses ISO 8601. A fraction of a second takes 3, 6 or 9 digits, the fewest that keep it exact, and none for a
   whole second. Before 1.0, pandas wrote the number of milliseconds since 1970 (`1706697000000`), and polars wrote text
   with a space and no time zone conversion. pandas 4 will write ISO text by default too.
-- CSV and the clipboard use the text pandas writes, which is what pandas files held before 1.0: polars now writes the
-  same. pandas applies its rules to the whole column. A date-time column whose times are all midnight is written as
+- CSV and the clipboard use the text the installed pandas writes, which is what pandas files held before 1.0: polars
+  now writes the same. pandas applies its rules to the whole column (pandas 3 also to time zones and durations:
+  `2024-01-31 10:30:00.000-05:00` when another value of the column has milliseconds). A date-time column whose times are all midnight is written as
   dates only, and every value of a column gets the fraction digits its most precise value needs
   (`2024-01-31 10:30:00.500` and `2024-02-01 08:00:00.000`). polars alone writes `2024-01-31T10:30:00.000000000` and
   cannot write durations to CSV.
