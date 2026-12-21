@@ -1,7 +1,7 @@
 # databroom/cli/config.py
 
 import inspect
-from typing import Dict, List, Any, Union
+from typing import Dict, Any
 from databroom.core import cleaning_ops
 from databroom.core.broom import Broom
 
@@ -9,20 +9,21 @@ from databroom.core.broom import Broom
 available_functions = [name for name, obj in inspect.getmembers(cleaning_ops, inspect.isfunction)]
 
 # Get Broom methods that correspond to cleaning_ops functions
-Broom_methods = [name for name in dir(Broom) 
-                   if not name.startswith('_') 
+Broom_methods = [name for name in dir(Broom)
+                   if not name.startswith('_')
                    and callable(getattr(Broom, name))
                    and name in available_functions]
+
 
 def extract_function_params(func) -> Dict[str, Any]:
     """Extracts function parameters with their types and default values"""
     sig = inspect.signature(func)
     params = {}
-    
+
     for param_name, param in sig.parameters.items():
         if param_name == 'df':  # Skip the DataFrame parameter
             continue
-            
+
         param_info = {
             'name': param_name,
             'type': param.annotation if param.annotation != inspect.Parameter.empty else str,
@@ -30,8 +31,9 @@ def extract_function_params(func) -> Dict[str, Any]:
             'required': param.default == inspect.Parameter.empty
         }
         params[param_name] = param_info
-    
+
     return params
+
 
 def extract_docstring_summary(func) -> str:
     """Extracts the first line of the docstring as help text"""
@@ -39,12 +41,13 @@ def extract_docstring_summary(func) -> str:
         return func.__doc__.split('\n')[0].strip().rstrip('.')
     return f"Apply {func.__name__} operation"
 
+
 # Automatic operation mapping with full introspection
 CLEANING_OPERATIONS = {}
 for method_name in Broom_methods:
     # Look up the matching function in cleaning_ops
     func = getattr(cleaning_ops, method_name)
-    
+
     CLEANING_OPERATIONS[method_name] = {
         'method': method_name,
         'function': func,
@@ -63,7 +66,7 @@ SUPPORTED_ENGINES = ['auto', 'pandas', 'polars']
 # Mapping extensions to types
 FILE_TYPE_MAPPING = {
     '.csv': 'csv',
-    '.xlsx': 'excel', 
+    '.xlsx': 'excel',
     '.xls': 'excel',
     '.json': 'json',
     '.parquet': 'parquet',

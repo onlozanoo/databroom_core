@@ -6,7 +6,6 @@ import polars as pl
 import pytest
 
 from databroom import Broom
-from databroom.generators.base import UntranslatableStepError
 from tests.codegen_support import bools_as_numbers, generator, normalize, run_engine, run_python, run_tsql
 
 

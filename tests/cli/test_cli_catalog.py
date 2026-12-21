@@ -79,9 +79,11 @@ def test_pickle_needs_trust(tmp_path):
     path = tmp_path / "data.pkl"
     pd.DataFrame({"a": [1, 2]}).to_pickle(path)
     out = tmp_path / "out.csv"
-    result = runner.invoke(app, ["clean", str(path), "--step", 'derive={"expressions": {"b": "a + 1"}}', "-o", str(out)])
+    result = runner.invoke(app, ["clean", str(path), "--step", 'derive={"expressions": {"b": "a + '
+                                                               '1"}}', "-o", str(out)])
     assert result.exit_code == 1 and "trust_pickle" in result.output
-    result = runner.invoke(app, ["clean", str(path), "--trust-pickle", "--step", 'derive={"expressions": {"b": "a + 1"}}',
+    result = runner.invoke(app, ["clean", str(path), "--trust-pickle", "--step", 'derive={"expressions": {"b": "a + '
+                                                                                 '1"}}',
                                  "-o", str(out)])
     assert result.exit_code == 0, result.output
     assert pd.read_csv(out)["b"].tolist() == [2, 3]

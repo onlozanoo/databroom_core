@@ -10,7 +10,6 @@ from databroom.core.ops._common import (
     check_new_names,
     column_category,
     compatible,
-    require_columns,
     require_numeric,
     require_text,
     to_datetime_value,

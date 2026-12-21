@@ -7,10 +7,9 @@ Datasets are referenced by alias (``broom.add_dataset("clients", ...)``),
 which keeps pipelines serializable.
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 from databroom.core import engine as _engine
-from databroom.core.backends.common import dtype_category
 from databroom.core.ops._common import backend, column_category
 from databroom.core.registry import INTEGRATION, OperationError, Param, operation
 

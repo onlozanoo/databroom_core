@@ -20,7 +20,8 @@ from databroom.generators.base import CodeGenerator
 Steps = List[Tuple[str, Dict[str, Any]]]
 
 
-def run_engine(df: pd.DataFrame, steps: Steps, engine: str, datasets: Optional[Dict[str, pd.DataFrame]] = None) -> Broom:
+def run_engine(df: pd.DataFrame, steps: Steps, engine: str,
+               datasets: Optional[Dict[str, pd.DataFrame]] = None) -> Broom:
     data = df.copy() if engine == "pandas" else pl.from_pandas(df)
     broom = Broom(data)
     for alias, other in (datasets or {}).items():
@@ -73,7 +74,8 @@ def run_python(broom: Broom, language: str, df: pd.DataFrame,
     body, state = gen.translate()
     namespace: Dict[str, Any] = {
         "pd": pd, "np": np, "pl": pl, "re": re, "warnings": warnings, "unicodedata": unicodedata,
-        "datetime": dt, "Any": Any, "Iterable": Iterable, "Dict": Dict, "List": List, "Optional": Optional, "Tuple": Tuple,
+        "datetime": dt, "Any": Any, "Iterable": Iterable, "Dict": Dict, "List": List, "Optional": Optional,
+        "Tuple": Tuple,
     }
     if language == "python":
         start = Broom(df.copy())

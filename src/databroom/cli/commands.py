@@ -1,13 +1,13 @@
 # databroom/cli/commands.py
 
 import typer
-from typing import Optional, Dict, Any, Annotated, List
+from typing import Optional, Annotated, List
 from rich.console import Console
 from databroom.core import custom
 from .config import CLEANING_OPERATIONS, MESSAGES
-from .operations import OperationApplier, parse_operation_flags_and_params
+from .operations import OperationApplier
 from .utils import (
-    validate_input_file, 
+    validate_input_file,
     validate_output_file,
     validate_engine,
     load_dataframe,
@@ -24,125 +24,190 @@ from .utils import (
 
 console = Console()
 
+
 def clean_command(
     # Input
-    input_file: Annotated[str, typer.Argument(help="[bold cyan]Input file path[/bold cyan] ([green]CSV, Excel, JSON[/green])")],
+    input_file: Annotated[str, typer.Argument(help="[bold cyan]Input file path[/bold cyan] ([green]CSV, Excel, "
+                                                   "JSON[/green])")],
 
     # Output Options
     output_file: Annotated[Optional[str], typer.Option("--output-file", "-o",
-                                                      help=r"[bold blue]\[OUTPUT][/bold blue] Output file path for cleaned data")] = None,
+                                                      help=r"[bold blue]\[OUTPUT][/bold blue] Output file path for "
+                                                           r"cleaned data")] = None,
     output_code: Annotated[Optional[str], typer.Option("--output-code", "-c",
-                                                      help=r"[bold blue]\[OUTPUT][/bold blue] Output file path for generated code")] = None,
+                                                      help=r"[bold blue]\[OUTPUT][/bold blue] Output file path for "
+                                                           r"generated code")] = None,
     lang: Annotated[str, typer.Option("--lang", "-l",
-                                     help=r"[bold blue]\[OUTPUT][/bold blue] Code language: [green]py[/green] (Databroom), [green]pandas[/green], [green]polars[/green], [green]r[/green], [green]sql[/green] (SQL Server)")] = "py",
+                                     help=r"[bold blue]\[OUTPUT][/bold blue] Code language: [green]py[/green] "
+                                          r"(Databroom), [green]pandas[/green], [green]polars[/green], "
+                                          r"[green]r[/green], [green]sql[/green] (SQL Server)")] = "py",
     allow_partial_code: Annotated[bool, typer.Option("--allow-partial-code",
-                                                     help=r"[bold blue]\[OUTPUT][/bold blue] Write the script even if some steps cannot be translated (an explicit stop is inserted at those steps)")] = False,
+                                                     help=r"[bold blue]\[OUTPUT][/bold blue] Write the script even if "
+                                                          r"some steps cannot be translated (an explicit stop is "
+                                                          r"inserted at those steps)")] = False,
     pipeline_file: Annotated[Optional[str], typer.Option("--pipeline-file",
-                                                        help=r"[bold blue]\[OUTPUT][/bold blue] Path to save the cleaning pipeline as JSON for reuse. This allows you to save the sequence of operations applied to your data, which can be loaded and executed later using the 'run' command.")] = None,
+                                                        help=r"[bold blue]\[OUTPUT][/bold blue] Path to save the "
+                                                             r"cleaning pipeline as JSON for reuse. This allows you to "
+                                                             r"save the sequence of operations applied to your data, "
+                                                             r"which can be loaded and executed later using the 'run' "
+                                                             r"command.")] = None,
 
 
 
     # Engine Options
     engine: Annotated[str, typer.Option("--engine", "-e",
-                                       help=r"[bold magenta]\[ENGINE][/bold magenta] DataFrame engine: [green]auto[/green] (pick from file size), [green]pandas[/green] or [green]polars[/green]")] = "auto",
+                                       help=r"[bold magenta]\[ENGINE][/bold magenta] DataFrame engine: "
+                                            r"[green]auto[/green] (pick from file size), [green]pandas[/green] or "
+                                            r"[green]polars[/green]")] = "auto",
     polars_threshold_mb: Annotated[Optional[float], typer.Option("--polars-threshold-mb",
-                                                                help=r"[bold magenta]\[ENGINE][/bold magenta] File size (MB) from which auto mode uses polars [dim]default: 50[/dim]")] = None,
+                                                                help=r"[bold magenta]\[ENGINE][/bold magenta] File "
+                                                                     r"size (MB) from which auto mode uses polars "
+                                                                     r"[dim]default: 50[/dim]")] = None,
     save_parquet: Annotated[bool, typer.Option("--save-parquet",
-                                              help=r"[bold magenta]\[ENGINE][/bold magenta] Also save the input data as Parquet for faster future loads")] = False,
+                                              help=r"[bold magenta]\[ENGINE][/bold magenta] Also save the input data "
+                                                   r"as Parquet for faster future loads")] = False,
     parquet_path: Annotated[Optional[str], typer.Option("--parquet-path",
-                                                       help=r"[bold magenta]\[ENGINE][/bold magenta] Where --save-parquet writes [dim]default: input name with .parquet[/dim]")] = None,
+                                                       help=r"[bold magenta]\[ENGINE][/bold magenta] Where "
+                                                            r"--save-parquet writes [dim]default: input name with "
+                                                            r".parquet[/dim]")] = None,
     # Behavior Options
     verbose: Annotated[bool, typer.Option("--verbose", "-v",
-                                         help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show detailed processing information")] = False,
+                                         help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show detailed processing "
+                                              r"information")] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q",
-                                       help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Suppress non-essential output")] = False,
+                                       help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Suppress non-essential "
+                                            r"output")] = False,
     show_info: Annotated[bool, typer.Option("--info",
-                                           help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show DataFrame information before and after processing")] = False,
+                                           help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show DataFrame information "
+                                                r"before and after processing")] = False,
 
     # Catalog operations, datasets and I/O
     steps: Annotated[Optional[List[str]], typer.Option("--step",
-                                                     help=r"[bold green]\[CATALOG][/bold green] Operation to apply, repeatable: [cyan]name[/cyan] or [cyan]'name={\"param\": value}'[/cyan] (see 'databroom list')")] = None,
+                                                     help=r"[bold green]\[CATALOG][/bold green] Operation to apply, "
+                                                          r"repeatable: [cyan]name[/cyan] or [cyan]'name={\"param\": "
+                                                          r"value}'[/cyan] (see 'databroom list')")] = None,
     datasets: Annotated[Optional[List[str]], typer.Option("--dataset",
-                                                        help=r"[bold green]\[CATALOG][/bold green] Named dataset for joins / reconciliation / referential checks, repeatable: [cyan]alias=path[/cyan]")] = None,
+                                                        help=r"[bold green]\[CATALOG][/bold green] Named dataset for "
+                                                             r"joins / reconciliation / referential checks, "
+                                                             r"repeatable: [cyan]alias=path[/cyan]")] = None,
     trust_pickle: Annotated[bool, typer.Option("--trust-pickle",
-                                              help=r"[bold red]\[SECURITY][/bold red] Allow reading .pkl files (only for files you trust: unpickling can execute code)")] = False,
+                                              help=r"[bold red]\[SECURITY][/bold red] Allow reading .pkl files (only "
+                                                   r"for files you trust: unpickling can execute code)")] = False,
     to_clipboard: Annotated[bool, typer.Option("--to-clipboard",
-                                              help=r"[bold blue]\[OUTPUT][/bold blue] Copy the result to the clipboard (tab separated)")] = False,
+                                              help=r"[bold blue]\[OUTPUT][/bold blue] Copy the result to the clipboard "
+                                                   r"(tab separated)")] = False,
 
     # NEW SIMPLIFIED CLEANING OPERATIONS
     clean_all: Annotated[bool, typer.Option("--clean-all",
-                                           help=r"[bold green]\[SMART CLEAN][/bold green] Clean everything: columns + rows with all operations enabled")] = False,
+                                           help=r"[bold green]\[SMART CLEAN][/bold green] Clean everything: columns + "
+                                                r"rows with all operations enabled")] = False,
     clean_columns: Annotated[bool, typer.Option("--clean-columns",
-                                               help=r"[bold green]\[SMART CLEAN][/bold green] Clean column names: snake_case + remove accents + remove empty")] = False,
+                                               help=r"[bold green]\[SMART CLEAN][/bold green] Clean column names: "
+                                                    r"snake_case + remove accents + remove empty")] = False,
     clean_rows: Annotated[bool, typer.Option("--clean-rows",
-                                            help=r"[bold green]\[SMART CLEAN][/bold green] Clean row data: snake_case + remove accents + remove empty")] = False,
+                                            help=r"[bold green]\[SMART CLEAN][/bold green] Clean row data: snake_case "
+                                                 r"+ remove accents + remove empty")] = False,
 
     # ADVANCED COLUMN OPTIONS
     no_snakecase_cols: Annotated[bool, typer.Option("--no-snakecase-cols",
-                                                    help=r"[bold red]\[ADVANCED][/bold red] Disable snake_case conversion for column names")] = False,
+                                                    help=r"[bold red]\[ADVANCED][/bold red] Disable snake_case "
+                                                         r"conversion for column names")] = False,
     no_remove_accents_cols: Annotated[bool, typer.Option("--no-remove-accents-cols",
-                                                        help=r"[bold red]\[ADVANCED][/bold red] Keep accents in column names")] = False,
+                                                        help=r"[bold red]\[ADVANCED][/bold red] Keep accents in column "
+                                                             r"names")] = False,
     no_remove_empty_cols: Annotated[bool, typer.Option("--no-remove-empty-cols",
-                                                      help=r"[bold red]\[ADVANCED][/bold red] Keep empty columns")] = False,
+                                                      help=r"[bold red]\[ADVANCED][/bold red] Keep empty "
+                                                           r"columns")] = False,
 
     # ADVANCED ROW OPTIONS
     no_clean_text: Annotated[bool, typer.Option("--no-clean-text",
-                                               help=r"[bold red]\[ADVANCED][/bold red] Disable text cleaning in row values")] = False,
+                                               help=r"[bold red]\[ADVANCED][/bold red] Disable text cleaning in row "
+                                                    r"values")] = False,
     no_remove_accents_vals: Annotated[bool, typer.Option("--no-remove-accents-vals",
-                                                        help=r"[bold red]\[ADVANCED][/bold red] Keep accents in text values")] = False,
+                                                        help=r"[bold red]\[ADVANCED][/bold red] Keep accents in text "
+                                                             r"values")] = False,
     no_snakecase: Annotated[bool, typer.Option("--no-snakecase",
-                                              help=r"[bold red]\[ADVANCED][/bold red] Keep original text case and spaces (no snake_case)")] = False,
+                                              help=r"[bold red]\[ADVANCED][/bold red] Keep original text case and "
+                                                   r"spaces (no snake_case)")] = False,
     no_remove_empty_rows: Annotated[bool, typer.Option("--no-remove-empty-rows",
-                                                      help=r"[bold red]\[ADVANCED][/bold red] Keep empty rows")] = False,
+                                                      help=r"[bold red]\[ADVANCED][/bold red] Keep empty "
+                                                           r"rows")] = False,
 
     # LEGACY OPERATIONS (for backward compatibility)
     remove_empty_cols: Annotated[bool, typer.Option("--remove-empty-cols",
-                                                   help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: Remove empty columns (use --clean-columns instead)")] = False,
+                                                   help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: Remove empty "
+                                                        r"columns (use --clean-columns instead)")] = False,
     remove_empty_rows: Annotated[bool, typer.Option("--remove-empty-rows",
-                                                   help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: Remove empty rows (use --clean-rows instead)")] = False,
+                                                   help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: Remove empty "
+                                                        r"rows (use --clean-rows instead)")] = False,
     standardize_column_names: Annotated[bool, typer.Option("--standardize-column-names",
-                                                          help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: snake_case columns (use --clean-columns instead)")] = False,
+                                                          help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: "
+                                                               r"snake_case columns (use --clean-columns "
+                                                               r"instead)")] = False,
     normalize_column_names: Annotated[bool, typer.Option("--normalize-column-names",
-                                                        help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: Remove accents from columns (use --clean-columns instead)")] = False,
+                                                        help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: "
+                                                             r"Remove accents from columns (use "
+                                                             r"--clean-columns instead)")] = False,
     normalize_values: Annotated[bool, typer.Option("--normalize-values",
-                                                  help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: Remove accents from values (use --clean-rows instead)")] = False,
+                                                  help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: Remove accents "
+                                                       r"from values (use --clean-rows instead)")] = False,
     standardize_values: Annotated[bool, typer.Option("--standardize-values",
-                                                    help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: Clean text values (use --clean-rows instead)")] = False,
+                                                    help=r"[bold yellow]\[LEGACY][/bold yellow] Legacy: Clean text "
+                                                         r"values (use --clean-rows instead)")] = False,
     promote_headers: Annotated[bool, typer.Option("--promote-headers",
-                                                 help=r"[bold green]\[NEW][/bold green] Promote first row to become column headers and remove it")] = False,
+                                                 help=r"[bold green]\[NEW][/bold green] Promote first row to become "
+                                                      r"column headers and remove it")] = False,
 
     # STRUCTURE & COLUMN MANAGEMENT
     rename_column: Annotated[bool, typer.Option("--rename-column",
-                                                help=r"[bold cyan]\[STRUCTURE][/bold cyan] Rename a column to a new label")] = False,
+                                                help=r"[bold cyan]\[STRUCTURE][/bold cyan] Rename a column to a new "
+                                                     r"label")] = False,
     rename_column_old: Annotated[Optional[str], typer.Option("--rename-column-old",
-                                                             help=r"[bold cyan]\[STRUCTURE][/bold cyan] Existing column name to rename")] = None,
+                                                             help=r"[bold cyan]\[STRUCTURE][/bold cyan] Existing "
+                                                                  r"column name to rename")] = None,
     rename_column_new: Annotated[Optional[str], typer.Option("--rename-column-new",
-                                                             help=r"[bold cyan]\[STRUCTURE][/bold cyan] Target column name")] = None,
+                                                             help=r"[bold cyan]\[STRUCTURE][/bold cyan] Target column "
+                                                                  r"name")] = None,
 
     reorder_columns: Annotated[bool, typer.Option("--reorder-columns",
-                                                  help=r"[bold cyan]\[STRUCTURE][/bold cyan] Reorder columns; unspecified columns stay at the end")] = False,
+                                                  help=r"[bold cyan]\[STRUCTURE][/bold cyan] Reorder columns; "
+                                                       r"unspecified columns stay at the end")] = False,
     reorder_columns_list: Annotated[Optional[str], typer.Option("--reorder-columns-list",
-                                                                help=r"[bold cyan]\[STRUCTURE][/bold cyan] Comma-separated list describing the desired leading column order")] = None,
+                                                                help=r"[bold cyan]\[STRUCTURE][/bold cyan] "
+                                                                     r"Comma-separated list describing the desired "
+                                                                     r"leading column order")] = None,
 
     drop_columns: Annotated[bool, typer.Option("--drop-columns",
-                                               help=r"[bold cyan]\[STRUCTURE][/bold cyan] Drop selected columns")] = False,
+                                               help=r"[bold cyan]\[STRUCTURE][/bold cyan] Drop selected "
+                                                    r"columns")] = False,
     drop_columns_list: Annotated[Optional[str], typer.Option("--drop-columns-list",
-                                                             help=r"[bold cyan]\[STRUCTURE][/bold cyan] Comma-separated list of columns to drop")] = None,
+                                                             help=r"[bold cyan]\[STRUCTURE][/bold cyan] "
+                                                                  r"Comma-separated list of columns to drop")] = None,
 
     keep_columns: Annotated[bool, typer.Option("--keep-columns",
-                                               help=r"[bold cyan]\[STRUCTURE][/bold cyan] Keep only the listed columns in order")] = False,
+                                               help=r"[bold cyan]\[STRUCTURE][/bold cyan] Keep only the listed columns "
+                                                    r"in order")] = False,
     keep_columns_list: Annotated[Optional[str], typer.Option("--keep-columns-list",
-                                                             help=r"[bold cyan]\[STRUCTURE][/bold cyan] Comma-separated list of columns to retain")] = None,
+                                                             help=r"[bold cyan]\[STRUCTURE][/bold cyan] "
+                                                                  r"Comma-separated list of columns to retain")] = None,
 
     # PARAMETERS
     empty_threshold: Annotated[float, typer.Option("--empty-threshold",
-                                                  help=r"[bold blue]\[PARAMS][/bold blue] Minimum share of filled values to keep a column or a row (--clean-*, --remove-empty-*): with 0.9, more than 10% missing removes it [dim]default: 0.9[/dim]")] = 0.9,
+                                                  help=r"[bold blue]\[PARAMS][/bold blue] Minimum share of filled "
+                                                       r"values to keep a column or a row (--clean-*, "
+                                                       r"--remove-empty-*): with 0.9, more than 10% missing removes it "
+                                                       r"[dim]default: 0.9[/dim]")] = 0.9,
     remove_empty_cols_threshold: Annotated[Optional[float], typer.Option("--remove-empty-cols-threshold",
-                                                              help=r"[bold yellow]\[LEGACY PARAMS][/bold yellow] Legacy parameter (use --empty-threshold instead)")] = None,
+                                                              help=r"[bold yellow]\[LEGACY PARAMS][/bold yellow] "
+                                                                   r"Legacy parameter (use --empty-threshold "
+                                                                   r"instead)")] = None,
     promote_headers_row_index: Annotated[int, typer.Option("--promote-headers-row-index",
-                                                          help=r"[bold blue]\[PARAMS][/bold blue] Row index to promote as headers (0=first row) [dim]default: 0[/dim]")] = 0,
+                                                          help=r"[bold blue]\[PARAMS][/bold blue] Row index to promote "
+                                                               r"as headers (0=first row) [dim]default: 0[/dim]")] = 0,
     promote_headers_drop_row: Annotated[bool, typer.Option("--promote-headers-drop-row/--promote-headers-keep-row",
-                                                          help=r"[bold blue]\[PARAMS][/bold blue] Drop the promoted row after setting as headers [dim]default: drop (True)[/dim]")] = True
+                                                          help=r"[bold blue]\[PARAMS][/bold blue] Drop the promoted "
+                                                               r"row after setting as headers [dim]default: drop "
+                                                               r"(True)[/dim]")] = True
 ):
     """
     [bold]Clean DataFrame with smart operations and generate executable code.[/bold]
@@ -162,7 +227,7 @@ def clean_command(
     to generate Python/R scripts that reproduce the cleaning pipeline, and [blue]--pipeline-file[/blue]
     to save the cleaning pipeline as JSON for reuse.
 
-    
+
 
     [dim]Legacy individual operations (--remove-empty-cols, etc.) still work but --clean-* is recommended.[/dim]
     """
@@ -209,9 +274,12 @@ def clean_command(
         # Use new smart operations
         if verbose:
             selected_ops = []
-            if clean_all: selected_ops.append('clean_all')
-            if clean_columns: selected_ops.append('clean_columns')
-            if clean_rows: selected_ops.append('clean_rows')
+            if clean_all:
+                selected_ops.append('clean_all')
+            if clean_columns:
+                selected_ops.append('clean_columns')
+            if clean_rows:
+                selected_ops.append('clean_rows')
             console.print(f"Smart operations: {selected_ops}")
             console.print(f"Parameters: empty_threshold={empty_threshold}")
 
@@ -345,44 +413,67 @@ def clean_command(
     # Exit code
     raise typer.Exit(0 if success else 1)
 
+
 def run_command(
     # Input
-    input_file: Annotated[str, typer.Argument(help="[bold cyan]Input file path[/bold cyan] ([green]CSV, Excel, JSON[/green])")],
+    input_file: Annotated[str, typer.Argument(help="[bold cyan]Input file path[/bold cyan] ([green]CSV, Excel, "
+                                                   "JSON[/green])")],
     pipeline_file: Annotated[str, typer.Argument(help="[bold cyan]Pipeline JSON file path[/bold cyan]")],
 
     # Output Options
     output_file: Annotated[Optional[str], typer.Option("--output-file", "-o",
-                                                      help=r"[bold blue]\[OUTPUT][/bold blue] Output file path for processed data")] = None,
+                                                      help=r"[bold blue]\[OUTPUT][/bold blue] Output file path for "
+                                                           r"processed data")] = None,
     output_code: Annotated[Optional[str], typer.Option("--output-code", "-c",
-                                                      help=r"[bold blue]\[OUTPUT][/bold blue] Output file path for generated code")] = None,
+                                                      help=r"[bold blue]\[OUTPUT][/bold blue] Output file path for "
+                                                           r"generated code")] = None,
     lang: Annotated[str, typer.Option("--lang", "-l",
-                                     help=r"[bold blue]\[OUTPUT][/bold blue] Code language: [green]py[/green] (Databroom), [green]pandas[/green], [green]polars[/green], [green]r[/green], [green]sql[/green] (SQL Server)")] = "py",
+                                     help=r"[bold blue]\[OUTPUT][/bold blue] Code language: [green]py[/green] "
+                                          r"(Databroom), [green]pandas[/green], [green]polars[/green], "
+                                          r"[green]r[/green], [green]sql[/green] (SQL Server)")] = "py",
     allow_partial_code: Annotated[bool, typer.Option("--allow-partial-code",
-                                                     help=r"[bold blue]\[OUTPUT][/bold blue] Write the script even if some steps cannot be translated (an explicit stop is inserted at those steps)")] = False,
+                                                     help=r"[bold blue]\[OUTPUT][/bold blue] Write the script even if "
+                                                          r"some steps cannot be translated (an explicit stop is "
+                                                          r"inserted at those steps)")] = False,
 
 
     # Engine Options
     engine: Annotated[str, typer.Option("--engine", "-e",
-                                       help=r"[bold magenta]\[ENGINE][/bold magenta] DataFrame engine: [green]auto[/green] (pick from file size), [green]pandas[/green] or [green]polars[/green]")] = "auto",
+                                       help=r"[bold magenta]\[ENGINE][/bold magenta] DataFrame engine: "
+                                            r"[green]auto[/green] (pick from file size), [green]pandas[/green] or "
+                                            r"[green]polars[/green]")] = "auto",
     polars_threshold_mb: Annotated[Optional[float], typer.Option("--polars-threshold-mb",
-                                                                help=r"[bold magenta]\[ENGINE][/bold magenta] File size (MB) from which auto mode uses polars [dim]default: 50[/dim]")] = None,
+                                                                help=r"[bold magenta]\[ENGINE][/bold magenta] File "
+                                                                     r"size (MB) from which auto mode uses polars "
+                                                                     r"[dim]default: 50[/dim]")] = None,
     save_parquet: Annotated[bool, typer.Option("--save-parquet",
-                                              help=r"[bold magenta]\[ENGINE][/bold magenta] Also save the input data as Parquet for faster future loads")] = False,
+                                              help=r"[bold magenta]\[ENGINE][/bold magenta] Also save the input data "
+                                                   r"as Parquet for faster future loads")] = False,
     parquet_path: Annotated[Optional[str], typer.Option("--parquet-path",
-                                                       help=r"[bold magenta]\[ENGINE][/bold magenta] Where --save-parquet writes [dim]default: input name with .parquet[/dim]")] = None,
+                                                       help=r"[bold magenta]\[ENGINE][/bold magenta] Where "
+                                                            r"--save-parquet writes [dim]default: input name with "
+                                                            r".parquet[/dim]")] = None,
     # Behavior Options
     verbose: Annotated[bool, typer.Option("--verbose", "-v",
-                                         help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show detailed processing information")] = False,
+                                         help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show detailed processing "
+                                              r"information")] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q",
-                                       help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Suppress non-essential output")] = False,
+                                       help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Suppress non-essential "
+                                            r"output")] = False,
     show_info: Annotated[bool, typer.Option("--info",
-                                           help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show DataFrame information before and after processing")] = False,
+                                           help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Show DataFrame information "
+                                                r"before and after processing")] = False,
     datasets: Annotated[Optional[List[str]], typer.Option("--dataset",
-                                                        help=r"[bold green]\[CATALOG][/bold green] Named dataset used by the pipeline, repeatable: [cyan]alias=path[/cyan] (overrides the path saved in the pipeline)")] = None,
+                                                        help=r"[bold green]\[CATALOG][/bold green] Named dataset used "
+                                                             r"by the pipeline, repeatable: [cyan]alias=path[/cyan] "
+                                                             r"(overrides the path saved in the pipeline)")] = None,
     trust_pickle: Annotated[bool, typer.Option("--trust-pickle",
-                                              help=r"[bold red]\[SECURITY][/bold red] Allow reading .pkl files (only for files you trust)")] = False,
+                                              help=r"[bold red]\[SECURITY][/bold red] Allow reading .pkl files (only "
+                                                   r"for files you trust)")] = False,
     trust_code: Annotated[bool, typer.Option("--trust-code",
-                                            help=r"[bold red]\[SECURITY][/bold red] Run the Python functions written by a user that the pipeline carries (only after reviewing them: they can do anything you can do)")] = False,
+                                            help=r"[bold red]\[SECURITY][/bold red] Run the Python functions written "
+                                                 r"by a user that the pipeline carries (only after reviewing them: "
+                                                 r"they can do anything you can do)")] = False,
 ):
     """
     [bold]Run a saved cleaning pipeline on DataFrame and generate executable code.[/bold]
@@ -400,7 +491,7 @@ def run_command(
 
     [dim]The pipeline file should be a JSON file saved from a previous cleaning session.[/dim]
     """
-    
+
     # Initial validations
     if not validate_input_file(input_file):
         raise typer.Exit(1)
@@ -508,19 +599,28 @@ def run_command(
 
 
 def convert_command(
-    input_file: Annotated[str, typer.Argument(help="[bold cyan]Input file path[/bold cyan] ([green]CSV, Excel, JSON, Parquet, pickle[/green])")],
+    input_file: Annotated[str, typer.Argument(help="[bold cyan]Input file path[/bold cyan] ([green]CSV, Excel, JSON, "
+                                                   "Parquet, pickle[/green])")],
     output_file: Annotated[Optional[str], typer.Option("--output-file", "-o",
-                                                      help=r"[bold blue]\[OUTPUT][/bold blue] Output .parquet path [dim]default: input name with .parquet[/dim]")] = None,
+                                                      help=r"[bold blue]\[OUTPUT][/bold blue] Output .parquet path "
+                                                           r"[dim]default: input name with .parquet[/dim]")] = None,
     compression: Annotated[str, typer.Option("--compression",
-                                            help=r"[bold blue]\[OUTPUT][/bold blue] Parquet compression ([green]zstd, snappy, gzip, lz4, brotli, none[/green])")] = "zstd",
+                                            help=r"[bold blue]\[OUTPUT][/bold blue] Parquet compression ([green]zstd, "
+                                                 r"snappy, gzip, lz4, brotli, none[/green])")] = "zstd",
     engine: Annotated[str, typer.Option("--engine", "-e",
-                                       help=r"[bold magenta]\[ENGINE][/bold magenta] [green]auto[/green], [green]pandas[/green] or [green]polars[/green] (polars streams large CSVs)")] = "auto",
+                                       help=r"[bold magenta]\[ENGINE][/bold magenta] [green]auto[/green], "
+                                            r"[green]pandas[/green] or [green]polars[/green] (polars streams large "
+                                            r"CSVs)")] = "auto",
     trust_pickle: Annotated[bool, typer.Option("--trust-pickle",
-                                               help=r"[bold red]\[SECURITY][/bold red] Allow reading .pkl files (only for files you trust: unpickling can execute code)")] = False,
+                                               help=r"[bold red]\[SECURITY][/bold red] Allow reading .pkl files (only "
+                                                    r"for files you trust: unpickling can execute code)")] = False,
     polars_threshold_mb: Annotated[Optional[float], typer.Option("--polars-threshold-mb",
-                                                                help=r"[bold magenta]\[ENGINE][/bold magenta] File size (MB) from which auto mode uses polars [dim]default: 50[/dim]")] = None,
+                                                                help=r"[bold magenta]\[ENGINE][/bold magenta] File "
+                                                                     r"size (MB) from which auto mode uses polars "
+                                                                     r"[dim]default: 50[/dim]")] = None,
     quiet: Annotated[bool, typer.Option("--quiet", "-q",
-                                       help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Suppress non-essential output")] = False,
+                                       help=r"[bold yellow]\[BEHAVIOR][/bold yellow] Suppress non-essential "
+                                            r"output")] = False,
 ):
     """
     [bold]Convert a data file to Parquet[/bold] for much faster future loads.
@@ -537,7 +637,8 @@ def convert_command(
     if not validate_engine(engine):
         raise typer.Exit(1)
     if compression.lower() not in file_io.PARQUET_COMPRESSIONS:
-        console.print(f"Unsupported compression: {compression}. Use one of: {', '.join(file_io.PARQUET_COMPRESSIONS)}", style="red")
+        console.print(f"Unsupported compression: {compression}. Use one of: "
+                      f"{', '.join(file_io.PARQUET_COMPRESSIONS)}", style="red")
         raise typer.Exit(1)
 
     try:
@@ -591,7 +692,8 @@ def _print_demo(guides, name, params):
 
 # Additional command to show available operations
 def list_operations(
-    operation: Annotated[Optional[str], typer.Argument(help="Show the parameters and an example of one operation")] = None,
+    operation: Annotated[Optional[str], typer.Argument(help="Show the parameters and an example of one "
+                                                            "operation")] = None,
     category: Annotated[Optional[str], typer.Option("--category", help="Only one category (e.g. validation)")] = None,
     demo: Annotated[bool, typer.Option("--demo", help="Run the operation's examples on demo data and show "
                                                      "the input and the result")] = False,
@@ -716,7 +818,8 @@ def catalog_command(
                 if str(value).startswith("n/a"):
                     return "[dim]n/a[/dim]"
                 return "[yellow]limited[/yellow]"
-            cells += [mark(row[k]) for k in ("pandas_engine", "polars_engine", "python", "pandas", "polars", "r", "sql")]
+            cells += [mark(row[k]) for k in ("pandas_engine", "polars_engine", "python", "pandas", "polars", "r",
+                                             "sql")]
         table.add_row(*cells)
     console.print(table)
     if check:
@@ -738,6 +841,7 @@ def show_available_operations():
             for param, info in config['params'].items():
                 console.print(f"    - {param}: {info['type'].__name__} = {info['default']}")
 
+
 def _gui_installed() -> bool:
     """Whether Databroom GUI (the separate package ``databroom-gui``) is installed."""
     import importlib.util
@@ -749,7 +853,8 @@ def _gui_installed() -> bool:
 
 
 def gui_command(
-    port: Annotated[Optional[int], typer.Option("--port", "-p", help="Port of the GUI (default: the GUI's own, 8765)")] = None,
+    port: Annotated[Optional[int], typer.Option("--port", "-p", help="Port of the GUI (default: the GUI's own, "
+                                                                     "8765)")] = None,
     no_browser: Annotated[bool, typer.Option("--no-browser", help="Don't open the browser")] = False,
 ):
     """
@@ -772,7 +877,8 @@ def gui_command(
 
     if not _gui_installed():
         console.print("[red]Databroom GUI is not installed.[/red]")
-        console.print('Install it with: [bold]pip install "databroom\\[gui]"[/bold] (or [bold]pip install databroom-gui[/bold])')
+        console.print('Install it with: [bold]pip install "databroom\\[gui]"[/bold] (or [bold]pip install '
+                      'databroom-gui[/bold])')
         raise typer.Exit(1)
     command = [sys.executable, "-m", "databroom_gui"]
     if port is not None:
@@ -784,6 +890,7 @@ def gui_command(
     except KeyboardInterrupt:
         code = 0
     raise typer.Exit(code)
+
 
 if __name__ == "__main__":
     # For direct testing

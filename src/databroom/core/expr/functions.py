@@ -70,6 +70,7 @@ def check_date_format(fmt: str) -> str:
             )
     return fmt
 
+
 # Functions handled by the parser itself (never reach the IR as Func)
 PARSER_FUNCTIONS = {
     "col": "Column reference by name: col(\"Name with spaces\")",

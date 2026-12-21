@@ -39,7 +39,8 @@ class Broom:
         self.df = df
         self.load_report = load_report
         self.pipeline = CleaningPipeline(self.df)
-        debug_log(f"Broom initialized - Pipeline created with {len(self.pipeline.operations)} available operations", "BROOM")
+        debug_log(f"Broom initialized - Pipeline created with {len(self.pipeline.operations)} available "
+                  f"operations", "BROOM")
 
     # ------------------------------------------------------------------
     # Factories
@@ -177,29 +178,29 @@ class Broom:
     def get_history(self):
         """Return the complete history of operations performed."""
         return self.pipeline.get_history()
-    
+
     def reset(self):
         """Reset the DataFrame to its initial state."""
         self.pipeline.restore()
         return self
-    
+
     def can_step_back(self):
         """Check if step back is possible."""
         return self.pipeline.can_step_back()
-    
+
     def step_back(self):
         """
         Step back to the previous DataFrame state.
-        
+
         Returns:
             Broom: Self for method chaining
-            
+
         Raises:
             ValueError: If no previous state is available to step back to
         """
         self.pipeline.step_back()
         return self
-    
+
     def rewind(self, steps: int):
         """Go back to the state after the first ``steps`` steps (0: the original data), forgetting the rest."""
         self.pipeline.rewind(steps)
@@ -226,14 +227,14 @@ class Broom:
         self.pipeline.limit_states(None if max_mb is None else int(max_mb * 1024 * 1024))
         return self
 
-    def save_pipeline(self, path:str = 'pipeline.json'):
+    def save_pipeline(self, path: str = 'pipeline.json'):
         """ Save the data pipeline from a Broom instance. Return True if successful."""
         return self.pipeline.save_pipeline(path)
-         
+
     def load_pipeline(self, path: str):
         """ Load data into a Broom instance."""
         return self.pipeline.load_pipeline(path)
-    
+
     def load_pipeline_document(self, path: str):
         """Load a pipeline file as a full v2 document (steps + dataset sources)."""
         return self.pipeline.load_pipeline_document(path)
@@ -307,13 +308,13 @@ class Broom:
                 if output["name"] in self.pipeline.datasets:
                     results[output["name"]] = self.pipeline.datasets.get(output["name"])
         return results
-    
+
     def remove_empty_cols(self, threshold: float = 0.9):
         """Remove empty columns based on a threshold of non-null values."""
         debug_log(f"Broom.remove_empty_cols called with threshold: {threshold}", "BROOM")
         self.pipeline.execute_operation('remove_empty_cols', threshold=threshold)
         debug_log("remove_empty_cols operation completed", "BROOM")
-        
+
         return self
 
     def standardize_column_names(self):
@@ -321,29 +322,30 @@ class Broom:
         self.pipeline.execute_operation('standardize_column_names')
 
         return self
-    
+
     def normalize_column_names(self):
         """Normalize column names by removing accents and special characters."""
         self.pipeline.execute_operation('normalize_column_names')
 
         return self
-    
+
     def normalize_values(self):
         """Normalize values in dataframe."""
         self.pipeline.execute_operation('normalize_values')
 
         return self
-    
+
     def standardize_values(self):
         """Standardize values in a specific column."""
         self.pipeline.execute_operation('standardize_values')
 
         return self
-    
+
     def promote_headers(self, row_index=0, drop_promoted_row=True):
         """Promote a specific row to become the column headers."""
-        debug_log(f"Broom.promote_headers called with params: row_index={row_index}, drop_promoted_row={drop_promoted_row}", "BROOM")
-        self.pipeline.execute_operation('promote_headers', 
+        debug_log(f"Broom.promote_headers called with params: row_index={row_index}, "
+                  f"drop_promoted_row={drop_promoted_row}", "BROOM")
+        self.pipeline.execute_operation('promote_headers',
                                        row_index=row_index,
                                        drop_promoted_row=drop_promoted_row)
         debug_log("promote_headers operation completed", "BROOM")
@@ -394,18 +396,21 @@ class Broom:
     # New simplified cleaning methods
     def clean_columns(self, remove_empty=True, empty_threshold=0.9, snake_case=True, remove_accents=True):
         """Comprehensive column cleaning with all operations enabled by default."""
-        debug_log(f"Broom.clean_columns called with params: remove_empty={remove_empty}, empty_threshold={empty_threshold}, snake_case={snake_case}, remove_accents={remove_accents}", "BROOM")
-        self.pipeline.execute_operation('clean_columns', 
+        debug_log(f"Broom.clean_columns called with params: remove_empty={remove_empty}, "
+                  f"empty_threshold={empty_threshold}, snake_case={snake_case}, "
+                  f"remove_accents={remove_accents}", "BROOM")
+        self.pipeline.execute_operation('clean_columns',
                                        remove_empty=remove_empty,
-                                       empty_threshold=empty_threshold, 
+                                       empty_threshold=empty_threshold,
                                        snake_case=snake_case,
                                        remove_accents=remove_accents)
         debug_log("clean_columns operation completed", "BROOM")
         return self
-    
+
     def clean_rows(self, remove_empty=True, clean_text=True, remove_accents=True, snakecase=True, empty_threshold=0.9):
         """Comprehensive row cleaning with all operations enabled by default."""
-        debug_log(f"Broom.clean_rows called with params: remove_empty={remove_empty}, clean_text={clean_text}, remove_accents={remove_accents}, snakecase={snakecase}", "BROOM")
+        debug_log(f"Broom.clean_rows called with params: remove_empty={remove_empty}, clean_text={clean_text}, "
+                  f"remove_accents={remove_accents}, snakecase={snakecase}", "BROOM")
         self.pipeline.execute_operation('clean_rows',
                                        remove_empty=remove_empty,
                                        clean_text=clean_text,
@@ -414,7 +419,7 @@ class Broom:
                                        **_given_threshold(empty_threshold))
         debug_log("clean_rows operation completed", "BROOM")
         return self
-    
+
     def clean_all(self, empty_threshold=0.9):
         """Ultimate cleaning function - applies both column and row cleaning with all defaults."""
         debug_log("Broom.clean_all called", "BROOM")

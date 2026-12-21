@@ -18,7 +18,7 @@ import datetime as _dt
 import json
 import math
 import re
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional
 
 from databroom.core.expr.functions import FUNCTIONS
 from databroom.core.expr.nodes import BinOp, BoolOp, Cmp, Col, Func, ListLit, Lit, Node, Unary
@@ -223,7 +223,8 @@ R_HELPERS = {
     ),
     "db_check_divisor": (
         "db_check_divisor <- function(b) {\n"
-        "  if (any(as.numeric(b) == 0, na.rm = TRUE)) stop(\"division by zero in expression (zero_division='error')\")\n"
+        "  if (any(as.numeric(b) == 0, na.rm = TRUE)) stop(\"division by zero in expression "
+        "(zero_division='error')\")\n"
         "  invisible(TRUE)\n"
         "}"
     ),

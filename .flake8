@@ -1,0 +1,9 @@
+[flake8]
+# The line length of the code (and of black and isort in pyproject.toml)
+max-line-length = 120
+# E203, W503: slices and line breaks as black writes them; E127, E128: continuation lines aligned the code's own way
+extend-ignore = E203, W503, E127, E128
+exclude = .git, __pycache__, build, dist, .venv, venv, env, .eggs, benchmarks/data
+per-file-ignores =
+    # the examples of the CLI help, one command per line inside the help text
+    src/databroom/cli/main.py: E501

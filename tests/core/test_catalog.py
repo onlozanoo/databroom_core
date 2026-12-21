@@ -1,7 +1,5 @@
 """Acceptance: every item of the 44-operation dictionary runs, on both engines, and exports."""
 
-import pandas as pd
-import polars as pl
 import pytest
 
 import databroom

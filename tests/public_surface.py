@@ -43,8 +43,6 @@ MODULES = [
 _SIMPLE = (bool, int, float, str, type(None))
 
 
-
-
 def literal(value):
     """Stable text of a value: the value of simple literals and of containers of them, else only its type."""
     if isinstance(value, _SIMPLE):

@@ -119,7 +119,8 @@ def _keep(step, state):
 def _promote(step, state):
     _inline(state, pandas_ops.promote_headers)
     p = step.params
-    return [f"{DST} = promote_headers({SRC}, row_index={p['row_index']!r}, drop_promoted_row={p['drop_promoted_row']!r})"]
+    return [f"{DST} = promote_headers({SRC}, row_index={p['row_index']!r}, "
+            f"drop_promoted_row={p['drop_promoted_row']!r})"]
 
 
 @emitter.handles("remove_n_rows")
@@ -136,7 +137,8 @@ def _remove_n(step, state):
 
 @emitter.handles("select_columns")
 def _select(step, state):
-    if not step.resolved and step.params.get("columns") and not step.params.get("dtypes")             and step.params.get("pattern") is None:
+    if (not step.resolved and step.params.get("columns") and not step.params.get("dtypes")
+            and step.params.get("pattern") is None):
         step.resolved = {"columns": list(step.params["columns"])}
     if not step.resolved:
         raise Unsupported("the resolved column selection was not recorded (re-run the pipeline)")
@@ -279,7 +281,8 @@ def assemble_steps(pieces: List[Tuple[Step, Any]]) -> str:
     for step, piece in pieces:
         title = f"# Step {step.index}: {step.heading}"
         if isinstance(piece, Unsupported):
-            blocks.append(f"{title}\nraise NotImplementedError({f'databroom: {step.shown} cannot be exported: {piece.reason}'!r})")
+            blocks.append(f"{title}\nraise "
+                          f"NotImplementedError({f'databroom: {step.shown} cannot be exported: {piece.reason}'!r})")
             break
         dst = f"datasets[{step.output!r}]" if step.output else "df"
         lines = [line.replace(SRC, "df").replace(DST, dst) for line in piece]
@@ -339,10 +342,12 @@ def join_lines(step: Step, state: EmitState, module) -> List[str]:
     lines = [f"_other = datasets[{p['other']!r}]"]
     if p["validate"] in ("1:1", "1:m") and left_keys:
         lines.append(f"if duplicated_keys({SRC}, {left_keys!r}):\n"
-                     f"    raise ValueError(\"Join validation '{p['validate']}' failed: the current data has duplicated keys\")")
+                     f"    raise ValueError(\"Join validation '{p['validate']}' failed: the current data has "
+                     f"duplicated keys\")")
     if p["validate"] in ("1:1", "m:1") and right_keys:
         lines.append(f"if duplicated_keys(_other, {right_keys!r}):\n"
-                     f"    raise ValueError(\"Join validation '{p['validate']}' failed: the other dataset has duplicated keys\")")
+                     f"    raise ValueError(\"Join validation '{p['validate']}' failed: the other dataset has "
+                     f"duplicated keys\")")
     if p["max_rows"] is not None:
         lines.append(f"if estimate_rows({SRC}, _other, {left_keys!r}, {right_keys!r}, {how!r}) > {p['max_rows']!r}:\n"
                      f"    raise ValueError('The join would produce more than max_rows={p['max_rows']} rows')")

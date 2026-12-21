@@ -52,7 +52,8 @@ def test_invalid_engine(csv_file):
 
 def test_save_parquet_flag(csv_file, tmp_path):
     target = tmp_path / "input_copy.parquet"
-    result = runner.invoke(app, ["clean", str(csv_file), "--clean-all", "--save-parquet", "--parquet-path", str(target)])
+    result = runner.invoke(app, ["clean", str(csv_file), "--clean-all", "--save-parquet",
+                                 "--parquet-path", str(target)])
     assert result.exit_code == 0, result.output
     assert pd.read_parquet(target).shape == (4, 3)
 

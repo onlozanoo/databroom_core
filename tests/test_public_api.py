@@ -32,7 +32,8 @@ def _differences(old, new, path=""):
         return broken, added
     if isinstance(old, list) and isinstance(new, list):
         if all(isinstance(v, str) for v in old + new):  # option names, expression functions: order does not matter
-            return [f"removed: {path}: {v}" for v in old if v not in new], [f"added: {path}: {v}" for v in new if v not in old]
+            return ([f"removed: {path}: {v}" for v in old if v not in new],
+                    [f"added: {path}: {v}" for v in new if v not in old])
         if new[:len(old)] == old:  # parameters added at the end of an operation
             return [], [f"added: {path}: {json.dumps(v)}" for v in new[len(old):]]
     if old != new:
@@ -45,7 +46,8 @@ def test_the_public_surface_is_the_documented_one():
     broken, added = _differences(expected, public_surface.surface())
     message = []
     if broken:
-        message += ["Removed or changed: breaking, allowed only in 2.0 (docs/compatibility.md), unless the change only adds "
+        message += ["Removed or changed: breaking, allowed only in 2.0 (docs/compatibility.md), unless the change only "
+                    "adds "
                     "an optional parameter at the end of a signature:", *broken]
     if added:
         message += ["Additions (fine in a minor version):", *added]

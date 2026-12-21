@@ -96,8 +96,10 @@ def reconcile(left: pl.DataFrame, right: pl.DataFrame, keys: List[str], right_ke
     pairs = lk.join(rk, on=keys, how="inner").select("__l", "__r")
     all_l = pl.DataFrame({"__l": list(range(left.height))}, schema={"__l": pl.Int64})
     all_r = pl.DataFrame({"__r": list(range(right.height))}, schema={"__r": pl.Int64})
-    left_only = all_l.join(pairs.select("__l"), on="__l", how="anti").with_columns(pl.lit(-1, dtype=pl.Int64).alias("__r"))
-    right_only = all_r.join(pairs.select("__r"), on="__r", how="anti").select(pl.lit(-1, dtype=pl.Int64).alias("__l"), "__r")
+    left_only = all_l.join(pairs.select("__l"), on="__l", how="anti").with_columns(
+        pl.lit(-1, dtype=pl.Int64).alias("__r"))
+    right_only = all_r.join(pairs.select("__r"), on="__r", how="anti").select(
+        pl.lit(-1, dtype=pl.Int64).alias("__l"), "__r")
     rows = pl.concat([pairs, left_only, right_only], how="vertical").sort(
         [(pl.col("__l") < 0).cast(pl.Int8), pl.col("__l"), pl.col("__r")], maintain_order=True)
     lsel = left.select([pl.col(k).alias(f"__lk_{i}") for i, k in enumerate(keys)] +

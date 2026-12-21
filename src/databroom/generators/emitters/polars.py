@@ -108,7 +108,8 @@ def _keep(step, state):
 def _promote(step, state):
     _inline(state, polars_ops.promote_headers)
     p = step.params
-    return [f"{DST} = promote_headers({SRC}, row_index={p['row_index']!r}, drop_promoted_row={p['drop_promoted_row']!r})"]
+    return [f"{DST} = promote_headers({SRC}, row_index={p['row_index']!r}, "
+            f"drop_promoted_row={p['drop_promoted_row']!r})"]
 
 
 @emitter.handles("remove_n_rows")
@@ -127,7 +128,8 @@ def _remove_n(step, state):
 
 @emitter.handles("select_columns")
 def _select(step, state):
-    if not step.resolved and step.params.get("columns") and not step.params.get("dtypes")             and step.params.get("pattern") is None:
+    if (not step.resolved and step.params.get("columns") and not step.params.get("dtypes")
+            and step.params.get("pattern") is None):
         step.resolved = {"columns": list(step.params["columns"])}
     if not step.resolved:
         raise Unsupported("the resolved column selection was not recorded (re-run the pipeline)")
@@ -165,7 +167,6 @@ def _derive(step, state):
 
 @emitter.handles("handle_missing")
 def _missing(step, state):
-    import datetime as _dt
     from databroom.core.ops._common import value_category
     p = step.params
     columns = list(p["columns"]) if p["columns"] else step.schema_before()

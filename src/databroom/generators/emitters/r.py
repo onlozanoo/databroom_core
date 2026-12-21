@@ -228,7 +228,8 @@ R_OP_HELPERS["db_edit_cells"] = (
     "  same <- (is.na(current) & is.na(old)) | (!is.na(current) & !is.na(old) & current == old)\n"
     "  same[is.na(same)] <- FALSE\n"
     "  if (!all(same)) {\n"
-    "    stop(sprintf(\"edit_cells: row %d, column '%s' does not hold the expected value (the data changed before this step)\",\n"
+    "    stop(sprintf(\"edit_cells: row %d, column '%s' does not hold the expected value (the data changed before this "
+    "step)\",\n"
     "                 rows[!same][1] - 1L, column))\n"
     "  }\n"
     "  x[rows] <- new\n"
@@ -274,7 +275,8 @@ def _is_temporal(step: Step, column: str) -> bool:
 
 @emitter.handles("select_columns")
 def _select_columns(step, state):
-    if not step.resolved and step.params.get("columns") and not step.params.get("dtypes")             and step.params.get("pattern") is None:
+    if (not step.resolved and step.params.get("columns") and not step.params.get("dtypes")
+            and step.params.get("pattern") is None):
         step.resolved = {"columns": list(step.params["columns"])}
     if not step.resolved:
         raise Unsupported("the resolved column selection was not recorded (re-run the pipeline)")
@@ -667,7 +669,8 @@ def _concat(step, state):
     if p["align"] == "strict":
         for a in p["others"]:
             pieces.append(RStatement(
-                f'if (!setequal(names(df), names(datasets[[{string(a)}]]))) stop("concat: dataset {a} has different columns")'))
+                f'if (!setequal(names(df), names(datasets[[{string(a)}]]))) stop("concat: dataset {a} has different '
+                f'columns")'))
     bind = f"bind_rows(main = df, {others}"
     if p["source_column"]:
         bind += f", .id = {string(p['source_column'])})"
@@ -734,7 +737,8 @@ def _aggregate(step, state):
     pieces = ["mutate(.db_row = row_number(), .db_total = n())"]
     if group:
         pieces.append(f"group_by(across(all_of({strings(group)})))")
-    items = [".db_first = min(.db_row)"] + [f"{ident(a['alias'])} = {_summary(a['func'], a['column'], a['weight'], state)}"
+    items = [".db_first = min(.db_row)"] + [f"{ident(a['alias'])} = "
+                                            f"{_summary(a['func'], a['column'], a['weight'], state)}"
                                            for a in aggs]
     pieces.append(f"summarise({', '.join(items)}, .groups = \"drop\")")
     pieces.append("arrange(.db_first)")
@@ -800,7 +804,8 @@ R_OP_HELPERS.update({
         "    g <- mutate(g, .db_fail = !.data[[ck$flag]], .db_mag = mag[.db_pos])\n"
         "    s <- summarise(g, .db_first = min(.db_pos, Inf), n_rows = n(), n_failed = sum(.db_fail),\n"
         "                   sum_abs_diff = if (is.null(ck$magnitude)) NA_real_ else sum(.db_mag, na.rm = TRUE),\n"
-        "                   max_abs_diff = if (is.null(ck$magnitude) || all(is.na(.db_mag))) NA_real_ else max(.db_mag, na.rm = TRUE),\n"
+        "                   max_abs_diff = if (is.null(ck$magnitude) || all(is.na(.db_mag))) NA_real_ else "
+        "max(.db_mag, na.rm = TRUE),\n"
         "                   .groups = \"drop\")\n"
         "    s <- arrange(s, .db_first)\n"
         "    mutate(s, check = ck$name, type = ck$type, columns = ck$columns,\n"
@@ -816,10 +821,12 @@ R_OP_HELPERS.update({
         "  xk <- x %>% mutate(.db_l = row_number()) %>% select(all_of(keys), .db_l, all_of(compare))\n"
         "  yk <- y %>% mutate(.db_r = row_number()) %>% select(all_of(rkeys), .db_r, all_of(compare))\n"
         "  names(yk)[seq_along(rkeys)] <- keys\n"
-        "  for (c in compare) { xk <- rename(xk, !!paste0(c, \"_left\") := !!c); yk <- rename(yk, !!paste0(c, \"_right\") := !!c) }\n"
+        "  for (c in compare) { xk <- rename(xk, !!paste0(c, \"_left\") := !!c); yk <- rename(yk, !!paste0(c, "
+        "\"_right\") := !!c) }\n"
         "  d <- full_join(xk, yk, by = keys, na_matches = \"never\", relationship = \"one-to-one\") %>%\n"
         "    arrange(is.na(.db_l), .db_l, .db_r) %>%\n"
-        "    mutate(`_status` = case_when(is.na(.db_l) ~ \"right_only\", is.na(.db_r) ~ \"left_only\", .default = \"both\"))\n"
+        "    mutate(`_status` = case_when(is.na(.db_l) ~ \"right_only\", is.na(.db_r) ~ \"left_only\", .default = "
+        "\"both\"))\n"
         "  out <- d %>% select(all_of(keys), `_status`)\n"
         "  all_match <- d$`_status` == \"both\"\n"
         "  for (c in compare) {\n"
@@ -932,7 +939,8 @@ def _reconcile(step, state):
                      "`__in_left` = `_status` != \"right_only\")")
         parts = [f"db_summary(.db_f, character(0), {_r_list(RECONCILE_KEY_PLANS)})"]
         if compare:
-            parts.append(f"db_summary(.db_d %>% filter(`_status` == \"both\"), character(0), {_r_list(value_plans(step))})")
+            parts.append(f"db_summary(.db_d %>% filter(`_status` == \"both\"), character(0), "
+                         f"{_r_list(value_plans(step))})")
         lines.append(f"{target} <- bind_rows({', '.join(parts)})")
     return [RStatement("\n".join(lines))]
 
@@ -969,7 +977,8 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
     for step, piece in pieces:
         if isinstance(piece, Unsupported):
             flush()
-            lines.append(f"stop({string(f'databroom: step {step.index} ({step.shown}) has no faithful R translation: {piece.reason}')})")
+            reason = f"databroom: step {step.index} ({step.shown}) has no faithful R translation: {piece.reason}"
+            lines.append(f"stop({string(reason)})")
             break
         if piece is None:
             continue

@@ -18,7 +18,7 @@ Semantics kept identical to the engines:
   that THROW if the data does not produce the same result.
 """
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from databroom.core.backends._text import transform_column_names
 from databroom.core.expr.parser import parse_condition, parse_expression
@@ -256,7 +256,8 @@ def _remove_n(step, state):
 @handles("select_columns")
 def _select_columns(step, state):
     columns, dtypes = _schema(step, state)
-    if not step.resolved and step.params.get("columns") and not step.params.get("dtypes")             and step.params.get("pattern") is None:
+    if (not step.resolved and step.params.get("columns") and not step.params.get("dtypes")
+            and step.params.get("pattern") is None):
         step.resolved = {"columns": list(step.params["columns"])}
     if not step.resolved:
         raise Unsupported("the resolved column selection was not recorded (re-run the pipeline)")
@@ -522,7 +523,8 @@ def _cast(step, state):
                 low_x = f"LOWER({_rtrim(_ltrim(x))})"
                 trues = ", ".join(sql_string(s) for s in sorted(TRUE_STRINGS))
                 falses = ", ".join(sql_string(s) for s in sorted(FALSE_STRINGS))
-                out = f"(CASE WHEN {low_x} IN ({trues}) THEN CAST(1 AS BIT) WHEN {low_x} IN ({falses}) THEN CAST(0 AS BIT) END)"
+                out = (f"(CASE WHEN {low_x} IN ({trues}) THEN CAST(1 AS BIT) "
+                       f"WHEN {low_x} IN ({falses}) THEN CAST(0 AS BIT) END)")
             else:
                 out = f"(CASE WHEN {x} = 1 THEN CAST(1 AS BIT) WHEN {x} = 0 THEN CAST(0 AS BIT) END)"
             new_dtypes[c] = "bool"
@@ -658,7 +660,8 @@ def _join(step, state):
             notnull = " AND ".join(f"{sql_ident(k)} IS NOT NULL" for k in keys)
             statements.append(
                 f"IF EXISTS (SELECT 1 FROM {src_table} WHERE {notnull} GROUP BY {_group_keys(keys, dts, '')} "
-                f"HAVING COUNT(*) > 1)\n    " + _throw(f"join validation {p['validate']} failed: {label} has duplicated keys"))
+                f"HAVING COUNT(*) > 1)\n    " + _throw(f"join validation {p['validate']} failed: {label} has "
+                                                       f"duplicated keys"))
     if p["max_rows"] is not None:
         if how == "cross":
             size = f"(SELECT COUNT_BIG(*) FROM {SRC}) * (SELECT COUNT_BIG(*) FROM {table})"
@@ -827,10 +830,12 @@ def _aggregate(step, state):
     inner_items = ["*"]
     for kind, name, col in extra_inner:
         if kind == "median":
-            inner_items.append(f"PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY {sql_ident(col)}) OVER ({partition}) AS {name}")
+            inner_items.append(f"PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY {sql_ident(col)}) OVER ({partition}) AS "
+                               f"{name}")
         else:
             agg = "MIN" if kind == "first" else "MAX"
-            inner_items.append(f"{agg}(CASE WHEN {sql_ident(col)} IS NOT NULL THEN {ROW} END) OVER ({partition}) AS {name}")
+            inner_items.append(f"{agg}(CASE WHEN {sql_ident(col)} IS NOT NULL THEN {ROW} END) OVER ({partition}) AS "
+                               f"{name}")
     source = f"(SELECT {', '.join(inner_items)} FROM {SRC}) AS t" if extra_inner else f"{SRC} AS t"
     key_items = []
     for g in group:
@@ -841,7 +846,8 @@ def _aggregate(step, state):
                + f"\nFROM {source}{group_sql}")
     order = []
     for c in p["sort_by"] or []:
-        order += [f"CASE WHEN {sql_ident(c)} IS NULL THEN 1 ELSE 0 END", sql_ident(c) + (" DESC" if p["descending"] else "")]
+        order += [f"CASE WHEN {sql_ident(c)} IS NULL THEN 1 ELSE 0 "
+                  f"END", sql_ident(c) + (" DESC" if p["descending"] else "")]
     order.append("[_db_first]")
     new_cols = group + [a["alias"] for a in aggs]
     sql = (f"SELECT ROW_NUMBER() OVER (ORDER BY {', '.join(order)}) AS {ROW}, "
@@ -963,7 +969,8 @@ def _summary_sql(table, group_by, plans, dtypes, start_index=0):
                   f"CAST(100 AS FLOAT) * {fails} / COUNT(*) <= {plan['max_failed_pct']!r}) THEN 1 ELSE 0 END AS BIT)")
         sum_diff = f"CAST(COALESCE(SUM(ABS({mag})), 0) AS FLOAT)" if mag else "CAST(NULL AS FLOAT)"
         max_diff = f"CAST(MAX(ABS({mag})) AS FLOAT)" if mag else "CAST(NULL AS FLOAT)"
-        items = [f"{start_index + i} AS [_db_check]", f"{'MIN(' + ROW + ')' if group_by else '0'} AS [_db_first]"] + key_items + [
+        items = [f"{start_index + i} AS [_db_check]", f"{'MIN(' + ROW + ')' if group_by else '0'} AS "
+                                                      f"[_db_first]"] + key_items + [
             f"{sql_string(plan['name'])} AS [check]", f"{sql_string(plan['type'])} AS [type]",
             f"{sql_string(plan['columns'])} AS [columns]", "COUNT(*) AS [n_rows]", f"{n_failed} AS [n_failed]",
             f"{pct} AS [pct_failed]", f"{passed} AS [passed]", f"{sum_diff} AS [sum_abs_diff]",
@@ -1059,7 +1066,8 @@ def _reconcile(step, state):
     for src_table, k, dts, label in ((SRC, keys, dtypes, "the current data"), (table, rkeys, odt, "the other dataset")):
         notnull = " AND ".join(f"{sql_ident(c)} IS NOT NULL" for c in k)
         statements.append(f"IF EXISTS (SELECT 1 FROM {src_table} WHERE {notnull} GROUP BY {_group_keys(k, dts, '')} "
-                          f"HAVING COUNT(*) > 1)\n    " + _throw(f"reconcile needs unique keys: {label} has duplicates"))
+                          f"HAVING COUNT(*) > 1)\n    " + _throw(f"reconcile needs unique keys: {label} has "
+                                                                 f"duplicates"))
     cond = _key_cond(keys, rkeys, dtypes, odt)
     items = [f"COALESCE(l.{sql_ident(k)}, r.{sql_ident(rk)}) AS {sql_ident(k)}" for k, rk in zip(keys, rkeys)]
     status = (f"CASE WHEN l.{ROW} IS NULL THEN N'right_only' WHEN r.{ROW} IS NULL THEN N'left_only' "
@@ -1080,7 +1088,8 @@ def _reconcile(step, state):
             items.append(f"{diff} AS {sql_ident(c + '_diff')}")
             out_cols.append(f"{c}_diff")
             out_dtypes[f"{c}_diff"] = "float64"
-            limit = f"{float(p['tolerance'])!r} * ABS(CAST({b} AS FLOAT))" if p["relative"] else repr(float(p["tolerance"]))
+            limit = (f"{float(p['tolerance'])!r} * ABS(CAST({b} AS FLOAT))" if p["relative"]
+                     else repr(float(p["tolerance"])))
             equal = f"ABS({diff}) <= {limit}"
         else:
             equal = _eq(a, b, _is_text(dtypes, c) or _is_text(odt, c))

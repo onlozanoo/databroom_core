@@ -1,10 +1,9 @@
 # databroom/core/ops/time_series.py
 """Time series and within-group transformations: lags, leads, cumulative values, windows."""
 
-from databroom.core import engine as _engine
 from databroom.core import expr
 from databroom.core.expr.unparse import condition_text, quote_column
-from databroom.core.ops._common import backend, require_columns, require_numeric
+from databroom.core.ops._common import backend, require_numeric
 from databroom.core.registry import OperationError, Param, operation, preset
 
 GROUP_STATS = ("sum", "mean", "median", "min", "max", "std", "var", "count", "size", "nunique", "weighted_mean")

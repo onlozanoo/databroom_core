@@ -13,7 +13,6 @@ run only adds tags that are missing, unless --force.
 
 import argparse
 import io
-import json
 import shutil
 import subprocess
 import sys

@@ -57,7 +57,8 @@ CASES = [
     ("text_basic", [("transform_text", {"columns": ["id", "name"], "steps": ["strip", "upper"]})], set()),
     ("text_replace_zfill", [("transform_text", {"columns": ["id"], "steps": [
         "strip", {"replace": {"pattern": "-", "repl": ""}}, {"zfill": 6}]})], set()),
-    ("text_accents", [("transform_text", {"columns": ["name"], "steps": ["remove_accents", "collapse_spaces", "lower"]})],
+    ("text_accents", [("transform_text", {"columns": ["name"],
+                                          "steps": ["remove_accents", "collapse_spaces", "lower"]})],
      {"sql"}),
     ("text_regex", [("transform_text", {"columns": ["id"], "steps": [
         {"replace": {"pattern": "[^0-9]", "repl": "", "regex": True}}]})], {"sql"}),

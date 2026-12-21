@@ -13,7 +13,7 @@ from .config import CLEANING_OPERATIONS, SUPPORTED_LANGUAGES
 
 __all__ = [
     'app',
-    'cli_main', 
+    'cli_main',
     'clean_command',
     'list_operations',
     'CLEANING_OPERATIONS',

@@ -12,8 +12,8 @@ from databroom.core import file_io
 from databroom.core.broom import Broom
 from databroom.generators.base import CodeGenerator
 from .config import (
-    FILE_TYPE_MAPPING, 
-    SUPPORTED_INPUT_FORMATS, 
+    FILE_TYPE_MAPPING,
+    SUPPORTED_INPUT_FORMATS,
     SUPPORTED_OUTPUT_FORMATS,
     SUPPORTED_ENGINES,
     SUPPORTED_LANGUAGES,
@@ -22,24 +22,26 @@ from .config import (
 
 console = Console()
 
+
 def validate_input_file(file_path: str) -> bool:
     """Validates that the input file exists and has a supported format"""
     if not os.path.exists(file_path):
         console.print(MESSAGES['file_not_found'].format(path=file_path), style="red")
         return False
-    
+
     ext = Path(file_path).suffix.lower()
     if ext not in SUPPORTED_INPUT_FORMATS:
         console.print(
             MESSAGES['invalid_format'].format(
-                ext=ext, 
+                ext=ext,
                 formats=', '.join(SUPPORTED_INPUT_FORMATS)
-            ), 
+            ),
             style="red"
         )
         return False
-    
+
     return True
+
 
 def validate_output_file(file_path: str) -> bool:
     """Validates that the output file has a supported format"""
@@ -47,13 +49,13 @@ def validate_output_file(file_path: str) -> bool:
     if ext not in SUPPORTED_OUTPUT_FORMATS:
         console.print(
             MESSAGES['invalid_format'].format(
-                ext=ext, 
+                ext=ext,
                 formats=', '.join(SUPPORTED_OUTPUT_FORMATS)
-            ), 
+            ),
             style="red"
         )
         return False
-    
+
     # Verify that the parent directory exists
     parent_dir = Path(file_path).parent
     if not parent_dir.exists():
@@ -62,8 +64,9 @@ def validate_output_file(file_path: str) -> bool:
         except Exception as e:
             console.print(f"Cannot create output directory: {e}", style="red")
             return False
-    
+
     return True
+
 
 def validate_engine(engine: str) -> bool:
     """Validates the --engine option"""
@@ -71,6 +74,7 @@ def validate_engine(engine: str) -> bool:
         console.print(f"Unsupported engine: {engine}. Use one of: {', '.join(SUPPORTED_ENGINES)}", style="red")
         return False
     return True
+
 
 def load_dataframe(file_path: str, engine: str = "auto",
                    polars_threshold_mb: Optional[float] = None, **kwargs) -> Optional[Broom]:
@@ -88,6 +92,7 @@ def load_dataframe(file_path: str, engine: str = "auto",
         console.print(f"Error loading file: {e}", style="red")
         return None
 
+
 def show_engine_info(broom: Broom):
     """Shows which engine was selected and why"""
     report = broom.load_report
@@ -95,6 +100,7 @@ def show_engine_info(broom: Broom):
         return
     detail = report.reason if "threshold" in report.reason else f"{report.size_label}; {report.reason}"
     console.print(f"Engine: [bold cyan]{broom.engine}[/bold cyan] [dim]({detail})[/dim]")
+
 
 def show_fallback_notice(broom: Broom, input_file: str):
     """Explains the Parquet bridge when polars could not read the input directly"""
@@ -115,6 +121,7 @@ def show_fallback_notice(broom: Broom, input_file: str):
     ])
     console.print(Panel(text, title="Parquet bridge used", border_style="yellow", padding=(1, 2)))
 
+
 def save_input_as_parquet(broom: Broom, input_file: str, target: Optional[str] = None) -> Optional[str]:
     """Saves the loaded input as Parquet (keeps the bridge temp file when one exists)"""
     destination = target or file_io.default_parquet_path(input_file)
@@ -132,16 +139,18 @@ def save_input_as_parquet(broom: Broom, input_file: str, target: Optional[str] =
         console.print(f"Error saving Parquet: {e}", style="red")
         return None
 
+
 def save_dataframe(df, output_path: str) -> bool:
     """Saves a pandas or polars DataFrame based on file extension"""
     try:
         file_io.write_file(df, output_path)
         console.print(MESSAGES['saved_data'].format(path=output_path), style="green")
         return True
-        
+
     except Exception as e:
         console.print(f"Error saving file: {e}", style="red")
         return False
+
 
 def generate_and_save_code(broom: Broom, output_path: str, language: str,
                            data_file: Optional[str] = None, strict: bool = True) -> bool:
@@ -155,7 +164,8 @@ def generate_and_save_code(broom: Broom, output_path: str, language: str,
             return False
         generator = CodeGenerator(language=language)
         generator.load_history(broom.get_history(), datasets=broom.pipeline.datasets.sources())
-        pinned_engine = broom.engine if broom.load_report and broom.load_report.reason.startswith("engine forced") else None
+        pinned_engine = (broom.engine if broom.load_report and broom.load_report.reason.startswith("engine forced")
+                         else None)
         csv_sep = broom.load_report.separator if broom.load_report else None
         generator.export_code(output_path, data_filename=data_file, engine=pinned_engine, strict=strict,
                               csv_sep=csv_sep)
@@ -230,29 +240,31 @@ def register_datasets(broom: Broom, specs, trust_pickle: bool = False) -> bool:
             return False
     return True
 
+
 def show_dataframe_info(df, title: str = "DataFrame Info"):
     """Displays DataFrame information in table format (pandas or polars)"""
     table = Table(title=title, show_header=True, header_style="bold magenta")
     table.add_column("Property", style="cyan")
     table.add_column("Value", style="white")
-    
+
     rows, cols = eng.shape(df)
     table.add_row("Engine", eng.detect_backend(df))
     table.add_row("Shape", f"{rows:,} rows × {cols:,} columns")
     table.add_row("Memory Usage", f"{eng.memory_bytes(df) / 1024**2:.2f} MB")
     table.add_row("Null Values", f"{eng.total_missing(df):,}")
     table.add_row("Duplicate Rows", f"{eng.duplicate_count(df):,}")
-    
+
     dtype_str = ", ".join(f"{count} {dtype}" for dtype, count in eng.dtype_summary(df).items())
     table.add_row("Data Types", dtype_str)
-    
+
     console.print(table)
+
 
 def show_processing_summary(summary: Dict[str, Any]):
     """Displays processing summary"""
     if not summary['operations_applied']:
         return
-    
+
     # Main panel
     summary_text = f"""
 [bold green]Operations Applied:[/bold green] {len(summary['operations_applied'])}
@@ -268,7 +280,7 @@ Before: {summary['memory_before'] / 1024**2:.2f} MB
 After: {summary['memory_after'] / 1024**2:.2f} MB
 Saved: {(summary['memory_before'] - summary['memory_after']) / 1024**2:.2f} MB
     """.strip()
-    
+
     console.print(Panel(
         summary_text,
         title=MESSAGES['summary_title'],
@@ -276,10 +288,12 @@ Saved: {(summary['memory_before'] - summary['memory_after']) / 1024**2:.2f} MB
         padding=(1, 2)
     ))
 
+
 def detect_file_type(file_path: str) -> Optional[str]:
     """Detects file type by extension"""
     ext = Path(file_path).suffix.lower()
     return FILE_TYPE_MAPPING.get(ext)
+
 
 def format_size(size_bytes: int) -> str:
     """Formats file size in readable format"""

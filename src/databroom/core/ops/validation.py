@@ -360,7 +360,8 @@ def _reconcile_summary(detail, compare, numeric_cols, impl, multi):
     resolve=lambda df, other, keys, right_keys=None, compare=None, **p: {
         "compare": _reconcile_plan(df, other, keys, right_keys, compare)[2],
         "numeric": [c for c in _reconcile_plan(df, other, keys, right_keys, compare)[2]
-                    if column_category(df, c) in ("integer", "float") and column_category(other, c) in ("integer", "float")],
+                    if column_category(df, c) in ("integer", "float")
+                    and column_category(other, c) in ("integer", "float")],
         "other": {"columns": [str(c) for c in _engine.columns(other)], "dtypes": [str(t) for t in other.dtypes]}},
     example={"other": "system_b", "keys": ["account"], "compare": ["balance"], "tolerance": 0.01,
              "mode": "summary", "output": "reconciliation"},

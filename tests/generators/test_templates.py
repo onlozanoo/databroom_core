@@ -9,6 +9,7 @@ if __name__ == "__main__" and __package__ is None:
     import os
     sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 
+
 class TestJinja2Templates:
     @pytest.fixture
     def templates_dir(self):
@@ -48,6 +49,7 @@ class TestJinja2Templates:
         assert macros_template.exists()
         assert macros_template.is_file()
 
+
 class TestPythonTemplate:
     @pytest.fixture
     def templates_dir(self):
@@ -73,10 +75,10 @@ class TestPythonTemplate:
             "steps": "janitor_instance = janitor_instance.remove_empty_cols(threshold=0.9)",
             "filename": "test_data.csv"
         }
-        
+
         # Act
         result = template.render(context)
-        
+
         # Assert
         assert len(result) > 0
         assert "from databroom import Broom" in result
@@ -90,10 +92,10 @@ class TestPythonTemplate:
             "steps": "test_steps",
             "filename": "test.csv"
         }
-        
+
         # Act
         result = template.render(context)
-        
+
         # Assert
         assert "from databroom import Broom" in result
         assert "pip install databroom" in result
@@ -105,16 +107,16 @@ class TestPythonTemplate:
         test_date = "2024-01-15 14:30:00"
         test_steps = "janitor_instance = janitor_instance.standardize_column_names()"
         test_filename = "my_data.csv"
-        
+
         context = {
             "date": test_date,
             "steps": test_steps,
             "filename": test_filename
         }
-        
+
         # Act
         result = template.render(context)
-        
+
         # Assert
         assert test_date in result
         assert test_steps in result
@@ -129,10 +131,10 @@ class TestPythonTemplate:
             "steps": "test_steps",
             "filename": "test.csv"
         }
-        
+
         # Act
         result = template.render(context)
-        
+
         # Assert
         assert "Original shape:" in result
         assert "Final shape:" in result
@@ -148,14 +150,15 @@ class TestPythonTemplate:
             "steps": "test_steps",
             "filename": "test.csv"
         }
-        
+
         # Act
         result = template.render(context)
-        
+
         # Assert
         assert "print(df_cleaned.head())" in result
         assert "df_cleaned.to_csv" in result
         assert "cleaned_data.csv" in result
+
 
 class TestMacrosTemplate:
     @pytest.fixture
@@ -178,7 +181,7 @@ class TestMacrosTemplate:
         """Test that macros template defines header macro."""
         # Arrange
         template_source = jinja_env.get_template("macros.j2").source
-        
+
         # Assert
         assert "macro header" in template_source
         assert "Databroom - Automated Data Cleaning" in template_source
@@ -188,7 +191,7 @@ class TestMacrosTemplate:
         """Test that macros template defines footer macro."""
         # Arrange
         template_source = jinja_env.get_template("macros.j2").source
-        
+
         # Assert
         assert "macro footer" in template_source
 
@@ -200,10 +203,10 @@ class TestMacrosTemplate:
         {{ header("2024-01-01 12:00:00") }}
         """
         template = jinja_env.from_string(template_str)
-        
+
         # Act
         result = template.render()
-        
+
         # Assert
         assert "2024-01-01 12:00:00" in result
         assert "Databroom - Automated Data Cleaning" in result
@@ -216,12 +219,13 @@ class TestMacrosTemplate:
         {{ footer() }}
         """
         template = jinja_env.from_string(template_str)
-        
+
         # Act
         result = template.render()
-        
+
         # Assert
         assert "End of Databroom script" in result
+
 
 class TestRTemplate:
     @pytest.fixture
@@ -248,10 +252,10 @@ class TestRTemplate:
             "date": "2024-01-01 12:00:00",
             "steps": "# R cleaning steps here"
         }
-        
+
         # Act
         result = template.render(context)
-        
+
         # Assert
         assert len(result) > 0
         # R template should contain R-specific content
@@ -262,12 +266,13 @@ class TestRTemplate:
         """Test that R template file is not empty."""
         # Arrange
         r_template_path = templates_dir / "R_pipeline.R.j2"
-        
+
         # Act
         content = r_template_path.read_text()
-        
+
         # Assert
         assert len(content.strip()) > 0
+
 
 class TestTemplateIntegration:
     @pytest.fixture
@@ -294,10 +299,10 @@ class TestTemplateIntegration:
             "steps": "test_steps",
             "filename": "test.csv"
         }
-        
+
         # Act
         result = template.render(context)
-        
+
         # Assert
         assert "Databroom - Automated Data Cleaning" in result  # From header macro
         assert "End of Databroom script" in result  # From footer macro
@@ -311,19 +316,20 @@ class TestTemplateIntegration:
             "steps": "janitor_instance = janitor_instance.remove_empty_cols(threshold=0.9).standardize_column_names()",
             "filename": "test_data.csv"
         }
-        
+
         # Act
         result = template.render(context)
-        
+
         # Assert
         # Check for basic Python syntax requirements
         assert result.count('"""') % 2 == 0  # Balanced docstrings
         assert result.count("'") % 2 == 0 or result.count('"') > 0  # Balanced quotes
-        
+
         # Check for proper structure
         lines = result.split('\n')
         python_lines = [line for line in lines if line.strip() and not line.strip().startswith('#')]
         assert len(python_lines) > 0
+
 
 if __name__ == "__main__":
     pytest.main([__file__])

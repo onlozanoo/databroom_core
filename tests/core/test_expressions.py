@@ -14,7 +14,6 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from databroom.core import expr
 from databroom.core.expr import pandas_funcs, polars_funcs
 from databroom.core.expr.evaluate import check_divisors_polars, compile_polars, pandas_column
 from databroom.core.expr.nodes import BinOp, BoolOp, Cmp, Col, Func, ListLit, Lit, Unary
@@ -75,7 +74,8 @@ def test_parse_structures():
     assert parse_expression("x not in [1]") == Unary("not", Func("isin", (Col("x"), ListLit((1,)))))
     assert parse_expression("0 < x <= 5") == BoolOp("and", (Cmp("<", Lit(0), Col("x")), Cmp("<=", Col("x"), Lit(5))))
     assert parse_expression("x is None") == Func("is_null", (Col("x"),))
-    assert parse_expression("(a > 1) & (b < 2)") == BoolOp("and", (Cmp(">", Col("a"), Lit(1)), Cmp("<", Col("b"), Lit(2))))
+    assert parse_expression("(a > 1) & (b < 2)") == BoolOp("and", (Cmp(">", Col("a"), Lit(1)),
+                                                                   Cmp("<", Col("b"), Lit(2))))
     assert parse_expression("1 if a > 0 else 0") == Func("if_else", (Cmp(">", Col("a"), Lit(0)), Lit(1), Lit(0)))
     assert parse_expression('date("2024-01-31")') == Lit(dt.date(2024, 1, 31))
 
@@ -227,7 +227,8 @@ def test_zero_division_policies(data):
     e, divisors = compile_polars(node, dict(pdf.schema), "error")
     with pytest.raises(ZeroDivisionError):
         check_divisors_polars(pdf, divisors)
-    assert pdf.select(compile_polars(node, dict(pdf.schema), "inf")[0])[2, 0] != pdf.select(compile_polars(node, dict(pdf.schema), "inf")[0])[2, 0]  # NaN
+    assert (pdf.select(compile_polars(node, dict(pdf.schema), "inf")[0])[2, 0]
+            != pdf.select(compile_polars(node, dict(pdf.schema), "inf")[0])[2, 0])  # NaN
 
 
 def test_text_functions_reject_numbers(data):
@@ -254,7 +255,8 @@ def test_numbers_and_joined_text_still_work():
     assert pandas_column(parse_expression("n * 2"), frame).tolist() == [4, 6, 2]
     assert pandas_column(parse_expression("t + t"), frame).tolist()[:2] == ["abab", "cc"]
     table = pl.from_pandas(frame)
-    assert table.select(compile_polars(parse_expression("n * 2"), dict(table.schema))[0]).to_series().to_list() == [4, 6, 2]
+    assert table.select(compile_polars(parse_expression("n * 2"), dict(table.schema))[0]).to_series().to_list() \
+        == [4, 6, 2]
 
 
 def test_tsql_unsupported_constructs():

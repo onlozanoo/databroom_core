@@ -3,7 +3,6 @@
 
 from typing import Any, Dict, List
 
-from databroom.core import engine as _engine
 from databroom.core.ops._common import backend, require_columns, require_numeric
 from databroom.core.registry import OperationError, Param, operation, preset
 

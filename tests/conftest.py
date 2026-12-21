@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import os
 
+
 @pytest.fixture
 def sample_clean_data():
     """DataFrame limpio para pruebas."""
@@ -13,6 +14,7 @@ def sample_clean_data():
         'age': [25, 30, 35, 28],
         'city': ['New York', 'London', 'Paris', 'Tokyo']
     })
+
 
 @pytest.fixture
 def sample_dirty_data():
@@ -26,6 +28,7 @@ def sample_dirty_data():
         'Messy Strings': [' UPPER case ', 'MiXeD CaSe', '  whitespace  ', 'normal']
     })
 
+
 @pytest.fixture
 def sample_csv_content():
     """Content for a sample CSV file."""
@@ -36,22 +39,25 @@ Charlie,,Paris,75000
 Diana,28,Tokyo,65000
 ,35,Berlin,55000"""
 
+
 @pytest.fixture
 def temp_csv_file(sample_csv_content):
     """Create a temporary CSV file for testing file operations."""
     with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
         f.write(sample_csv_content)
         temp_path = f.name
-    
+
     yield temp_path
-    
+
     # Cleanup
     os.unlink(temp_path)
+
 
 @pytest.fixture
 def test_data_dir():
     """Path to test data directory."""
     return Path(__file__).parent / 'test_data'
+
 
 @pytest.fixture
 def mock_history():
@@ -62,10 +68,12 @@ def mock_history():
         {"function": "normalize_column_names", "args": [], "kwargs": {}},
     ]
 
+
 @pytest.fixture
 def empty_dataframe():
     """Completely empty DataFrame."""
     return pd.DataFrame()
+
 
 @pytest.fixture
 def single_row_data():
