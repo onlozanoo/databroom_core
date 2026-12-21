@@ -21,6 +21,7 @@ databroom.egg-info/
 test_env/
 /test_*
 generated*.py
+benchmarks/data/
 venv/
 *.swp
 AGENTS.md
