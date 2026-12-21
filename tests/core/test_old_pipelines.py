@@ -20,6 +20,20 @@ ORDERS = FIXTURES / "data" / "orders.csv"
 VERSIONS = ["0.5.0", "0.6.0", "0.7.0", "0.7.1", "0.8.0", "0.9.0", "0.9.1", "0.9.2", "0.9.3"]
 
 
+def _comparable(df):
+    """The data without what depends on the pandas version that holds it, not on Databroom: the time unit of dates
+    (pandas 3 reads microseconds) and how text is stored (``object`` or the ``str`` dtype of pandas 3)."""
+    columns = {}
+    for name in df.columns:
+        column = df[name]
+        if pd.api.types.is_datetime64_any_dtype(column):
+            column = column.astype("datetime64[ns]")
+        elif column.dtype == object or isinstance(column.dtype, pd.StringDtype):
+            column = column.astype(object).where(column.notna(), None)
+        columns[name] = column
+    return pd.DataFrame(columns)
+
+
 def _cases():
     for info in sorted(FIXTURES.glob("*/info.json")):
         report = json.loads(info.read_text(encoding="utf-8"))
@@ -53,4 +67,4 @@ def test_an_old_pipeline_gives_the_same_result(folder, name, engine):
     broom.get_df(as_="pandas").reset_index(drop=True).to_parquet(buffer, index=False)
     result = pd.read_parquet(buffer)
     expected = pd.read_parquet(folder / "expected" / f"{name}.{engine}.parquet")
-    pd.testing.assert_frame_equal(result, expected)
+    pd.testing.assert_frame_equal(_comparable(result), _comparable(expected))
