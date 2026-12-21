@@ -156,7 +156,6 @@ def operation_aliases():
 
 
 def cli():
-    import click
     import typer
 
     from databroom.cli.main import app
@@ -166,7 +165,7 @@ def cli():
     for name, command in sorted(group.commands.items()):
         items = []
         for param in command.params:
-            if isinstance(param, click.Argument):
+            if param.param_type_name == "argument":  # click's own word: typer's classes vary between versions
                 items.append(f"<{param.name}>")
             else:
                 items += param.opts + param.secondary_opts

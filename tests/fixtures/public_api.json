@@ -62,7 +62,7 @@
    "-o",
    "-q",
    "-v",
-   "input_file"
+   "<input_file>"
   ],
   "convert": [
    "--compression",
@@ -74,7 +74,7 @@
    "-e",
    "-o",
    "-q",
-   "input_file"
+   "<input_file>"
   ],
   "gui": [
    "--no-browser",
@@ -84,7 +84,7 @@
   "list": [
    "--category",
    "--demo",
-   "operation"
+   "<operation>"
   ],
   "run": [
    "--allow-partial-code",
@@ -107,8 +107,8 @@
    "-o",
    "-q",
    "-v",
-   "input_file",
-   "pipeline_file"
+   "<input_file>",
+   "<pipeline_file>"
   ]
  },
  "expression_functions": [

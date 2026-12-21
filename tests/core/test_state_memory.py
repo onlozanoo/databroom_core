@@ -17,7 +17,7 @@ MB = 1024 * 1024
 
 def _data(rows=ROWS):
     rng = np.random.default_rng(0)
-    return pd.DataFrame({"id": np.arange(rows), "a": rng.random(rows), "b": rng.random(rows),
+    return pd.DataFrame({"id": np.arange(rows, dtype=np.int64), "a": rng.random(rows), "b": rng.random(rows),
                          "city": rng.choice(["Cali", "Bogotá", "Pasto"], rows)})
 
 
@@ -171,7 +171,7 @@ def test_invalid_limits(limit):
 
 class TestBuffers:
     def test_total_is_the_size_of_the_data(self):
-        numbers = pd.DataFrame({"a": np.arange(1000), "b": np.random.rand(1000)})
+        numbers = pd.DataFrame({"a": np.arange(1000, dtype=np.int64), "b": np.random.rand(1000)})
         assert sum(frame_buffers(numbers).values()) == 16_000
         assert 16_000 <= sum(frame_buffers(pl.from_pandas(numbers)).values()) < 17_000
 

@@ -9,7 +9,10 @@ import pytest
 
 from databroom.core.backends.pandas.table import cast_types
 
-STR = pd.StringDtype("python", na_value=np.nan)
+try:
+    STR = pd.StringDtype("python", na_value=np.nan)
+except TypeError:  # pandas before 2.3 has no such dtype, so no data it reads holds it
+    pytest.skip("this pandas has no 'str' dtype (pandas 2.3 and later)", allow_module_level=True)
 
 CASES = {
     "int": ["1", " 2 ", None],

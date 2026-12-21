@@ -77,7 +77,7 @@ def test_chosen_positions():
     (b'a;b\nx;"1\n2"\ny;"3"\nz;"5\n\n6"\n', {"sep": ";"}),
     (b"a;b\n" + b"1;2\n" * 10_050 + b"text;3\n", {"sep": ";"}),  # a type that changes late: needs pandas
     (b"a;b;c\n1;2;3\n4;5;6\n7;8;9\n", {"sep": ";", "usecols": ["a", "c"]}),
-])
+], ids=["latin-1", "latin-1 given", "line breaks in quotes", "type changes late", "some columns"])
 @pytest.mark.parametrize("take", ["last", "random"])
 def test_files_polars_cannot_scan(tmp_path, content, options, take):
     path = tmp_path / "x.csv"
