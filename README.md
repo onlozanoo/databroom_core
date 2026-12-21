@@ -538,9 +538,11 @@ locally (`DATABROOM_MSSQL`).
 
 ## 📈 Project Status
 
-Databroom is in **beta** and published on [PyPI](https://pypi.org/project/databroom/). Operation names, their parameters
-and the pipeline format stay compatible between versions: pipelines saved by earlier versions are migrated when they are
-loaded. What changed in each version is on the PyPI page.
+Databroom is **stable** since 1.0 and published on [PyPI](https://pypi.org/project/databroom/). The public API, the
+operations and their parameters, pipeline files, the CLI and the expression language keep working in every 1.x version
+([docs/compatibility.md](docs/compatibility.md), [docs/public-api.md](docs/public-api.md)). Pipelines saved by earlier
+versions are migrated when they are loaded. What changed in each version, with migration notes for 1.0, is on the PyPI
+page.
 
 ---
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "databroom"
-version = "0.9.3"
+version = "1.0.0"
 description = "DataFrame cleaning engine, Python API and CLI for pandas and polars that writes the code of every step in Python, R and SQL Server"
 readme = "README_PYPI.md"
 license = {text = "MIT"}

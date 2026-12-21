@@ -43,6 +43,46 @@ Prefer a visual workspace, with projects, a full table and editable steps?
 [Databroom GUI](https://pypi.org/project/databroom-gui/) is a parallel project built on this package:
 `pip install "databroom[gui]"` (or `pip install databroom-gui`), then `databroom gui`.
 
+## What's new in 1.0
+
+The first stable version, with Databroom GUI 1.0. From 1.0 on, the public API, the operations and their parameters,
+pipeline files, the CLI and the expression language keep working in every 1.x version
+([compatibility policy](https://github.com/onlozanoo/databroom_core/blob/main/docs/compatibility.md)). Pipelines saved by every version since 0.5.0 load and give the same
+result: they are part of the tests. Read the migration notes before upgrading: some results and requirements change.
+
+- **A documented public API**: [docs/public-api.md](https://github.com/onlozanoo/databroom_core/blob/main/docs/public-api.md) lists the public modules, names and errors, and a
+  test keeps them from changing by accident. New public homes: `databroom.core.cells` (`cell_value`,
+  `parse_cell_text`, `cell_parser`) and `engine.schema(df)`; the old paths still work.
+- **The Streamlit interface is retired**: `pip install "databroom[gui]"` installs Databroom GUI 1.x, and
+  `databroom gui [--port] [--no-browser]` opens it. Where each feature of the old interface went:
+  [docs/migrating-from-streamlit.md](https://github.com/onlozanoo/databroom_core/blob/main/docs/migrating-from-streamlit.md); the Learn tab is now
+  `databroom list <operation> --demo`.
+- **pandas and polars give the same results**: every demo of every operation runs with both engines, and with the
+  pandas and polars scripts Databroom writes, and must give the same data and types ([docs/engines.md](https://github.com/onlozanoo/databroom_core/blob/main/docs/engines.md)).
+- **Benchmarks** of both engines reading CSV, Parquet and Excel and running a typical pipeline, from 1,000 to 5 million
+  rows ([docs/benchmarks.md](https://github.com/onlozanoo/databroom_core/blob/main/docs/benchmarks.md)). polars was faster in every measurement from 10,000 rows.
+- **Continuous integration**: the tests run on Linux with Python 3.10 to 3.13, on Windows, and with the oldest
+  versions of the dependencies that Databroom allows.
+
+### Migration notes
+
+- **Python 3.10 or later** (0.9 allowed 3.8).
+- **Higher minimum versions**, the oldest the tests pass with: pandas 2.1, numpy 1.22.4, pyarrow 16, typer 0.13,
+  openpyxl 3.0.10 and unidecode 1.3.2 (polars stays at 1.37). Databroom no longer requires setuptools.
+- **Integer columns with missing values are float with both engines.** pandas already held them as float; polars now
+  does too, after reading, after every step and in the generated pandas and polars scripts. A polars result that had
+  an integer column with missing values now has `Float64` there.
+- **Excel files open with polars** when the engine is automatic, at any size: polars read them 15 to 26 times
+  faster in the benchmarks (1,000 to 1 million rows). Other files keep the 50 MB threshold, and `engine="pandas"`
+  still uses pandas.
+  `engine.select_engine` has a new optional parameter, `file_type`.
+- **Dates in JSON files are ISO 8601 text** with both engines (`2024-01-31T10:30:00`, `2024-01-31`, durations as
+  `P1DT2H0M0S`). pandas wrote the number of milliseconds since 1970. In CSV files and the clipboard, polars now
+  writes dates as pandas does (`2024-01-31 10:30:00`), so CSV files written with pandas do not change.
+- **The `[gui]` extra** installs `databroom-gui>=1.0,<2` instead of Streamlit and ydata-profiling. The `databroom gui`
+  options `--max-upload-mb` and `--verbose` are gone, and a demo deployed from `databroom/gui/app.py` stops working.
+- `databroom --version` says `unknown` when the package metadata cannot be found (it said `0.3.0`).
+
 ## What's new in 0.9.3
 
 Fixes, with the Databroom GUI 0.4.3. Pipelines saved by earlier versions keep working, except the one case in the last
