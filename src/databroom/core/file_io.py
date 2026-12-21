@@ -143,12 +143,15 @@ class LoadReport:
 
     @property
     def size_label(self) -> str:
+        """The file size as text (``format_size``)."""
         return eng.format_size(self.size_bytes)
 
     def summary(self) -> str:
+        """One line: source, size, engine and why that engine."""
         return f"{self.source_name or 'data'}: {self.size_label} -> {self.engine} ({self.reason})"
 
     def fallback_message(self) -> str:
+        """What to tell the user when the Parquet bridge was used (empty text otherwise)."""
         if not self.fallback_used:
             return ""
         name = self.source_name or "the file"
@@ -830,6 +833,7 @@ def to_parquet_bytes(df: Any, compression: Optional[str] = "zstd") -> bytes:
 
 
 def to_csv_bytes(df: Any) -> bytes:
+    """The table as UTF-8 CSV bytes, without the index (for downloads)."""
     if eng.is_polars(df):
         return df.write_csv().encode("utf-8")
     return df.to_csv(index=False).encode("utf-8")
@@ -846,6 +850,8 @@ def save_parquet_copy(temp_path: str, destination: str) -> str:
 
 
 def default_parquet_path(input_path: str) -> str:
+    """Where :func:`convert_to_parquet` writes by default: the same name with ``.parquet``
+    (``_converted.parquet`` when the input already is one)."""
     path = Path(input_path)
     target = path.with_suffix(".parquet")
     if target == path:
@@ -903,3 +909,13 @@ def convert_to_parquet(
         df, _ = read_file(input_path, file_type=file_type, engine=selected, **read_kwargs)
     write_file(df, output_path, compression=compression)
     return output_path
+
+
+# The public API (docs/public-api.md): kept through 1.x, see docs/compatibility.md
+__all__ = [
+    "SUPPORTED_FILE_TYPES", "EXTENSION_TO_TYPE", "JSON_LINES_EXTENSIONS", "PARQUET_COMPRESSIONS", "TAKE",
+    "PICKLE_WARNING", "DatabroomFallbackWarning", "UntrustedPickleError", "LoadReport", "read_file",
+    "write_file", "count_rows", "row_positions", "detect_file_type", "is_delimited", "sniff_separator",
+    "default_separator", "mixed_columns", "read_pickle_table", "convert_to_parquet", "save_parquet_copy",
+    "default_parquet_path", "to_parquet_bytes", "to_csv_bytes", "to_clipboard",
+]

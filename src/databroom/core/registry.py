@@ -115,6 +115,7 @@ class Param:
 
     @property
     def required(self) -> bool:
+        """Whether the parameter has no default."""
         return self.default is REQUIRED
 
     def to_dict(self) -> Dict[str, Any]:
@@ -186,25 +187,31 @@ class OperationSpec:
 
     @property
     def is_preset(self) -> bool:
+        """Whether the operation expands into other operations."""
         return self.expand is not None
 
     @property
     def param_names(self) -> List[str]:
+        """Names of the parameters, in order."""
         return [p.name for p in self.params]
 
     def param(self, name: str) -> Param:
+        """The parameter called ``name`` (KeyError when there is none)."""
         for p in self.params:
             if p.name == name:
                 return p
         raise KeyError(name)
 
     def defaults(self) -> Dict[str, Any]:
+        """Default value of each optional parameter."""
         return {p.name: p.default for p in self.params if not p.required}
 
     def dataset_params(self) -> List[Param]:
+        """The parameters that name other datasets."""
         return [p for p in self.params if p.kind in ("dataset", "datasets")]
 
     def describe(self) -> Dict[str, Any]:
+        """Serializable description of the operation and its parameters (for interfaces and documentation)."""
         return {
             "name": self.name,
             "category": self.category,
@@ -479,6 +486,7 @@ def register(spec: OperationSpec) -> OperationSpec:
 
 
 def get(name: str) -> OperationSpec:
+    """The operation called ``name`` (OperationError when there is none)."""
     name = LEGACY_ALIASES.get(name, name)
     try:
         return _REGISTRY[name]
@@ -487,6 +495,7 @@ def get(name: str) -> OperationSpec:
 
 
 def exists(name: str) -> bool:
+    """Whether an operation called ``name`` is registered (internal ones included)."""
     return LEGACY_ALIASES.get(name, name) in _REGISTRY
 
 
@@ -496,6 +505,7 @@ def names() -> List[str]:
 
 
 def all_operations(category: Optional[str] = None, include_legacy: bool = True) -> List[OperationSpec]:
+    """The catalog's operations (internal ones left out) in category order; ``category`` keeps one category."""
     specs = [s for s in _REGISTRY.values() if not s.internal]
     if category:
         specs = [s for s in specs if s.category == category]
@@ -506,6 +516,7 @@ def all_operations(category: Optional[str] = None, include_legacy: bool = True) 
 
 
 def by_category(include_legacy: bool = True) -> Dict[str, List[OperationSpec]]:
+    """The catalog's operations grouped by category (categories without operations left out)."""
     grouped: Dict[str, List[OperationSpec]] = {c: [] for c in CATEGORIES}
     for spec in all_operations(include_legacy=include_legacy):
         grouped[spec.category].append(spec)
@@ -683,3 +694,12 @@ def expand_fully(name: str, params: Dict[str, Any]) -> List[Tuple[str, Dict[str,
     for op_name, op_params in spec.expand(filled):
         steps.extend(expand_fully(op_name, op_params))
     return steps
+
+
+# The public API (docs/public-api.md): kept through 1.x, see docs/compatibility.md.
+# Adding operations to the catalog (register, operation, preset) is internal.
+__all__ = [
+    "REQUIRED", "TRANSFORM", "INTEGRATION", "VALIDATION", "KINDS", "CATEGORIES", "PARAM_KINDS",
+    "OperationError", "Param", "OperationSpec", "get", "exists", "names", "all_operations", "by_category",
+    "expand_fully",
+]

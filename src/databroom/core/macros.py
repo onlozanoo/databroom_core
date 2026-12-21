@@ -94,6 +94,7 @@ class MacroDefinition:
 
     @property
     def row_local(self) -> bool:
+        """Whether every step of the macro works row by row (see ``OperationSpec.row_local``)."""
         return all(registry.get(function).row_local for function, _ in self.steps)
 
     def spec(self) -> registry.OperationSpec:
@@ -313,4 +314,4 @@ def run_recorded(df, definition: Mapping[str, Any], params: Optional[Mapping[str
 
 
 __all__ = ["OPERATION", "FORMAT_NAME", "FORMAT_VERSION", "PROBLEMS", "MacroError", "MacroDefinition", "read_macro",
-           "step_problem", "propose_fields"]
+           "step_problem", "propose_fields", "prepare_step"]

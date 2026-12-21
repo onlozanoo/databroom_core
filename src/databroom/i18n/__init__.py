@@ -60,3 +60,9 @@ def category_label(key: str, lang: Optional[str] = DEFAULT) -> str:
     from databroom.core.registry import CATEGORIES
 
     return t(CATEGORIES.get(key, key), lang)
+
+
+# The public API (docs/public-api.md): kept through 1.x, see docs/compatibility.md
+__all__ = [
+    "DEFAULT", "LANGUAGES", "normalize", "messages", "t", "has", "category_label",
+]

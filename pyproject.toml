@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "databroom"
 version = "0.9.3"
-description = "A cross-language DataFrame cleaning assistant with interactive GUI and one-click code export"
+description = "DataFrame cleaning engine, Python API and CLI for pandas and polars that writes the code of every step in Python, R and SQL Server"
 readme = "README_PYPI.md"
 license = {text = "MIT"}
 authors = [
@@ -21,25 +21,23 @@ keywords = [
     "parquet",
     "data-preprocessing", 
     "code-generation",
-    "gui",
     "dataframe"
 ]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Information Analysis",
     "Topic :: Software Development :: Code Generators",
     "Topic :: Software Development :: Libraries :: Python Modules"
 ]
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 dependencies = [
     "pandas>=1.3.0",
     "polars>=1.37.0",
@@ -90,11 +88,11 @@ all = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/onlozanoo/databroom"
-Documentation = "https://github.com/onlozanoo/databroom/blob/main/README.md"
-Repository = "https://github.com/onlozanoo/databroom"
-Issues = "https://github.com/onlozanoo/databroom/issues"
-Changelog = "https://github.com/onlozanoo/databroom/releases"
+Homepage = "https://github.com/onlozanoo/databroom_core"
+Documentation = "https://github.com/onlozanoo/databroom_core/blob/main/README.md"
+Repository = "https://github.com/onlozanoo/databroom_core"
+Issues = "https://github.com/onlozanoo/databroom_core/issues"
+Changelog = "https://github.com/onlozanoo/databroom_core/releases"
 
 [project.scripts]
 databroom = "databroom.cli.main:cli_main"
@@ -113,7 +111,7 @@ databroom = [
 
 [tool.black]
 line-length = 88
-target-version = ['py38', 'py39', 'py310', 'py311']
+target-version = ['py310', 'py311', 'py312', 'py313']
 include = '\.pyi?$'
 extend-exclude = '''
 /(
@@ -136,7 +134,7 @@ line_length = 88
 known_first_party = ["databroom"]
 
 [tool.mypy]
-python_version = "3.8"
+python_version = "3.10"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true

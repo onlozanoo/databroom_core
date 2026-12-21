@@ -125,6 +125,7 @@ class FunctionDefinition:
 
     @property
     def sha256(self) -> str:
+        """SHA-256 of the function's text (:func:`digest`)."""
         return digest(self.source)
 
     def spec(self) -> registry.OperationSpec:
@@ -209,8 +210,6 @@ def _kind(node: Optional[ast.AST], imports: Mapping[str, str]) -> Optional[Dict[
     if isinstance(node, ast.Subscript):
         name = (_full_name(node.value, imports) or "").rsplit(".", 1)[-1]
         inner: Any = node.slice
-        if type(inner).__name__ == "Index":  # Python 3.8
-            inner = inner.value
         if name == "Optional":
             found = _kind(inner, imports)
             return None if found is None else {**found, "nullable": True}
@@ -626,5 +625,5 @@ def as_source(function: Any) -> Tuple[str, Optional[str]]:
 __all__ = [
     "OPERATION", "Column", "Columns", "NewColumn", "FunctionDefinition", "DefinitionError", "CodeNotAllowedError",
     "CustomFunctionError", "read_definition", "run_function", "load_function", "same_table", "use_runner", "trusted",
-    "allowed", "code_in_steps", "digest", "normalize_source", "source_of", "as_source",
+    "allowed", "code_in_steps", "digest", "normalize_source", "source_of", "as_source", "prepare_step",
 ]

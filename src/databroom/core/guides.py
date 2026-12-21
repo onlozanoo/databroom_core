@@ -79,6 +79,7 @@ DATA = {
 
 
 def demo_frame(name: str, columns: Optional[List[str]] = None) -> pd.DataFrame:
+    """One of the demo tables of the guides (a key of ``DATA``), optionally only some columns."""
     df = DATA[name][1]()
     return df[list(columns)].copy() if columns else df
 
@@ -105,6 +106,8 @@ def extra_description(alias: str, lang: str = i18n.DEFAULT) -> str:
 
 @dataclass
 class Scenario:
+    """A runnable example of an operation: its parameters, a note and whether it is meant to fail."""
+
     label: str
     params: Dict[str, Any]
     note: str = ""
@@ -113,6 +116,8 @@ class Scenario:
 
 @dataclass
 class Guide:
+    """Explanation of an operation: title, what it does, when to use it, tips and runnable scenarios."""
+
     name: str
     title: str
     what: str
@@ -126,12 +131,15 @@ class Guide:
 
     @property
     def spec(self) -> registry.OperationSpec:
+        """The operation the guide explains."""
         return registry.get(self.name)
 
     def frame(self) -> pd.DataFrame:
+        """The demo table the scenarios run on."""
         return demo_frame(self.data, self.columns)
 
     def data_label(self, lang: str = i18n.DEFAULT) -> str:
+        """Name of the demo table, in ``lang``."""
         return i18n.t(DATA[self.data][0], lang)
 
     def translated(self, lang: str) -> "Guide":
@@ -722,6 +730,7 @@ PARAM_KIND_LABELS = {
 
 
 def get_guide(name: str, lang: str = i18n.DEFAULT) -> Optional[Guide]:
+    """The guide of an operation, translated to ``lang`` (None when it has none)."""
     guide = GUIDES.get(name)
     return guide.translated(lang) if guide else None
 
@@ -779,6 +788,8 @@ def expansion(name: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 @dataclass
 class RunResult:
+    """What :func:`run` returns: the data before and after the step, its result or its error."""
+
     before: Any
     after: Any = None              # the data after the step (unchanged when output= is used)
     output: Optional[str] = None   # alias of the dataset the step created
@@ -835,6 +846,8 @@ def run(name: str, params: Dict[str, Any], data=None, datasets: Optional[Dict[st
 
 @dataclass
 class FrameDiff:
+    """What a step changed (:func:`compare_frames`)."""
+
     new_columns: List[str]
     removed_columns: List[str]
     changed: Optional[pd.DataFrame] = None      # bool mask over ``after`` (same shape) when rows align
@@ -848,6 +861,7 @@ class FrameDiff:
 
     @property
     def changed_cells(self) -> int:
+        """Number of cells whose value changed."""
         return 0 if self.changed is None else int(self.changed.to_numpy().sum())
 
     def summary(self, before, after, lang: str = i18n.DEFAULT, colors: bool = True) -> List[str]:
@@ -1049,3 +1063,10 @@ def datasets_used(name: str, params: Dict[str, Any]) -> List[str]:
         elif isinstance(value, list):
             aliases.extend(v for v in value if isinstance(v, str))
     return list(dict.fromkeys(aliases))
+
+
+# The public API (docs/public-api.md): kept through 1.x, see docs/compatibility.md
+__all__ = [
+    "Guide", "Scenario", "RunResult", "FrameDiff", "GUIDES", "GUIDES_LIST", "PARAM_KIND_LABELS", "get_guide",
+    "param_help", "run", "compare_frames", "demo_frame", "extra_datasets",
+]

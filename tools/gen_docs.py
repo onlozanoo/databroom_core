@@ -1,14 +1,18 @@
-"""Regenerate docs/operations.md and the final matrix of docs/coverage.md from the code.
+"""Regenerate docs/operations.md, the final matrix of docs/coverage.md and the reference of docs/public-api.md
+from the code.
 
 Usage: python tools/gen_docs.py
 """
 
+import importlib
+import inspect
 import json
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(1, str(ROOT))
 
 from databroom.core import catalog, registry  # noqa: E402
 from databroom.core.expr.functions import FUNCTIONS, PARSER_FUNCTIONS  # noqa: E402
@@ -16,9 +20,18 @@ from databroom.core.expr.parser import DSL_OPERATORS  # noqa: E402
 from databroom.core.ops.aggregation import AGG_FUNCS  # noqa: E402
 from databroom.core.ops.time_series import WINDOW_FUNCS  # noqa: E402
 from databroom.core.ops.validation import CHECK_TYPES  # noqa: E402
+from tests.public_surface import MODULES, literal, signature  # noqa: E402
 
 MATRIX_START = "<!-- matrix:start -->"
 MATRIX_END = "<!-- matrix:end -->"
+REFERENCE_START = "<!-- reference:start -->"
+REFERENCE_END = "<!-- reference:end -->"
+# Modules whose docstring does not say what they are for
+PACKAGE_TEXT = {
+    "databroom": "The entry points: `Broom`, `CodeGenerator`, the catalog and Parquet conversion.",
+    "databroom.core": "The engine's entry points (`Broom` and `convert_to_parquet` are also in `databroom`).",
+    "databroom.generators": "`CodeGenerator` (see `databroom.generators.base`).",
+}
 
 
 def _cell(text):
@@ -118,7 +131,109 @@ def matrix_md() -> str:
     return "\n".join(out)
 
 
+def _summary(obj) -> str:
+    """First paragraph of the docstring, on one line."""
+    doc = inspect.getdoc(obj) or ""
+    text = " ".join(doc.split("\n\n")[0].split())
+    return text[:-1] if text.endswith("::") else text
+
+
+def _call(obj) -> str:
+    """Signature without ``self`` / ``cls`` and without annotations (their text changes between Python versions)."""
+    text = signature(obj) or "(...)"
+    for first in ("self", "cls"):
+        if text == f"({first})":
+            return "()"
+        if text.startswith(f"({first}, "):
+            return "(" + text[len(first) + 3:]
+    return text
+
+
+def _with(text: str, summary: str) -> str:
+    return f"{text}: {summary}" if summary else text
+
+
+def _class_entry(name: str, cls) -> list:
+    bases = [b for b in cls.__mro__[1:] if b is not object]
+    if issubclass(cls, Warning):
+        head = f"- warning `{name}` ({bases[0].__name__})"
+    elif issubclass(cls, BaseException):
+        head = f"- exception `{name}` ({bases[0].__name__})"
+    else:
+        init = vars(cls).get("__init__")
+        head = f"- class `{name}{_call(init) if init else ''}`"
+    lines = [_with(head, _summary(cls))]
+    operations = set(registry.names())
+    members = []
+    for klass in reversed(cls.__mro__):
+        if not klass.__module__.startswith("databroom"):
+            continue
+        for member, value in vars(klass).items():
+            if member.startswith("_") or member in operations or member in members:
+                continue
+            if isinstance(value, (staticmethod, classmethod)):
+                members.append(member)
+                lines.append(_with(f"  - `{name}.{member}{_call(value.__func__)}`", _summary(value.__func__)))
+            elif isinstance(value, property):
+                members.append(member)
+                lines.append(_with(f"  - `{name}.{member}` (property)", _summary(value)))
+            elif inspect.isfunction(value):
+                members.append(member)
+                lines.append(_with(f"  - `{name}.{member}{_call(value)}`", _summary(value)))
+    if any(hasattr(cls, op) for op in operations):
+        lines.append(f"  - one method per operation, `{name}.<operation>(...)`: see [operations.md](operations.md)")
+    return lines
+
+
+# What constants whose value the reference does not show hold
+CONSTANT_TEXT = {
+    "GUIDES": "operation id -> its `Guide`",
+    "GUIDES_LIST": "every `Guide`, in the order of the catalog",
+}
+
+
+def _entry(name: str, obj, seen: dict) -> list:
+    own = (inspect.isclass(obj) or inspect.isfunction(obj)) and obj.__module__.startswith("databroom")
+    if own and id(obj) in seen:
+        return [f"- `{name}`: the same as `{seen[id(obj)]}`"]
+    if inspect.isclass(obj):
+        if obj.__module__.startswith("databroom"):
+            return _class_entry(name, obj)
+        return [f"- `{name}`: alias of `{obj.__qualname__}`"]
+    if inspect.isfunction(obj):
+        return [_with(f"- `{name}{_call(obj)}`", _summary(obj))]
+    if type(obj).__module__ == "typing":
+        return [f"- `{name}`: type `{str(obj).replace('typing.', '')}`"]
+    value = literal(obj)
+    if value.startswith("<"):
+        return [f"- `{name}`: {CONSTANT_TEXT.get(name, 'a ' + type(obj).__name__)}"]
+    return [f"- `{name}` = `{value}`"]
+
+
+def public_api_md() -> str:
+    out = [REFERENCE_START, "",
+           "Generated with `python tools/gen_docs.py` from the `__all__` of each module and its docstrings.",
+           "Signatures show parameter names and defaults; the docstrings say what each one takes."]
+    seen = {}
+    for name in MODULES:
+        module = importlib.import_module(name)
+        out += ["", f"### `{name}`", "", PACKAGE_TEXT.get(name) or _summary(module), ""]
+        for item in module.__all__:
+            obj = getattr(module, item)
+            out += _entry(item, obj, seen)
+            seen.setdefault(id(obj), f"{name}.{item}")
+    out += ["", REFERENCE_END]
+    return "\n".join(out)
+
+
+def _replace_between(path: Path, start: str, end: str, block: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    head, rest = text.split(start, 1)
+    path.write_text(head + block + rest.split(end, 1)[1], encoding="utf-8")
+
+
 def main():
+    _replace_between(ROOT / "docs" / "public-api.md", REFERENCE_START, REFERENCE_END, public_api_md())
     (ROOT / "docs" / "operations.md").write_text(operations_md() + "\n", encoding="utf-8")
     coverage = ROOT / "docs" / "coverage.md"
     text = coverage.read_text(encoding="utf-8")
@@ -129,7 +244,7 @@ def main():
     else:
         text = text.rstrip() + "\n\n## 3. Final coverage matrix\n\n" + matrix_md() + "\n"
     coverage.write_text(text, encoding="utf-8")
-    print("docs/operations.md and docs/coverage.md updated")
+    print("docs/operations.md, docs/coverage.md and docs/public-api.md updated")
 
 
 if __name__ == "__main__":

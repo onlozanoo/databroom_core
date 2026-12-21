@@ -162,18 +162,22 @@ def format_size(size_bytes: Optional[float]) -> str:
 # ---------------------------------------------------------------------------
 
 def is_pandas(df: Any) -> bool:
+    """Whether ``df`` is a pandas DataFrame."""
     return isinstance(df, pd.DataFrame)
 
 
 def is_polars(df: Any) -> bool:
+    """Whether ``df`` is a polars DataFrame."""
     return isinstance(df, pl.DataFrame)
 
 
 def is_dataframe(df: Any) -> bool:
+    """Whether ``df`` is a pandas or a polars DataFrame."""
     return is_pandas(df) or is_polars(df)
 
 
 def detect_backend(df: Any) -> str:
+    """``"pandas"`` or ``"polars"`` (ValueError for anything else)."""
     if is_polars(df):
         return POLARS
     if is_pandas(df):
@@ -206,14 +210,17 @@ def copy_df(df):
 
 
 def shape(df) -> Tuple[int, int]:
+    """(rows, columns)."""
     return tuple(df.shape)  # type: ignore[return-value]
 
 
 def columns(df) -> list:
+    """Column names, in order."""
     return list(df.columns)
 
 
 def is_empty(df) -> bool:
+    """Whether the table is empty (pandas ``DataFrame.empty``, polars ``is_empty()``)."""
     return df.is_empty() if is_polars(df) else df.empty
 
 
@@ -239,6 +246,7 @@ def missing_counts(df) -> Dict[str, int]:
 
 
 def total_missing(df) -> int:
+    """Missing cells in the whole table (null + NaN)."""
     return int(sum(missing_counts(df).values()))
 
 
@@ -253,12 +261,14 @@ def percent_missing(df) -> float:
 
 
 def memory_bytes(df) -> int:
+    """Memory the data uses, in bytes (pandas ``memory_usage(deep=True)``, polars ``estimated_size()``)."""
     if is_polars(df):
         return int(df.estimated_size())
     return int(df.memory_usage(deep=True).sum())
 
 
 def duplicate_count(df) -> int:
+    """Rows that repeat an earlier row (as pandas ``duplicated().sum()``)."""
     if is_polars(df):
         if df.height == 0:
             return 0
@@ -268,6 +278,7 @@ def duplicate_count(df) -> int:
 
 
 def dtype_summary(df) -> Dict[str, int]:
+    """Number of columns of each dtype (engine-native names)."""
     summary: Dict[str, int] = {}
     dtypes = df.dtypes if is_polars(df) else list(df.dtypes)
     for dtype in dtypes:
@@ -281,6 +292,11 @@ def column_dtypes(df) -> List[str]:
     return [str(dtype) for dtype in (df.dtypes if is_polars(df) else list(df.dtypes))]
 
 
+def schema(df) -> Dict[str, str]:
+    """Column name -> dtype string (engine-native names), in column order."""
+    return dict(zip(columns(df), column_dtypes(df)))
+
+
 def replace_columns(df, sub):
     """Return df with the columns of ``sub`` (same number of rows) replacing its own."""
     if is_polars(df):
@@ -292,16 +308,19 @@ def replace_columns(df, sub):
 
 
 def head(df, n: int = 5):
+    """The first ``n`` rows."""
     return df.head(n)
 
 
 def to_pandas(df) -> pd.DataFrame:
+    """The table as a pandas DataFrame (a pandas one is returned as is)."""
     if is_polars(df):
         return df.to_pandas()
     return df
 
 
 def to_polars(df) -> pl.DataFrame:
+    """The table as a polars DataFrame (a polars one is returned as is)."""
     if is_pandas(df):
         return pl.from_pandas(df)
     return df
@@ -314,3 +333,13 @@ def convert(df, target: str):
     if target == POLARS:
         return to_polars(df)
     raise ValueError(f"Unknown target engine '{target}'")
+
+
+# The public API (docs/public-api.md): kept through 1.x, see docs/compatibility.md
+__all__ = [
+    "PANDAS", "POLARS", "AUTO", "VALID_ENGINES", "DEFAULT_POLARS_THRESHOLD_MB", "THRESHOLD_ENV_VAR",
+    "get_threshold_mb", "get_file_size_bytes", "normalize_engine", "select_engine", "format_size",
+    "is_pandas", "is_polars", "is_dataframe", "detect_backend", "copy_df", "shape", "columns",
+    "column_dtypes", "schema", "is_empty", "missing_counts", "total_missing", "percent_missing",
+    "memory_bytes", "duplicate_count", "dtype_summary", "head", "to_pandas", "to_polars", "convert",
+]

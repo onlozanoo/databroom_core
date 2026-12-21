@@ -55,6 +55,7 @@ class SnapshotInfo:
     engine: str = "pandas"  # engine of the DataFrame that was written
 
     def to_dict(self) -> Dict[str, Any]:
+        """The snapshot's details as JSON data."""
         return asdict(self)
 
     def source(self, path: Optional[str] = None) -> Dict[str, Any]:
@@ -147,3 +148,10 @@ def load_snapshot(path: str, sha256: Optional[str] = None, engine: Optional[str]
     except Exception as exc:
         raise SnapshotError(f"Cannot read the snapshot {path}: {exc}") from exc
     return df
+
+
+# The public API (docs/public-api.md): kept through 1.x, see docs/compatibility.md
+__all__ = [
+    "FILE_TYPE", "SUFFIX", "SnapshotError", "SnapshotInfo", "file_sha256", "write_snapshot",
+    "verify_snapshot", "load_snapshot",
+]

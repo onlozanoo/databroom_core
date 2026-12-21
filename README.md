@@ -297,6 +297,8 @@ JSON pipelines and is exported to the code targets that can express it faithfull
 - Coverage matrix and limitations: [docs/coverage.md](docs/coverage.md), in Spanish (`databroom catalog --check`)
 - Pipelines, history, snapshots and large files: [docs/pipelines.md](docs/pipelines.md), in Spanish
 - Your own functions and macros: [docs/custom-operations.md](docs/custom-operations.md)
+- Public API (what 1.x keeps) and compatibility policy: [docs/public-api.md](docs/public-api.md),
+  [docs/compatibility.md](docs/compatibility.md)
 
 ```python
 from databroom import Broom
@@ -554,6 +556,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - **Databroom Core**: [PyPI](https://pypi.org/project/databroom/) · [GitHub](https://github.com/onlozanoo/databroom_core) · [Issues](https://github.com/onlozanoo/databroom_core/issues)
 - **Databroom GUI**: [PyPI](https://pypi.org/project/databroom-gui/) · [GitHub](https://github.com/onlozanoo/databroom_gui) · [Issues](https://github.com/onlozanoo/databroom_gui/issues)
 - **Operations reference**: [docs/operations.md](docs/operations.md)
+- **Public API and compatibility**: [docs/public-api.md](docs/public-api.md) · [docs/compatibility.md](docs/compatibility.md)
 
 *Built with ❤️ for the data science community*
 

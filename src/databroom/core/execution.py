@@ -157,6 +157,7 @@ class StepCheck:
     columns: Optional[List[Dict[str, str]]] = None  # [{"name", "dtype"}] after the step (ok / disabled)
 
     def to_dict(self) -> Dict[str, Any]:
+        """The check as JSON data."""
         return {"index": self.index, "function": self.function, "status": self.status,
                 "message": self.message, "columns": self.columns}
 
@@ -171,6 +172,7 @@ class StepsCheck:
 
     @property
     def ok(self) -> bool:
+        """Whether no step failed."""
         return self.first_error is None
 
     @property
@@ -184,6 +186,7 @@ class StepsCheck:
         return self.sample_rows < self.total_rows
 
     def to_dict(self) -> Dict[str, Any]:
+        """The checks as JSON data."""
         return {"ok": self.ok, "first_error": self.first_error, "total_rows": self.total_rows,
                 "sample_rows": self.sample_rows, "sampled": self.sampled,
                 "steps": [check.to_dict() for check in self.steps]}

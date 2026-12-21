@@ -38,6 +38,7 @@ class HistoryChange:
 
     @property
     def changed(self) -> bool:
+        """Whether the edit changed any step."""
         return self.first_affected < len(self.steps)
 
 

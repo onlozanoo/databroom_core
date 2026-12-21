@@ -1,0 +1,3801 @@
+{
+ "cli": {
+  "<options>": [
+   "--version",
+   "-V"
+  ],
+  "catalog": [
+   "--check",
+   "--item"
+  ],
+  "clean": [
+   "--allow-partial-code",
+   "--clean-all",
+   "--clean-columns",
+   "--clean-rows",
+   "--dataset",
+   "--drop-columns",
+   "--drop-columns-list",
+   "--empty-threshold",
+   "--engine",
+   "--info",
+   "--keep-columns",
+   "--keep-columns-list",
+   "--lang",
+   "--no-clean-text",
+   "--no-remove-accents-cols",
+   "--no-remove-accents-vals",
+   "--no-remove-empty-cols",
+   "--no-remove-empty-rows",
+   "--no-snakecase",
+   "--no-snakecase-cols",
+   "--normalize-column-names",
+   "--normalize-values",
+   "--output-code",
+   "--output-file",
+   "--parquet-path",
+   "--pipeline-file",
+   "--polars-threshold-mb",
+   "--promote-headers",
+   "--promote-headers-drop-row",
+   "--promote-headers-keep-row",
+   "--promote-headers-row-index",
+   "--quiet",
+   "--remove-empty-cols",
+   "--remove-empty-cols-threshold",
+   "--remove-empty-rows",
+   "--rename-column",
+   "--rename-column-new",
+   "--rename-column-old",
+   "--reorder-columns",
+   "--reorder-columns-list",
+   "--save-parquet",
+   "--standardize-column-names",
+   "--standardize-values",
+   "--step",
+   "--to-clipboard",
+   "--trust-pickle",
+   "--verbose",
+   "-c",
+   "-e",
+   "-l",
+   "-o",
+   "-q",
+   "-v",
+   "input_file"
+  ],
+  "convert": [
+   "--compression",
+   "--engine",
+   "--output-file",
+   "--polars-threshold-mb",
+   "--quiet",
+   "--trust-pickle",
+   "-e",
+   "-o",
+   "-q",
+   "input_file"
+  ],
+  "gui": [
+   "--no-browser",
+   "--port",
+   "-p"
+  ],
+  "list": [
+   "--category",
+   "--demo",
+   "operation"
+  ],
+  "run": [
+   "--allow-partial-code",
+   "--dataset",
+   "--engine",
+   "--info",
+   "--lang",
+   "--output-code",
+   "--output-file",
+   "--parquet-path",
+   "--polars-threshold-mb",
+   "--quiet",
+   "--save-parquet",
+   "--trust-code",
+   "--trust-pickle",
+   "--verbose",
+   "-c",
+   "-e",
+   "-l",
+   "-o",
+   "-q",
+   "-v",
+   "input_file",
+   "pipeline_file"
+  ]
+ },
+ "expression_functions": [
+  "abs",
+  "add_days",
+  "add_months",
+  "between",
+  "ceil",
+  "clip",
+  "coalesce",
+  "col",
+  "concat",
+  "contains",
+  "date",
+  "day",
+  "days_between",
+  "endswith",
+  "exp",
+  "floor",
+  "format_date",
+  "greatest",
+  "if_else",
+  "is_null",
+  "isin",
+  "least",
+  "length",
+  "log",
+  "log10",
+  "lower",
+  "matches",
+  "month",
+  "month_end",
+  "month_start",
+  "months_between",
+  "not_null",
+  "power",
+  "quarter",
+  "round",
+  "sqrt",
+  "startswith",
+  "strip",
+  "upper",
+  "year"
+ ],
+ "modules": {
+  "databroom": {
+   "Broom": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, df, load_report=None)"
+     },
+     "add_dataset": {
+      "kind": "method",
+      "signature": "(self, alias, source, **read_options)"
+     },
+     "add_row_index": {
+      "kind": "method",
+      "signature": "(self, name='row_id', offset=0)"
+     },
+     "aggregate": {
+      "kind": "method",
+      "signature": "(self, aggs, group_by=None, sort_by=None, descending=False, output=None)"
+     },
+     "apply": {
+      "kind": "method",
+      "signature": "(self, operation_name, /, *args, **params)"
+     },
+     "apply_factor": {
+      "kind": "method",
+      "signature": "(self, column, factor, alias=None, operation='multiply')"
+     },
+     "apply_function": {
+      "kind": "method",
+      "signature": "(self, function, /, **params)"
+     },
+     "at": {
+      "kind": "method",
+      "signature": "(self, steps)"
+     },
+     "bin_values": {
+      "kind": "method",
+      "signature": "(self, column, edges, labels=None, alias=None, right=True, include_lowest=True)"
+     },
+     "can_step_back": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "case_when": {
+      "kind": "method",
+      "signature": "(self, alias, rules, default=None)"
+     },
+     "cast_types": {
+      "kind": "method",
+      "signature": "(self, types, errors='raise', formats=None)"
+     },
+     "clean_all": {
+      "kind": "method",
+      "signature": "(self, empty_threshold=0.9)"
+     },
+     "clean_columns": {
+      "kind": "method",
+      "signature": "(self, remove_empty=True, empty_threshold=0.9, snake_case=True, remove_accents=True)"
+     },
+     "clean_rows": {
+      "kind": "method",
+      "signature": "(self, remove_empty=True, clean_text=True, remove_accents=True, snakecase=True, empty_threshold=0.9)"
+     },
+     "clip_values": {
+      "kind": "method",
+      "signature": "(self, column, lower=None, upper=None, alias=None)"
+     },
+     "concat": {
+      "kind": "method",
+      "signature": "(self, others, how='vertical', align='strict', source_column=None)"
+     },
+     "convert_to_parquet": {
+      "kind": "staticmethod",
+      "signature": "(input_path, output_path=None, engine='auto', compression='zstd', threshold_mb=None, **read_kwargs)"
+     },
+     "cumulative_flag": {
+      "kind": "method",
+      "signature": "(self, where, alias, group_by=None, order_by=None, direction='backward', size=None)"
+     },
+     "cumulative_sum": {
+      "kind": "method",
+      "signature": "(self, column, group_by=None, order_by=None, alias=None, direction='backward')"
+     },
+     "datasets": {
+      "kind": "property"
+     },
+     "date_diff": {
+      "kind": "method",
+      "signature": "(self, start, end, alias, unit='days')"
+     },
+     "date_transform": {
+      "kind": "method",
+      "signature": "(self, column, operation, part=None, fmt=None, n=None, unit='days', other=None, alias=None)"
+     },
+     "derive": {
+      "kind": "method",
+      "signature": "(self, expressions, zero_division='null')"
+     },
+     "discount_cashflow": {
+      "kind": "method",
+      "signature": "(self, amount, rate, periods, alias, method='periodic')"
+     },
+     "drop_columns": {
+      "kind": "method",
+      "signature": "(self, columns)"
+     },
+     "drop_duplicates": {
+      "kind": "method",
+      "signature": "(self, subset=None, keep='first', order_by=None)"
+     },
+     "edit_cells": {
+      "kind": "method",
+      "signature": "(self, edits)"
+     },
+     "engine": {
+      "kind": "property"
+     },
+     "filter_rows": {
+      "kind": "method",
+      "signature": "(self, where, keep=True)"
+     },
+     "flag": {
+      "kind": "method",
+      "signature": "(self, where, alias, true_value=1, false_value=0)"
+     },
+     "from_csv": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, engine='auto', polars_threshold_mb=None, **csv_kwargs)"
+     },
+     "from_excel": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, sheet_name=0, engine='auto', polars_threshold_mb=None, **excel_kwargs)"
+     },
+     "from_file": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, file_type=None, engine='auto', polars_threshold_mb=None, **kwargs)"
+     },
+     "from_json": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, engine='auto', polars_threshold_mb=None, **json_kwargs)"
+     },
+     "from_parquet": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, engine='auto', polars_threshold_mb=None, **parquet_kwargs)"
+     },
+     "from_pickle": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, trust_pickle=False, engine='auto', polars_threshold_mb=None)"
+     },
+     "get_dataset": {
+      "kind": "method",
+      "signature": "(self, alias)"
+     },
+     "get_df": {
+      "kind": "method",
+      "signature": "(self, as_=None)"
+     },
+     "get_history": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "handle_missing": {
+      "kind": "method",
+      "signature": "(self, strategy, columns=None, value=None, group_by=None, order_by=None, add_indicator=False, indicator_suffix='_missing')"
+     },
+     "join": {
+      "kind": "method",
+      "signature": "(self, other, on=None, left_on=None, right_on=None, how='left', validate='m:m', suffix='_right', max_rows=10000000, indicator=None)"
+     },
+     "keep_columns": {
+      "kind": "method",
+      "signature": "(self, columns)"
+     },
+     "lag": {
+      "kind": "method",
+      "signature": "(self, column, periods=1, group_by=None, order_by=None, alias=None)"
+     },
+     "lead": {
+      "kind": "method",
+      "signature": "(self, column, periods=1, group_by=None, order_by=None, alias=None)"
+     },
+     "limit_states": {
+      "kind": "method",
+      "signature": "(self, max_mb)"
+     },
+     "load_pipeline": {
+      "kind": "method",
+      "signature": "(self, path)"
+     },
+     "load_pipeline_document": {
+      "kind": "method",
+      "signature": "(self, path)"
+     },
+     "math_transform": {
+      "kind": "method",
+      "signature": "(self, column, function, alias=None, digits=0, exponent=None)"
+     },
+     "normalize_column_names": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "normalize_keys": {
+      "kind": "method",
+      "signature": "(self, columns, case='upper', strip=True, remove_accents=True, remove=None, zfill=None, to_text=True)"
+     },
+     "normalize_values": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "one_hot": {
+      "kind": "method",
+      "signature": "(self, columns, prefix=None, separator='_', drop_first=False, dtype='int')"
+     },
+     "promote_headers": {
+      "kind": "method",
+      "signature": "(self, row_index=0, drop_promoted_row=True)"
+     },
+     "ratio": {
+      "kind": "method",
+      "signature": "(self, numerator, denominator, alias, scale=1.0, zero_division='null')"
+     },
+     "reconcile": {
+      "kind": "method",
+      "signature": "(self, other, keys, right_keys=None, compare=None, tolerance=0.0, relative=False, mode='detail', output=None)"
+     },
+     "remove_empty_cols": {
+      "kind": "method",
+      "signature": "(self, threshold=0.9)"
+     },
+     "remove_empty_rows": {
+      "kind": "method",
+      "signature": "(self, threshold=0.9)"
+     },
+     "remove_n_rows": {
+      "kind": "method",
+      "signature": "(self, n, last=False)"
+     },
+     "rename_column": {
+      "kind": "method",
+      "signature": "(self, old, new)"
+     },
+     "rename_columns": {
+      "kind": "method",
+      "signature": "(self, mapping)"
+     },
+     "reorder_columns": {
+      "kind": "method",
+      "signature": "(self, columns)"
+     },
+     "replace_values": {
+      "kind": "method",
+      "signature": "(self, columns, mapping, match='exact', unmapped='keep', default=None)"
+     },
+     "reset": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "rewind": {
+      "kind": "method",
+      "signature": "(self, steps)"
+     },
+     "run_pipeline": {
+      "kind": "method",
+      "signature": "(self, loaded_history=False, path='pipeline.json', trust_code=False)"
+     },
+     "save": {
+      "kind": "method",
+      "signature": "(self, path, compression='zstd')"
+     },
+     "save_pipeline": {
+      "kind": "method",
+      "signature": "(self, path='pipeline.json')"
+     },
+     "save_temp_parquet": {
+      "kind": "method",
+      "signature": "(self, path=None)"
+     },
+     "select_columns": {
+      "kind": "method",
+      "signature": "(self, columns=None, dtypes=None, pattern=None, mode='keep')"
+     },
+     "sort_rows": {
+      "kind": "method",
+      "signature": "(self, by, descending=False, nulls_last=True)"
+     },
+     "standardize_column_names": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "standardize_values": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "step_back": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "time_window_flag": {
+      "kind": "method",
+      "signature": "(self, date, reference, alias, start=0, end=12, unit='months', closed='right')"
+     },
+     "to_clipboard": {
+      "kind": "method",
+      "signature": "(self, excel=True)"
+     },
+     "to_pandas": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "to_parquet": {
+      "kind": "method",
+      "signature": "(self, path, compression='zstd')"
+     },
+     "to_polars": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "transform_text": {
+      "kind": "method",
+      "signature": "(self, columns, steps)"
+     },
+     "validate": {
+      "kind": "method",
+      "signature": "(self, checks, mode='flag', group_by=None, prefix='chk_', output=None)"
+     },
+     "validation_results": {
+      "kind": "property"
+     },
+     "value_counts": {
+      "kind": "method",
+      "signature": "(self, columns, normalize=False, sort=True, count_name='count', output=None)"
+     },
+     "weighted_average": {
+      "kind": "method",
+      "signature": "(self, value, weight, group_by=None, alias=None, keep_rows=False, output=None)"
+     },
+     "window": {
+      "kind": "method",
+      "signature": "(self, column, func, alias=None, group_by=None, order_by=None, periods=1, size=None, min_periods=None, direction='backward', rank_method='min', descending=False, weight=None)"
+     }
+    }
+   },
+   "CodeGenerator": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, language)"
+     },
+     "export_code": {
+      "kind": "method",
+      "signature": "(self, filename, data_filename=None, engine=None, strict=True, **options)"
+     },
+     "function_defaults": {
+      "kind": "property"
+     },
+     "generate_code": {
+      "kind": "method",
+      "signature": "(self, strict=True)"
+     },
+     "load_history": {
+      "kind": "method",
+      "signature": "(self, history, datasets=None)"
+     },
+     "render_notebook": {
+      "kind": "method",
+      "signature": "(self, data_filename=None, engine=None, strict=True, source=None, title=None, **options)"
+     },
+     "render_script": {
+      "kind": "method",
+      "signature": "(self, data_filename=None, engine=None, strict=True, source=None, **options)"
+     },
+     "translate": {
+      "kind": "method",
+      "signature": "(self, strict=True)"
+     },
+     "untranslatable_steps": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
+   "catalog": {
+    "kind": "function",
+    "signature": "()"
+   },
+   "convert_to_parquet": {
+    "kind": "function",
+    "signature": "(input_path, output_path=None, engine='auto', compression='zstd', threshold_mb=None, **read_kwargs)"
+   }
+  },
+  "databroom.core": {
+   "Broom": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, df, load_report=None)"
+     },
+     "add_dataset": {
+      "kind": "method",
+      "signature": "(self, alias, source, **read_options)"
+     },
+     "add_row_index": {
+      "kind": "method",
+      "signature": "(self, name='row_id', offset=0)"
+     },
+     "aggregate": {
+      "kind": "method",
+      "signature": "(self, aggs, group_by=None, sort_by=None, descending=False, output=None)"
+     },
+     "apply": {
+      "kind": "method",
+      "signature": "(self, operation_name, /, *args, **params)"
+     },
+     "apply_factor": {
+      "kind": "method",
+      "signature": "(self, column, factor, alias=None, operation='multiply')"
+     },
+     "apply_function": {
+      "kind": "method",
+      "signature": "(self, function, /, **params)"
+     },
+     "at": {
+      "kind": "method",
+      "signature": "(self, steps)"
+     },
+     "bin_values": {
+      "kind": "method",
+      "signature": "(self, column, edges, labels=None, alias=None, right=True, include_lowest=True)"
+     },
+     "can_step_back": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "case_when": {
+      "kind": "method",
+      "signature": "(self, alias, rules, default=None)"
+     },
+     "cast_types": {
+      "kind": "method",
+      "signature": "(self, types, errors='raise', formats=None)"
+     },
+     "clean_all": {
+      "kind": "method",
+      "signature": "(self, empty_threshold=0.9)"
+     },
+     "clean_columns": {
+      "kind": "method",
+      "signature": "(self, remove_empty=True, empty_threshold=0.9, snake_case=True, remove_accents=True)"
+     },
+     "clean_rows": {
+      "kind": "method",
+      "signature": "(self, remove_empty=True, clean_text=True, remove_accents=True, snakecase=True, empty_threshold=0.9)"
+     },
+     "clip_values": {
+      "kind": "method",
+      "signature": "(self, column, lower=None, upper=None, alias=None)"
+     },
+     "concat": {
+      "kind": "method",
+      "signature": "(self, others, how='vertical', align='strict', source_column=None)"
+     },
+     "convert_to_parquet": {
+      "kind": "staticmethod",
+      "signature": "(input_path, output_path=None, engine='auto', compression='zstd', threshold_mb=None, **read_kwargs)"
+     },
+     "cumulative_flag": {
+      "kind": "method",
+      "signature": "(self, where, alias, group_by=None, order_by=None, direction='backward', size=None)"
+     },
+     "cumulative_sum": {
+      "kind": "method",
+      "signature": "(self, column, group_by=None, order_by=None, alias=None, direction='backward')"
+     },
+     "datasets": {
+      "kind": "property"
+     },
+     "date_diff": {
+      "kind": "method",
+      "signature": "(self, start, end, alias, unit='days')"
+     },
+     "date_transform": {
+      "kind": "method",
+      "signature": "(self, column, operation, part=None, fmt=None, n=None, unit='days', other=None, alias=None)"
+     },
+     "derive": {
+      "kind": "method",
+      "signature": "(self, expressions, zero_division='null')"
+     },
+     "discount_cashflow": {
+      "kind": "method",
+      "signature": "(self, amount, rate, periods, alias, method='periodic')"
+     },
+     "drop_columns": {
+      "kind": "method",
+      "signature": "(self, columns)"
+     },
+     "drop_duplicates": {
+      "kind": "method",
+      "signature": "(self, subset=None, keep='first', order_by=None)"
+     },
+     "edit_cells": {
+      "kind": "method",
+      "signature": "(self, edits)"
+     },
+     "engine": {
+      "kind": "property"
+     },
+     "filter_rows": {
+      "kind": "method",
+      "signature": "(self, where, keep=True)"
+     },
+     "flag": {
+      "kind": "method",
+      "signature": "(self, where, alias, true_value=1, false_value=0)"
+     },
+     "from_csv": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, engine='auto', polars_threshold_mb=None, **csv_kwargs)"
+     },
+     "from_excel": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, sheet_name=0, engine='auto', polars_threshold_mb=None, **excel_kwargs)"
+     },
+     "from_file": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, file_type=None, engine='auto', polars_threshold_mb=None, **kwargs)"
+     },
+     "from_json": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, engine='auto', polars_threshold_mb=None, **json_kwargs)"
+     },
+     "from_parquet": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, engine='auto', polars_threshold_mb=None, **parquet_kwargs)"
+     },
+     "from_pickle": {
+      "kind": "classmethod",
+      "signature": "(cls, file_source, trust_pickle=False, engine='auto', polars_threshold_mb=None)"
+     },
+     "get_dataset": {
+      "kind": "method",
+      "signature": "(self, alias)"
+     },
+     "get_df": {
+      "kind": "method",
+      "signature": "(self, as_=None)"
+     },
+     "get_history": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "handle_missing": {
+      "kind": "method",
+      "signature": "(self, strategy, columns=None, value=None, group_by=None, order_by=None, add_indicator=False, indicator_suffix='_missing')"
+     },
+     "join": {
+      "kind": "method",
+      "signature": "(self, other, on=None, left_on=None, right_on=None, how='left', validate='m:m', suffix='_right', max_rows=10000000, indicator=None)"
+     },
+     "keep_columns": {
+      "kind": "method",
+      "signature": "(self, columns)"
+     },
+     "lag": {
+      "kind": "method",
+      "signature": "(self, column, periods=1, group_by=None, order_by=None, alias=None)"
+     },
+     "lead": {
+      "kind": "method",
+      "signature": "(self, column, periods=1, group_by=None, order_by=None, alias=None)"
+     },
+     "limit_states": {
+      "kind": "method",
+      "signature": "(self, max_mb)"
+     },
+     "load_pipeline": {
+      "kind": "method",
+      "signature": "(self, path)"
+     },
+     "load_pipeline_document": {
+      "kind": "method",
+      "signature": "(self, path)"
+     },
+     "math_transform": {
+      "kind": "method",
+      "signature": "(self, column, function, alias=None, digits=0, exponent=None)"
+     },
+     "normalize_column_names": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "normalize_keys": {
+      "kind": "method",
+      "signature": "(self, columns, case='upper', strip=True, remove_accents=True, remove=None, zfill=None, to_text=True)"
+     },
+     "normalize_values": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "one_hot": {
+      "kind": "method",
+      "signature": "(self, columns, prefix=None, separator='_', drop_first=False, dtype='int')"
+     },
+     "promote_headers": {
+      "kind": "method",
+      "signature": "(self, row_index=0, drop_promoted_row=True)"
+     },
+     "ratio": {
+      "kind": "method",
+      "signature": "(self, numerator, denominator, alias, scale=1.0, zero_division='null')"
+     },
+     "reconcile": {
+      "kind": "method",
+      "signature": "(self, other, keys, right_keys=None, compare=None, tolerance=0.0, relative=False, mode='detail', output=None)"
+     },
+     "remove_empty_cols": {
+      "kind": "method",
+      "signature": "(self, threshold=0.9)"
+     },
+     "remove_empty_rows": {
+      "kind": "method",
+      "signature": "(self, threshold=0.9)"
+     },
+     "remove_n_rows": {
+      "kind": "method",
+      "signature": "(self, n, last=False)"
+     },
+     "rename_column": {
+      "kind": "method",
+      "signature": "(self, old, new)"
+     },
+     "rename_columns": {
+      "kind": "method",
+      "signature": "(self, mapping)"
+     },
+     "reorder_columns": {
+      "kind": "method",
+      "signature": "(self, columns)"
+     },
+     "replace_values": {
+      "kind": "method",
+      "signature": "(self, columns, mapping, match='exact', unmapped='keep', default=None)"
+     },
+     "reset": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "rewind": {
+      "kind": "method",
+      "signature": "(self, steps)"
+     },
+     "run_pipeline": {
+      "kind": "method",
+      "signature": "(self, loaded_history=False, path='pipeline.json', trust_code=False)"
+     },
+     "save": {
+      "kind": "method",
+      "signature": "(self, path, compression='zstd')"
+     },
+     "save_pipeline": {
+      "kind": "method",
+      "signature": "(self, path='pipeline.json')"
+     },
+     "save_temp_parquet": {
+      "kind": "method",
+      "signature": "(self, path=None)"
+     },
+     "select_columns": {
+      "kind": "method",
+      "signature": "(self, columns=None, dtypes=None, pattern=None, mode='keep')"
+     },
+     "sort_rows": {
+      "kind": "method",
+      "signature": "(self, by, descending=False, nulls_last=True)"
+     },
+     "standardize_column_names": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "standardize_values": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "step_back": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "time_window_flag": {
+      "kind": "method",
+      "signature": "(self, date, reference, alias, start=0, end=12, unit='months', closed='right')"
+     },
+     "to_clipboard": {
+      "kind": "method",
+      "signature": "(self, excel=True)"
+     },
+     "to_pandas": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "to_parquet": {
+      "kind": "method",
+      "signature": "(self, path, compression='zstd')"
+     },
+     "to_polars": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "transform_text": {
+      "kind": "method",
+      "signature": "(self, columns, steps)"
+     },
+     "validate": {
+      "kind": "method",
+      "signature": "(self, checks, mode='flag', group_by=None, prefix='chk_', output=None)"
+     },
+     "validation_results": {
+      "kind": "property"
+     },
+     "value_counts": {
+      "kind": "method",
+      "signature": "(self, columns, normalize=False, sort=True, count_name='count', output=None)"
+     },
+     "weighted_average": {
+      "kind": "method",
+      "signature": "(self, value, weight, group_by=None, alias=None, keep_rows=False, output=None)"
+     },
+     "window": {
+      "kind": "method",
+      "signature": "(self, column, func, alias=None, group_by=None, order_by=None, periods=1, size=None, min_periods=None, direction='backward', rank_method='min', descending=False, weight=None)"
+     }
+    }
+   },
+   "DatabroomFallbackWarning": {
+    "bases": [
+     "builtins.UserWarning",
+     "builtins.Warning",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {}
+   },
+   "LoadReport": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, engine, reason, file_type, size_bytes=None, source_name=None, fallback_used=False, fallback_reason=None, temp_parquet_path=None, separator=None)"
+     },
+     "fallback_message": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "fallback_reason": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "fallback_used": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "separator": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "size_bytes": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "size_label": {
+      "kind": "property"
+     },
+     "source_name": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "summary": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "temp_parquet_path": {
+      "kind": "attribute",
+      "value": "None"
+     }
+    }
+   },
+   "convert_to_parquet": {
+    "kind": "function",
+    "signature": "(input_path, output_path=None, engine='auto', compression='zstd', threshold_mb=None, **read_kwargs)"
+   }
+  },
+  "databroom.core.cells": {
+   "cell_parser": {
+    "kind": "function",
+    "signature": "(df, column)"
+   },
+   "cell_value": {
+    "kind": "function",
+    "signature": "(df, row, column)"
+   },
+   "parse_cell_text": {
+    "kind": "function",
+    "signature": "(df, column, text)"
+   }
+  },
+  "databroom.core.custom": {
+   "CodeNotAllowedError": {
+    "bases": [
+     "databroom.core.registry.OperationError",
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, name, source)"
+     }
+    }
+   },
+   "Column": {
+    "kind": "alias",
+    "of": "builtins.str"
+   },
+   "Columns": {
+    "kind": "typing"
+   },
+   "CustomFunctionError": {
+    "bases": [
+     "databroom.core.registry.OperationError",
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, message, line=None, details='')"
+     }
+    }
+   },
+   "DefinitionError": {
+    "bases": [
+     "databroom.core.registry.OperationError",
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, message, line=None)"
+     }
+    }
+   },
+   "FunctionDefinition": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, name, title, description, engine, params=<factory>, line=1, source='')"
+     },
+     "describe": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "line": {
+      "kind": "attribute",
+      "value": "1"
+     },
+     "sha256": {
+      "kind": "property"
+     },
+     "source": {
+      "kind": "attribute",
+      "value": "''"
+     },
+     "spec": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
+   "NewColumn": {
+    "kind": "alias",
+    "of": "builtins.str"
+   },
+   "OPERATION": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'custom_function'"
+   },
+   "allowed": {
+    "kind": "function",
+    "signature": "()"
+   },
+   "as_source": {
+    "kind": "function",
+    "signature": "(function)"
+   },
+   "code_in_steps": {
+    "kind": "function",
+    "signature": "(steps)"
+   },
+   "digest": {
+    "kind": "function",
+    "signature": "(source)"
+   },
+   "load_function": {
+    "kind": "function",
+    "signature": "(source, name=None)"
+   },
+   "normalize_source": {
+    "kind": "function",
+    "signature": "(source)"
+   },
+   "prepare_step": {
+    "kind": "function",
+    "signature": "(df, params)"
+   },
+   "read_definition": {
+    "kind": "function",
+    "signature": "(source, name=None)"
+   },
+   "run_function": {
+    "kind": "function",
+    "signature": "(df, source, params=None, name=None)"
+   },
+   "same_table": {
+    "kind": "function",
+    "signature": "(a, b)"
+   },
+   "source_of": {
+    "kind": "function",
+    "signature": "(func)"
+   },
+   "trusted": {
+    "kind": "function",
+    "signature": "()"
+   },
+   "use_runner": {
+    "kind": "function",
+    "signature": "(runner)"
+   }
+  },
+  "databroom.core.engine": {
+   "AUTO": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'auto'"
+   },
+   "DEFAULT_POLARS_THRESHOLD_MB": {
+    "kind": "constant",
+    "type": "float",
+    "value": "50.0"
+   },
+   "PANDAS": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'pandas'"
+   },
+   "POLARS": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'polars'"
+   },
+   "THRESHOLD_ENV_VAR": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'DATABROOM_POLARS_THRESHOLD_MB'"
+   },
+   "VALID_ENGINES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('auto', 'pandas', 'polars')"
+   },
+   "column_dtypes": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "columns": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "convert": {
+    "kind": "function",
+    "signature": "(df, target)"
+   },
+   "copy_df": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "detect_backend": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "dtype_summary": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "duplicate_count": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "format_size": {
+    "kind": "function",
+    "signature": "(size_bytes)"
+   },
+   "get_file_size_bytes": {
+    "kind": "function",
+    "signature": "(source)"
+   },
+   "get_threshold_mb": {
+    "kind": "function",
+    "signature": "(threshold_mb=None)"
+   },
+   "head": {
+    "kind": "function",
+    "signature": "(df, n=5)"
+   },
+   "is_dataframe": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "is_empty": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "is_pandas": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "is_polars": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "memory_bytes": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "missing_counts": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "normalize_engine": {
+    "kind": "function",
+    "signature": "(engine)"
+   },
+   "percent_missing": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "schema": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "select_engine": {
+    "kind": "function",
+    "signature": "(source, engine='auto', threshold_mb=None)"
+   },
+   "shape": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "to_pandas": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "to_polars": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "total_missing": {
+    "kind": "function",
+    "signature": "(df)"
+   }
+  },
+  "databroom.core.execution": {
+   "DEFAULT_SAMPLE_ROWS": {
+    "kind": "constant",
+    "type": "int",
+    "value": "1000"
+   },
+   "DISABLED": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'disabled'"
+   },
+   "ERROR": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'error'"
+   },
+   "NOT_RUN": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'not_run'"
+   },
+   "OK": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'ok'"
+   },
+   "StepCheck": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, index, function, status, message=None, columns=None)"
+     },
+     "columns": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "message": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
+   "StepExecutionError": {
+    "bases": [
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, index, function, message)"
+     }
+    }
+   },
+   "StepPreview": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, df, step, total_rows, sample_rows, row_local, output=None)"
+     },
+     "approximate": {
+      "kind": "property"
+     },
+     "output": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "sampled": {
+      "kind": "property"
+     }
+    }
+   },
+   "StepsCheck": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, steps, total_rows, sample_rows)"
+     },
+     "first_error": {
+      "kind": "property"
+     },
+     "ok": {
+      "kind": "property"
+     },
+     "sampled": {
+      "kind": "property"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
+   "check_steps": {
+    "kind": "function",
+    "signature": "(data, steps, start=0, sample_rows=1000)"
+   },
+   "preview_step": {
+    "kind": "function",
+    "signature": "(data, function, args=(), kwargs=None, sample_rows=1000)"
+   },
+   "run_steps": {
+    "kind": "function",
+    "signature": "(broom, steps, until=None, start=0, datasets=None)"
+   }
+  },
+  "databroom.core.file_io": {
+   "DatabroomFallbackWarning": {
+    "bases": [
+     "builtins.UserWarning",
+     "builtins.Warning",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {}
+   },
+   "EXTENSION_TO_TYPE": {
+    "kind": "constant",
+    "type": "dict",
+    "value": "{'.csv': 'csv', '.json': 'json', '.jsonl': 'json', '.ndjson': 'json', '.parquet': 'parquet', '.pickle': 'pickle', '.pkl': 'pickle', '.pq': 'parquet', '.tsv': 'csv', '.txt': 'csv', '.xls': 'excel', '.xlsx': 'excel'}"
+   },
+   "JSON_LINES_EXTENSIONS": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('.ndjson', '.jsonl')"
+   },
+   "LoadReport": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, engine, reason, file_type, size_bytes=None, source_name=None, fallback_used=False, fallback_reason=None, temp_parquet_path=None, separator=None)"
+     },
+     "fallback_message": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "fallback_reason": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "fallback_used": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "separator": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "size_bytes": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "size_label": {
+      "kind": "property"
+     },
+     "source_name": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "summary": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "temp_parquet_path": {
+      "kind": "attribute",
+      "value": "None"
+     }
+    }
+   },
+   "PARQUET_COMPRESSIONS": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('zstd', 'snappy', 'gzip', 'lz4', 'brotli', 'none')"
+   },
+   "PICKLE_WARNING": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'Pickle files can execute arbitrary code when they are loaded. Only open pickle files that you created yourself or that come from a source you trust.'"
+   },
+   "SUPPORTED_FILE_TYPES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('csv', 'excel', 'json', 'parquet', 'pickle')"
+   },
+   "TAKE": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('first', 'last', 'random')"
+   },
+   "UntrustedPickleError": {
+    "bases": [
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {}
+   },
+   "convert_to_parquet": {
+    "kind": "function",
+    "signature": "(input_path, output_path=None, engine='auto', compression='zstd', threshold_mb=None, **read_kwargs)"
+   },
+   "count_rows": {
+    "kind": "function",
+    "signature": "(source, file_type=None, **read_options)"
+   },
+   "default_parquet_path": {
+    "kind": "function",
+    "signature": "(input_path)"
+   },
+   "default_separator": {
+    "kind": "function",
+    "signature": "(source)"
+   },
+   "detect_file_type": {
+    "kind": "function",
+    "signature": "(source)"
+   },
+   "is_delimited": {
+    "kind": "function",
+    "signature": "(name)"
+   },
+   "mixed_columns": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "read_file": {
+    "kind": "function",
+    "signature": "(source, file_type=None, engine='auto', threshold_mb=None, nrows=None, take='first', seed=0, **kwargs)"
+   },
+   "read_pickle_table": {
+    "kind": "function",
+    "signature": "(source, trust_pickle=False)"
+   },
+   "row_positions": {
+    "kind": "function",
+    "signature": "(total, nrows, take='first', seed=0)"
+   },
+   "save_parquet_copy": {
+    "kind": "function",
+    "signature": "(temp_path, destination)"
+   },
+   "sniff_separator": {
+    "kind": "function",
+    "signature": "(source, default=',', peek_bytes=65536)"
+   },
+   "to_clipboard": {
+    "kind": "function",
+    "signature": "(df, excel=True)"
+   },
+   "to_csv_bytes": {
+    "kind": "function",
+    "signature": "(df)"
+   },
+   "to_parquet_bytes": {
+    "kind": "function",
+    "signature": "(df, compression='zstd')"
+   },
+   "write_file": {
+    "kind": "function",
+    "signature": "(df, path, compression='zstd')"
+   }
+  },
+  "databroom.core.guides": {
+   "FrameDiff": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, new_columns, removed_columns, changed=None, removed_rows=None, added_rows=None, reordered=False, reshaped=False, renamed=<factory>, columns_moved=False, mixed=False)"
+     },
+     "added_rows": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "changed": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "changed_cells": {
+      "kind": "property"
+     },
+     "columns_moved": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "mixed": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "removed_rows": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "reordered": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "reshaped": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "summary": {
+      "kind": "method",
+      "signature": "(self, before, after, lang='en', colors=True)"
+     }
+    }
+   },
+   "GUIDES": {
+    "kind": "constant",
+    "type": "dict",
+    "value": "<dict>"
+   },
+   "GUIDES_LIST": {
+    "kind": "constant",
+    "type": "list",
+    "value": "<list>"
+   },
+   "Guide": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, name, title, what, when, data, scenarios, columns=None, tips=<factory>, datasets=<factory>, replacement=None)"
+     },
+     "columns": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "data_label": {
+      "kind": "method",
+      "signature": "(self, lang='en')"
+     },
+     "frame": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "replacement": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "spec": {
+      "kind": "property"
+     },
+     "translated": {
+      "kind": "method",
+      "signature": "(self, lang)"
+     }
+    }
+   },
+   "PARAM_KIND_LABELS": {
+    "kind": "constant",
+    "type": "dict",
+    "value": "{'any': 'value', 'bool': 'yes / no', 'choice': 'option', 'column': 'column', 'columns': 'list of columns', 'condition': 'condition', 'dataset': 'dataset (alias)', 'datasets': 'datasets (alias)', 'expression': 'expression', 'float': 'number', 'int': 'integer', 'list': 'JSON list', 'mapping': 'JSON dictionary', 'new_column': 'new column name', 'str': 'text'}"
+   },
+   "RunResult": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, before, after=None, output=None, result=None, error=None, broom=None, params=<factory>)"
+     },
+     "after": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "broom": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "error": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "output": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "result": {
+      "kind": "attribute",
+      "value": "None"
+     }
+    }
+   },
+   "Scenario": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, label, params, note='', fails=False)"
+     },
+     "fails": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "note": {
+      "kind": "attribute",
+      "value": "''"
+     }
+    }
+   },
+   "compare_frames": {
+    "kind": "function",
+    "signature": "(before, after, reshaped=False)"
+   },
+   "demo_frame": {
+    "kind": "function",
+    "signature": "(name, columns=None)"
+   },
+   "extra_datasets": {
+    "kind": "function",
+    "signature": "()"
+   },
+   "get_guide": {
+    "kind": "function",
+    "signature": "(name, lang='en')"
+   },
+   "param_help": {
+    "kind": "function",
+    "signature": "(param, lang='en')"
+   },
+   "run": {
+    "kind": "function",
+    "signature": "(name, params, data=None, datasets=None, engine='pandas')"
+   }
+  },
+  "databroom.core.history": {
+   "HistoryChange": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, steps, first_affected)"
+     },
+     "changed": {
+      "kind": "property"
+     }
+    }
+   },
+   "HistoryError": {
+    "bases": [
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {}
+   },
+   "first_difference": {
+    "kind": "function",
+    "signature": "(old, new)"
+   },
+   "insert_step": {
+    "kind": "function",
+    "signature": "(steps, index, step)"
+   },
+   "move_step": {
+    "kind": "function",
+    "signature": "(steps, index, to)"
+   },
+   "remove_step": {
+    "kind": "function",
+    "signature": "(steps, index)"
+   },
+   "replace_step": {
+    "kind": "function",
+    "signature": "(steps, index, step)"
+   },
+   "set_enabled": {
+    "kind": "function",
+    "signature": "(steps, index, enabled)"
+   },
+   "truncate": {
+    "kind": "function",
+    "signature": "(steps, count)"
+   }
+  },
+  "databroom.core.macros": {
+   "FORMAT_NAME": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'databroom-macro'"
+   },
+   "FORMAT_VERSION": {
+    "kind": "constant",
+    "type": "int",
+    "value": "1"
+   },
+   "MacroDefinition": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, name, title, description, steps, params, targets, document=<factory>)"
+     },
+     "describe": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "expand": {
+      "kind": "method",
+      "signature": "(self, values=None)"
+     },
+     "row_local": {
+      "kind": "property"
+     },
+     "spec": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
+   "MacroError": {
+    "bases": [
+     "databroom.core.registry.OperationError",
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {}
+   },
+   "OPERATION": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'macro'"
+   },
+   "PROBLEMS": {
+    "kind": "constant",
+    "type": "dict",
+    "value": "{'cells': 'it changes cells by their position, which only makes sense in the data where they were edited', 'datasets': 'it uses another dataset', 'output': 'it stores its result as another dataset', 'own': \"it is a user's own operation\", 'unknown': 'the operation is not available'}"
+   },
+   "prepare_step": {
+    "kind": "function",
+    "signature": "(df, params)"
+   },
+   "propose_fields": {
+    "kind": "function",
+    "signature": "(steps)"
+   },
+   "read_macro": {
+    "kind": "function",
+    "signature": "(document)"
+   },
+   "step_problem": {
+    "kind": "function",
+    "signature": "(step)"
+   }
+  },
+  "databroom.core.pipeline_io": {
+   "FORMAT_NAME": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'databroom-pipeline'"
+   },
+   "FORMAT_VERSION": {
+    "kind": "constant",
+    "type": "int",
+    "value": "2"
+   },
+   "PipelineFormatError": {
+    "bases": [
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {}
+   },
+   "STEP_KEYS": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('function', 'args', 'kwargs')"
+   },
+   "build_document": {
+    "kind": "function",
+    "signature": "(history, datasets=None)"
+   },
+   "clean_step": {
+    "kind": "function",
+    "signature": "(record)"
+   },
+   "load_pipeline": {
+    "kind": "function",
+    "signature": "(path)"
+   },
+   "load_pipeline_document": {
+    "kind": "function",
+    "signature": "(path)"
+   },
+   "migrate": {
+    "kind": "function",
+    "signature": "(document)"
+   },
+   "normalize_record": {
+    "kind": "function",
+    "signature": "(rec)"
+   },
+   "save_pipeline": {
+    "kind": "function",
+    "signature": "(history=None, path='pipeline.json', datasets=None)"
+   }
+  },
+  "databroom.core.profiling": {
+   "CATEGORIES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('integer', 'float', 'boolean', 'datetime', 'text', 'category', 'mixed', 'other')"
+   },
+   "ColumnProfile": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, name, dtype, category, missing, missing_percent, unique, min=None, max=None, mean=None, top=<factory>)"
+     },
+     "max": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "mean": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "min": {
+      "kind": "attribute",
+      "value": "None"
+     }
+    }
+   },
+   "DataProfile": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, engine, rows, total_columns, missing, missing_percent, duplicate_rows, memory_bytes, columns=<factory>)"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
+   "profile_data": {
+    "kind": "function",
+    "signature": "(data, top=5)"
+   }
+  },
+  "databroom.core.registry": {
+   "CATEGORIES": {
+    "kind": "constant",
+    "type": "dict",
+    "value": "{'aggregation': 'Aggregation', 'cleaning': 'Cleaning', 'integration': 'Integration', 'io': 'Input and output', 'selection': 'Selection', 'standardization': 'Standardization', 'structure': 'Structure', 'time_series': 'Time series', 'transformation': 'Transformation', 'validation': 'Validation'}"
+   },
+   "INTEGRATION": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'integration'"
+   },
+   "KINDS": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('transform', 'integration', 'validation')"
+   },
+   "OperationError": {
+    "bases": [
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {}
+   },
+   "OperationSpec": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, name, func, impl, category, params, kind='transform', summary='', legacy=False, order_sensitive=False, expand=None, supports_output=False, example=None, resolve=None, dataset_refs=None, row_local=False, internal=False, prepare=None, recorded=None, row_local_for=None)"
+     },
+     "bind": {
+      "kind": "method",
+      "signature": "(self, args, kwargs)"
+     },
+     "call_kwargs": {
+      "kind": "method",
+      "signature": "(self, record, datasets=None, engine=None)"
+     },
+     "dataset_params": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "dataset_refs": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "defaults": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "describe": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "example": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "expand": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "internal": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "is_preset": {
+      "kind": "property"
+     },
+     "is_row_local": {
+      "kind": "method",
+      "signature": "(self, params=None)"
+     },
+     "kind": {
+      "kind": "attribute",
+      "value": "'transform'"
+     },
+     "legacy": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "normalize": {
+      "kind": "method",
+      "signature": "(self, df, args=(), kwargs=None, datasets=None)"
+     },
+     "order_sensitive": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "param": {
+      "kind": "method",
+      "signature": "(self, name)"
+     },
+     "param_names": {
+      "kind": "property"
+     },
+     "prepare": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "recorded": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "resolve": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "row_local": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "row_local_for": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "summary": {
+      "kind": "attribute",
+      "value": "''"
+     },
+     "supports_output": {
+      "kind": "attribute",
+      "value": "False"
+     }
+    }
+   },
+   "PARAM_KINDS": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('column', 'columns', 'new_column', 'int', 'float', 'bool', 'str', 'choice', 'mapping', 'list', 'condition', 'expression', 'dataset', 'datasets', 'any')"
+   },
+   "Param": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, name, kind='any', default, help='', choices=(), nullable=False, min=None, max=None, must_exist=True, validator=None, ui=<factory>)"
+     },
+     "choices": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "default": {
+      "kind": "attribute",
+      "value": "<class inspect._empty>"
+     },
+     "help": {
+      "kind": "attribute",
+      "value": "''"
+     },
+     "kind": {
+      "kind": "attribute",
+      "value": "'any'"
+     },
+     "max": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "min": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "must_exist": {
+      "kind": "attribute",
+      "value": "True"
+     },
+     "nullable": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "required": {
+      "kind": "property"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "validator": {
+      "kind": "attribute",
+      "value": "None"
+     }
+    }
+   },
+   "REQUIRED": {
+    "kind": "alias",
+    "of": "inspect._empty"
+   },
+   "TRANSFORM": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'transform'"
+   },
+   "VALIDATION": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'validation'"
+   },
+   "all_operations": {
+    "kind": "function",
+    "signature": "(category=None, include_legacy=True)"
+   },
+   "by_category": {
+    "kind": "function",
+    "signature": "(include_legacy=True)"
+   },
+   "exists": {
+    "kind": "function",
+    "signature": "(name)"
+   },
+   "expand_fully": {
+    "kind": "function",
+    "signature": "(name, params)"
+   },
+   "get": {
+    "kind": "function",
+    "signature": "(name)"
+   },
+   "names": {
+    "kind": "function",
+    "signature": "()"
+   }
+  },
+  "databroom.core.snapshots": {
+   "FILE_TYPE": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'parquet'"
+   },
+   "SUFFIX": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'.parquet'"
+   },
+   "SnapshotError": {
+    "bases": [
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {}
+   },
+   "SnapshotInfo": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, path, sha256, rows, columns, schema=<factory>, engine='pandas')"
+     },
+     "engine": {
+      "kind": "attribute",
+      "value": "'pandas'"
+     },
+     "source": {
+      "kind": "method",
+      "signature": "(self, path=None)"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
+   "file_sha256": {
+    "kind": "function",
+    "signature": "(path)"
+   },
+   "load_snapshot": {
+    "kind": "function",
+    "signature": "(path, sha256=None, engine=None)"
+   },
+   "verify_snapshot": {
+    "kind": "function",
+    "signature": "(path, sha256)"
+   },
+   "write_snapshot": {
+    "kind": "function",
+    "signature": "(df, path, compression='zstd')"
+   }
+  },
+  "databroom.custom": {
+   "Column": {
+    "kind": "alias",
+    "of": "builtins.str"
+   },
+   "Columns": {
+    "kind": "typing"
+   },
+   "NewColumn": {
+    "kind": "alias",
+    "of": "builtins.str"
+   }
+  },
+  "databroom.generators": {
+   "CodeGenerator": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, language)"
+     },
+     "export_code": {
+      "kind": "method",
+      "signature": "(self, filename, data_filename=None, engine=None, strict=True, **options)"
+     },
+     "function_defaults": {
+      "kind": "property"
+     },
+     "generate_code": {
+      "kind": "method",
+      "signature": "(self, strict=True)"
+     },
+     "load_history": {
+      "kind": "method",
+      "signature": "(self, history, datasets=None)"
+     },
+     "render_notebook": {
+      "kind": "method",
+      "signature": "(self, data_filename=None, engine=None, strict=True, source=None, title=None, **options)"
+     },
+     "render_script": {
+      "kind": "method",
+      "signature": "(self, data_filename=None, engine=None, strict=True, source=None, **options)"
+     },
+     "translate": {
+      "kind": "method",
+      "signature": "(self, strict=True)"
+     },
+     "untranslatable_steps": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   }
+  },
+  "databroom.generators.base": {
+   "CodeGenerator": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, language)"
+     },
+     "export_code": {
+      "kind": "method",
+      "signature": "(self, filename, data_filename=None, engine=None, strict=True, **options)"
+     },
+     "function_defaults": {
+      "kind": "property"
+     },
+     "generate_code": {
+      "kind": "method",
+      "signature": "(self, strict=True)"
+     },
+     "load_history": {
+      "kind": "method",
+      "signature": "(self, history, datasets=None)"
+     },
+     "render_notebook": {
+      "kind": "method",
+      "signature": "(self, data_filename=None, engine=None, strict=True, source=None, title=None, **options)"
+     },
+     "render_script": {
+      "kind": "method",
+      "signature": "(self, data_filename=None, engine=None, strict=True, source=None, **options)"
+     },
+     "translate": {
+      "kind": "method",
+      "signature": "(self, strict=True)"
+     },
+     "untranslatable_steps": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
+   "LANGUAGE_LABELS": {
+    "kind": "constant",
+    "type": "dict",
+    "value": "{'broom': 'Python (Databroom)', 'pandas': 'Python (pandas)', 'polars': 'Python (polars)', 'r': 'R (tidyverse)', 'tsql': 'SQL Server (T-SQL)'}"
+   },
+   "READ_OPTIONS": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('sep', 'encoding', 'sheet_name')"
+   },
+   "UntranslatableStepError": {
+    "bases": [
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, language, problems)"
+     }
+    }
+   },
+   "resolve_language": {
+    "kind": "function",
+    "signature": "(language)"
+   }
+  },
+  "databroom.i18n": {
+   "DEFAULT": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'en'"
+   },
+   "LANGUAGES": {
+    "kind": "constant",
+    "type": "dict",
+    "value": "{'en': 'English', 'es': 'Espa\u00f1ol'}"
+   },
+   "category_label": {
+    "kind": "function",
+    "signature": "(key, lang='en')"
+   },
+   "has": {
+    "kind": "function",
+    "signature": "(text, lang)"
+   },
+   "messages": {
+    "kind": "function",
+    "signature": "(lang)"
+   },
+   "normalize": {
+    "kind": "function",
+    "signature": "(lang)"
+   },
+   "t": {
+    "kind": "function",
+    "signature": "(text, lang='en', **kwargs)"
+   }
+  }
+ },
+ "operation_aliases": {},
+ "operations": {
+  "add_row_index": {
+   "category": "structure",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "'row_id'",
+     "kind": "new_column",
+     "name": "name"
+    },
+    {
+     "default": "0",
+     "kind": "int",
+     "name": "offset"
+    }
+   ]
+  },
+  "aggregate": {
+   "category": "aggregation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "list",
+     "name": "aggs"
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "group_by",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "list",
+     "name": "sort_by",
+     "nullable": true
+    },
+    {
+     "default": "False",
+     "kind": "bool",
+     "name": "descending"
+    },
+    {
+     "default": "None",
+     "kind": "str",
+     "name": "output",
+     "nullable": true
+    }
+   ]
+  },
+  "apply_factor": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "column"
+    },
+    {
+     "default": "<required>",
+     "kind": "any",
+     "name": "factor"
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "alias",
+     "nullable": true
+    },
+    {
+     "choices": "('multiply', 'divide')",
+     "default": "'multiply'",
+     "kind": "choice",
+     "name": "operation"
+    }
+   ]
+  },
+  "bin_values": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "column"
+    },
+    {
+     "default": "<required>",
+     "kind": "list",
+     "name": "edges"
+    },
+    {
+     "default": "None",
+     "kind": "list",
+     "name": "labels",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "alias",
+     "nullable": true
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "right"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "include_lowest"
+    }
+   ]
+  },
+  "case_when": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "new_column",
+     "name": "alias"
+    },
+    {
+     "default": "<required>",
+     "kind": "list",
+     "name": "rules"
+    },
+    {
+     "default": "None",
+     "kind": "any",
+     "name": "default",
+     "nullable": true
+    }
+   ]
+  },
+  "cast_types": {
+   "category": "standardization",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "mapping",
+     "name": "types"
+    },
+    {
+     "choices": "('raise', 'coerce')",
+     "default": "'raise'",
+     "kind": "choice",
+     "name": "errors"
+    },
+    {
+     "default": "None",
+     "kind": "mapping",
+     "name": "formats",
+     "nullable": true
+    }
+   ]
+  },
+  "clean_all": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "0.9",
+     "kind": "float",
+     "name": "empty_threshold"
+    }
+   ]
+  },
+  "clean_columns": {
+   "category": "structure",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "remove_empty"
+    },
+    {
+     "default": "0.9",
+     "kind": "float",
+     "name": "empty_threshold"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "snake_case"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "remove_accents"
+    }
+   ]
+  },
+  "clean_rows": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "remove_empty"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "clean_text"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "remove_accents"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "snakecase"
+    },
+    {
+     "default": "0.9",
+     "kind": "float",
+     "name": "empty_threshold"
+    }
+   ]
+  },
+  "clip_values": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "column"
+    },
+    {
+     "default": "None",
+     "kind": "any",
+     "name": "lower",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "any",
+     "name": "upper",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "alias",
+     "nullable": true
+    }
+   ]
+  },
+  "concat": {
+   "category": "integration",
+   "kind": "integration",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "datasets",
+     "name": "others"
+    },
+    {
+     "choices": "('vertical', 'horizontal')",
+     "default": "'vertical'",
+     "kind": "choice",
+     "name": "how"
+    },
+    {
+     "choices": "('strict', 'union')",
+     "default": "'strict'",
+     "kind": "choice",
+     "name": "align"
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "source_column",
+     "nullable": true
+    }
+   ]
+  },
+  "cumulative_flag": {
+   "category": "time_series",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "condition",
+     "name": "where"
+    },
+    {
+     "default": "<required>",
+     "kind": "new_column",
+     "name": "alias"
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "group_by",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "order_by",
+     "nullable": true
+    },
+    {
+     "choices": "('backward', 'forward')",
+     "default": "'backward'",
+     "kind": "choice",
+     "name": "direction"
+    },
+    {
+     "default": "None",
+     "kind": "int",
+     "name": "size",
+     "nullable": true
+    }
+   ]
+  },
+  "cumulative_sum": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "column"
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "group_by",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "order_by",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "alias",
+     "nullable": true
+    },
+    {
+     "choices": "('backward', 'forward')",
+     "default": "'backward'",
+     "kind": "choice",
+     "name": "direction"
+    }
+   ]
+  },
+  "custom_function": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "str",
+     "name": "name"
+    },
+    {
+     "default": "<required>",
+     "kind": "str",
+     "name": "source"
+    },
+    {
+     "default": "None",
+     "kind": "mapping",
+     "name": "params",
+     "nullable": true
+    }
+   ]
+  },
+  "date_diff": {
+   "category": "time_series",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "start"
+    },
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "end"
+    },
+    {
+     "default": "<required>",
+     "kind": "new_column",
+     "name": "alias"
+    },
+    {
+     "choices": "('days', 'weeks', 'months', 'years')",
+     "default": "'days'",
+     "kind": "choice",
+     "name": "unit"
+    }
+   ]
+  },
+  "date_transform": {
+   "category": "standardization",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "column"
+    },
+    {
+     "choices": "('part', 'format', 'month_end', 'month_start', 'add', 'diff')",
+     "default": "<required>",
+     "kind": "choice",
+     "name": "operation"
+    },
+    {
+     "choices": "('year', 'month', 'day', 'quarter')",
+     "default": "None",
+     "kind": "choice",
+     "name": "part",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "str",
+     "name": "fmt",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "int",
+     "name": "n",
+     "nullable": true
+    },
+    {
+     "choices": "('days', 'weeks', 'months', 'years')",
+     "default": "'days'",
+     "kind": "choice",
+     "name": "unit"
+    },
+    {
+     "default": "None",
+     "kind": "column",
+     "name": "other",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "alias",
+     "nullable": true
+    }
+   ]
+  },
+  "derive": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "mapping",
+     "name": "expressions"
+    },
+    {
+     "choices": "('null', 'inf', 'error')",
+     "default": "'null'",
+     "kind": "choice",
+     "name": "zero_division"
+    }
+   ]
+  },
+  "discount_cashflow": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "any",
+     "name": "amount"
+    },
+    {
+     "default": "<required>",
+     "kind": "any",
+     "name": "rate"
+    },
+    {
+     "default": "<required>",
+     "kind": "any",
+     "name": "periods"
+    },
+    {
+     "default": "<required>",
+     "kind": "new_column",
+     "name": "alias"
+    },
+    {
+     "choices": "('periodic', 'continuous')",
+     "default": "'periodic'",
+     "kind": "choice",
+     "name": "method"
+    }
+   ]
+  },
+  "drop_columns": {
+   "category": "selection",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "columns",
+     "name": "columns"
+    }
+   ]
+  },
+  "drop_duplicates": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "subset",
+     "nullable": true
+    },
+    {
+     "choices": "('first', 'last', 'none')",
+     "default": "'first'",
+     "kind": "choice",
+     "name": "keep"
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "order_by",
+     "nullable": true
+    }
+   ]
+  },
+  "edit_cells": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "list",
+     "name": "edits"
+    }
+   ]
+  },
+  "filter_rows": {
+   "category": "selection",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "condition",
+     "name": "where"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "keep"
+    }
+   ]
+  },
+  "flag": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "condition",
+     "name": "where"
+    },
+    {
+     "default": "<required>",
+     "kind": "new_column",
+     "name": "alias"
+    },
+    {
+     "default": "1",
+     "kind": "any",
+     "name": "true_value"
+    },
+    {
+     "default": "0",
+     "kind": "any",
+     "name": "false_value"
+    }
+   ]
+  },
+  "handle_missing": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": [
+    {
+     "choices": "('drop_any', 'drop_all', 'value', 'mean', 'median', 'mode', 'ffill', 'bfill')",
+     "default": "<required>",
+     "kind": "choice",
+     "name": "strategy"
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "columns",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "any",
+     "name": "value",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "group_by",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "order_by",
+     "nullable": true
+    },
+    {
+     "default": "False",
+     "kind": "bool",
+     "name": "add_indicator"
+    },
+    {
+     "default": "'_missing'",
+     "kind": "str",
+     "name": "indicator_suffix"
+    }
+   ]
+  },
+  "join": {
+   "category": "integration",
+   "kind": "integration",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "dataset",
+     "name": "other"
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "on",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "left_on",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "right_on",
+     "nullable": true
+    },
+    {
+     "choices": "('inner', 'left', 'right', 'outer', 'cross', 'semi', 'anti')",
+     "default": "'left'",
+     "kind": "choice",
+     "name": "how"
+    },
+    {
+     "choices": "('1:1', '1:m', 'm:1', 'm:m')",
+     "default": "'m:m'",
+     "kind": "choice",
+     "name": "validate"
+    },
+    {
+     "default": "'_right'",
+     "kind": "str",
+     "name": "suffix"
+    },
+    {
+     "default": "10000000",
+     "kind": "int",
+     "name": "max_rows"
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "indicator",
+     "nullable": true
+    }
+   ]
+  },
+  "keep_columns": {
+   "category": "selection",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "columns",
+     "name": "columns"
+    }
+   ]
+  },
+  "lag": {
+   "category": "time_series",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "column"
+    },
+    {
+     "default": "1",
+     "kind": "int",
+     "name": "periods"
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "group_by",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "order_by",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "alias",
+     "nullable": true
+    }
+   ]
+  },
+  "lead": {
+   "category": "time_series",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "column"
+    },
+    {
+     "default": "1",
+     "kind": "int",
+     "name": "periods"
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "group_by",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "order_by",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "alias",
+     "nullable": true
+    }
+   ]
+  },
+  "macro": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "mapping",
+     "name": "definition"
+    },
+    {
+     "default": "None",
+     "kind": "mapping",
+     "name": "params",
+     "nullable": true
+    }
+   ]
+  },
+  "math_transform": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "column"
+    },
+    {
+     "choices": "('ceil', 'floor', 'round', 'abs', 'sqrt', 'log', 'log10', 'exp', 'power')",
+     "default": "<required>",
+     "kind": "choice",
+     "name": "function"
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "alias",
+     "nullable": true
+    },
+    {
+     "default": "0",
+     "kind": "int",
+     "name": "digits"
+    },
+    {
+     "default": "None",
+     "kind": "float",
+     "name": "exponent",
+     "nullable": true
+    }
+   ]
+  },
+  "normalize_column_names": {
+   "category": "structure",
+   "kind": "transform",
+   "params": []
+  },
+  "normalize_keys": {
+   "category": "standardization",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "columns",
+     "name": "columns"
+    },
+    {
+     "choices": "('upper', 'lower', 'keep')",
+     "default": "'upper'",
+     "kind": "choice",
+     "name": "case"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "strip"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "remove_accents"
+    },
+    {
+     "default": "None",
+     "kind": "str",
+     "name": "remove",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "int",
+     "name": "zfill",
+     "nullable": true
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "to_text"
+    }
+   ]
+  },
+  "normalize_values": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": []
+  },
+  "one_hot": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "columns",
+     "name": "columns"
+    },
+    {
+     "default": "None",
+     "kind": "any",
+     "name": "prefix",
+     "nullable": true
+    },
+    {
+     "default": "'_'",
+     "kind": "str",
+     "name": "separator"
+    },
+    {
+     "default": "False",
+     "kind": "bool",
+     "name": "drop_first"
+    },
+    {
+     "choices": "('int', 'bool')",
+     "default": "'int'",
+     "kind": "choice",
+     "name": "dtype"
+    }
+   ]
+  },
+  "promote_headers": {
+   "category": "structure",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "0",
+     "kind": "int",
+     "name": "row_index"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "drop_promoted_row"
+    }
+   ]
+  },
+  "ratio": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "any",
+     "name": "numerator"
+    },
+    {
+     "default": "<required>",
+     "kind": "any",
+     "name": "denominator"
+    },
+    {
+     "default": "<required>",
+     "kind": "new_column",
+     "name": "alias"
+    },
+    {
+     "default": "1.0",
+     "kind": "float",
+     "name": "scale"
+    },
+    {
+     "choices": "('null', 'inf', 'error')",
+     "default": "'null'",
+     "kind": "choice",
+     "name": "zero_division"
+    }
+   ]
+  },
+  "reconcile": {
+   "category": "validation",
+   "kind": "validation",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "dataset",
+     "name": "other"
+    },
+    {
+     "default": "<required>",
+     "kind": "columns",
+     "name": "keys"
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "right_keys",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "compare",
+     "nullable": true
+    },
+    {
+     "default": "0.0",
+     "kind": "float",
+     "name": "tolerance"
+    },
+    {
+     "default": "False",
+     "kind": "bool",
+     "name": "relative"
+    },
+    {
+     "choices": "('detail', 'mismatches', 'summary')",
+     "default": "'detail'",
+     "kind": "choice",
+     "name": "mode"
+    },
+    {
+     "default": "None",
+     "kind": "str",
+     "name": "output",
+     "nullable": true
+    }
+   ]
+  },
+  "remove_empty_cols": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "0.9",
+     "kind": "float",
+     "name": "threshold"
+    }
+   ]
+  },
+  "remove_empty_rows": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "0.9",
+     "kind": "float",
+     "name": "threshold"
+    }
+   ]
+  },
+  "remove_n_rows": {
+   "category": "structure",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "int",
+     "name": "n"
+    },
+    {
+     "default": "False",
+     "kind": "bool",
+     "name": "last"
+    }
+   ]
+  },
+  "rename_column": {
+   "category": "structure",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "str",
+     "name": "old"
+    },
+    {
+     "default": "<required>",
+     "kind": "str",
+     "name": "new"
+    }
+   ]
+  },
+  "rename_columns": {
+   "category": "structure",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "mapping",
+     "name": "mapping"
+    }
+   ]
+  },
+  "reorder_columns": {
+   "category": "structure",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "columns",
+     "name": "columns"
+    }
+   ]
+  },
+  "replace_values": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "columns",
+     "name": "columns"
+    },
+    {
+     "default": "<required>",
+     "kind": "any",
+     "name": "mapping"
+    },
+    {
+     "choices": "('exact', 'substring', 'regex')",
+     "default": "'exact'",
+     "kind": "choice",
+     "name": "match"
+    },
+    {
+     "choices": "('keep', 'null', 'default')",
+     "default": "'keep'",
+     "kind": "choice",
+     "name": "unmapped"
+    },
+    {
+     "default": "None",
+     "kind": "any",
+     "name": "default",
+     "nullable": true
+    }
+   ]
+  },
+  "select_columns": {
+   "category": "selection",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "columns",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "list",
+     "name": "dtypes",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "str",
+     "name": "pattern",
+     "nullable": true
+    },
+    {
+     "choices": "('keep', 'drop')",
+     "default": "'keep'",
+     "kind": "choice",
+     "name": "mode"
+    }
+   ]
+  },
+  "sort_rows": {
+   "category": "structure",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "columns",
+     "name": "by"
+    },
+    {
+     "default": "False",
+     "kind": "any",
+     "name": "descending"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "nulls_last"
+    }
+   ]
+  },
+  "standardize_column_names": {
+   "category": "structure",
+   "kind": "transform",
+   "params": []
+  },
+  "standardize_values": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "columns",
+     "nullable": true
+    }
+   ]
+  },
+  "time_window_flag": {
+   "category": "time_series",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "date"
+    },
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "reference"
+    },
+    {
+     "default": "<required>",
+     "kind": "new_column",
+     "name": "alias"
+    },
+    {
+     "default": "0",
+     "kind": "int",
+     "name": "start"
+    },
+    {
+     "default": "12",
+     "kind": "int",
+     "name": "end"
+    },
+    {
+     "choices": "('days', 'weeks', 'months')",
+     "default": "'months'",
+     "kind": "choice",
+     "name": "unit"
+    },
+    {
+     "choices": "('both', 'left', 'right', 'neither')",
+     "default": "'right'",
+     "kind": "choice",
+     "name": "closed"
+    }
+   ]
+  },
+  "transform_text": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "columns",
+     "name": "columns"
+    },
+    {
+     "default": "<required>",
+     "kind": "list",
+     "name": "steps"
+    }
+   ]
+  },
+  "validate": {
+   "category": "validation",
+   "kind": "validation",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "list",
+     "name": "checks"
+    },
+    {
+     "choices": "('flag', 'failures', 'summary')",
+     "default": "'flag'",
+     "kind": "choice",
+     "name": "mode"
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "group_by",
+     "nullable": true
+    },
+    {
+     "default": "'chk_'",
+     "kind": "str",
+     "name": "prefix"
+    },
+    {
+     "default": "None",
+     "kind": "str",
+     "name": "output",
+     "nullable": true
+    }
+   ]
+  },
+  "value_counts": {
+   "category": "aggregation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "columns",
+     "name": "columns"
+    },
+    {
+     "default": "False",
+     "kind": "bool",
+     "name": "normalize"
+    },
+    {
+     "default": "True",
+     "kind": "bool",
+     "name": "sort"
+    },
+    {
+     "default": "'count'",
+     "kind": "new_column",
+     "name": "count_name"
+    },
+    {
+     "default": "None",
+     "kind": "str",
+     "name": "output",
+     "nullable": true
+    }
+   ]
+  },
+  "weighted_average": {
+   "category": "transformation",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "value"
+    },
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "weight"
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "group_by",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "alias",
+     "nullable": true
+    },
+    {
+     "default": "False",
+     "kind": "bool",
+     "name": "keep_rows"
+    },
+    {
+     "default": "None",
+     "kind": "str",
+     "name": "output",
+     "nullable": true
+    }
+   ]
+  },
+  "window": {
+   "category": "time_series",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "column",
+     "name": "column"
+    },
+    {
+     "choices": "('sum', 'mean', 'median', 'min', 'max', 'std', 'var', 'count', 'size', 'nunique', 'weighted_mean', 'shift', 'diff', 'pct_change', 'cumsum', 'cummax', 'cummin', 'cumcount', 'rank', 'rolling_sum', 'rolling_mean', 'rolling_min', 'rolling_max')",
+     "default": "<required>",
+     "kind": "choice",
+     "name": "func"
+    },
+    {
+     "default": "None",
+     "kind": "new_column",
+     "name": "alias",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "group_by",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "columns",
+     "name": "order_by",
+     "nullable": true
+    },
+    {
+     "default": "1",
+     "kind": "int",
+     "name": "periods"
+    },
+    {
+     "default": "None",
+     "kind": "int",
+     "name": "size",
+     "nullable": true
+    },
+    {
+     "default": "None",
+     "kind": "int",
+     "name": "min_periods",
+     "nullable": true
+    },
+    {
+     "choices": "('backward', 'forward')",
+     "default": "'backward'",
+     "kind": "choice",
+     "name": "direction"
+    },
+    {
+     "choices": "('min', 'max', 'dense', 'first', 'average')",
+     "default": "'min'",
+     "kind": "choice",
+     "name": "rank_method"
+    },
+    {
+     "default": "False",
+     "kind": "bool",
+     "name": "descending"
+    },
+    {
+     "default": "None",
+     "kind": "column",
+     "name": "weight",
+     "nullable": true
+    }
+   ]
+  }
+ }
+}

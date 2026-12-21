@@ -172,6 +172,8 @@ def _r_packages(sources) -> List[str]:
 
 
 def resolve_language(language: str) -> str:
+    """Target id (``broom``, ``pandas``, ``polars``, ``r``, ``tsql``) of a language name or alias
+    (ValueError when unknown)."""
     key = str(language).strip().lower()
     if key not in LANGUAGE_ALIASES:
         raise ValueError(
@@ -181,6 +183,13 @@ def resolve_language(language: str) -> str:
 
 
 class CodeGenerator:
+    """Writes the code of a history in one language: Databroom, pandas, polars, R or SQL Server.
+
+    ``load_history`` takes a Broom history or pipeline steps; ``generate_code``, ``render_script``,
+    ``render_notebook`` and ``export_code`` write it. With ``strict=True`` a step that the language cannot
+    express raises ``UntranslatableStepError`` instead of producing different code.
+    """
+
     def __init__(self, language):
         self.target = resolve_language(language)
         # Kept for backward compatibility ('python' / 'R' / new targets)

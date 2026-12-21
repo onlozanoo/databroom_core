@@ -1,0 +1,417 @@
+# Public API
+
+From 1.0, Databroom Core has a public API: the names this page lists. Through all of 1.x they keep their names,
+their parameters and their meaning ([compatibility.md](compatibility.md)). Everything else is internal and may change
+in any version:
+
+- modules that are not listed here (`databroom.core.ops`, `databroom.core.backends`, `databroom.core.pipeline`, …);
+- names that a listed module does not put in its `__all__`;
+- names that start with `_`.
+
+Besides the Python names, these are public too, with the same promise:
+
+- the **operations**: their ids, parameters and results ([operations.md](operations.md));
+- the **pipeline file** (format v2) and the migration of older files ([pipelines.md](pipelines.md));
+- the **command line**: `databroom` with its commands and options (`databroom --help`);
+- the **expression language** of `derive`, `filter_rows` and the other operations that take expressions, with its
+  functions ([operations.md](operations.md#expression-language));
+- the **generated code** keeps doing what the steps did; its exact text may improve in any version.
+
+`tests/test_public_api.py` freezes all of it in `tests/fixtures/public_api.json`: names, parameters, operation ids
+and parameters, CLI options and expression functions.
+
+## Where to start
+
+| You want to | Use |
+|---|---|
+| Clean a table in Python | `databroom.Broom`: `Broom.from_file(...)`, one method per operation, `get_df()`, `save_pipeline()` |
+| Write the code of the steps | `databroom.CodeGenerator`: `load_history(broom.get_history())`, then `export_code(...)` |
+| Run saved steps again | `Broom.run_pipeline(...)` or `databroom run` |
+| Build an interface on top of Core | `databroom.core.execution`, `history`, `snapshots`, `file_io`, `engine`, `cells`, `registry`, `guides`, `i18n` (what Databroom GUI uses) |
+| Your own operations | `databroom.core.custom`, `databroom.core.macros` and the types in `databroom.custom` ([custom-operations.md](custom-operations.md)) |
+
+## Errors
+
+Every error of Databroom is a `ValueError`, so `except ValueError` catches them all. More specific ones:
+
+| Error | Module | When |
+|---|---|---|
+| `OperationError` | `registry` | A step cannot run: unknown operation, a parameter that does not fit, a missing column. Operations raise it with a message for the user |
+| `DefinitionError`, `CodeNotAllowedError`, `CustomFunctionError` | `custom` | Your own function cannot be read, is not allowed to run yet, or failed (all are `OperationError`) |
+| `MacroError` | `macros` | A macro document is not valid (an `OperationError`) |
+| `StepExecutionError` | `execution` | `run_steps` stopped at a step; it says which one |
+| `HistoryError` | `history` | An edit of a step list refers to a step that does not exist or would leave the list invalid |
+| `PipelineFormatError` | `pipeline_io` | A file is not a Databroom pipeline, or it was written by a newer version |
+| `SnapshotError` | `snapshots` | A snapshot is missing or its content is not the one recorded (SHA-256) |
+| `UntrustedPickleError` | `file_io` | A pickle file was read without `trust_pickle=True` |
+| `UntranslatableStepError` | `generators.base` | A language cannot express a step (`strict=True`); Databroom never writes different code instead |
+
+`DatabroomFallbackWarning` (a `UserWarning`) says that polars could not read a file and pandas read it instead
+(`LoadReport` has the reason). Files that do not exist raise the usual `FileNotFoundError`; unknown engine or language
+names raise `ValueError`.
+
+## Reference
+
+<!-- reference:start -->
+
+Generated with `python tools/gen_docs.py` from the `__all__` of each module and its docstrings.
+Signatures show parameter names and defaults; the docstrings say what each one takes.
+
+### `databroom`
+
+The entry points: `Broom`, `CodeGenerator`, the catalog and Parquet conversion.
+
+- class `Broom(df, load_report=None)`: Fluent DataFrame cleaning API that runs on pandas or polars.
+  - `Broom.from_csv(file_source, engine='auto', polars_threshold_mb=None, **csv_kwargs)`: Create Broom from a CSV file path or uploaded file object.
+  - `Broom.from_excel(file_source, sheet_name=0, engine='auto', polars_threshold_mb=None, **excel_kwargs)`: Create Broom from an Excel file.
+  - `Broom.from_json(file_source, engine='auto', polars_threshold_mb=None, **json_kwargs)`: Create Broom from a JSON file.
+  - `Broom.from_parquet(file_source, engine='auto', polars_threshold_mb=None, **parquet_kwargs)`: Create Broom from a Parquet file.
+  - `Broom.from_pickle(file_source, trust_pickle=False, engine='auto', polars_threshold_mb=None)`: Create Broom from a pickled DataFrame.
+  - `Broom.from_file(file_source, file_type=None, engine='auto', polars_threshold_mb=None, **kwargs)`: Smart factory method - auto-detects file type (csv, excel, json, parquet) and engine.
+  - `Broom.engine` (property): Engine of the current DataFrame: 'pandas' or 'polars'.
+  - `Broom.get_df(as_=None)`: Return the current DataFrame (optionally converted: as_='pandas' or 'polars').
+  - `Broom.to_pandas()`: Return the current DataFrame as pandas.
+  - `Broom.to_polars()`: Return the current DataFrame as polars.
+  - `Broom.save(path, compression='zstd')`: Save the current DataFrame; format from the extension (.csv, .xlsx, .json, .parquet).
+  - `Broom.to_clipboard(excel=True)`: Copy the current DataFrame to the system clipboard (tab separated).
+  - `Broom.to_parquet(path, compression='zstd')`: Save the current DataFrame as Parquet and return the path.
+  - `Broom.save_temp_parquet(path=None)`: Keep the temporary Parquet created by the Parquet bridge (polars fallback).
+  - `Broom.convert_to_parquet(input_path, output_path=None, engine='auto', compression='zstd', threshold_mb=None, **read_kwargs)`: Convert a CSV / Excel / JSON / Parquet / pickle file to Parquet and return the output path.
+  - `Broom.get_history()`: Return the complete history of operations performed.
+  - `Broom.reset()`: Reset the DataFrame to its initial state.
+  - `Broom.can_step_back()`: Check if step back is possible.
+  - `Broom.step_back()`: Step back to the previous DataFrame state.
+  - `Broom.rewind(steps)`: Go back to the state after the first ``steps`` steps (0: the original data), forgetting the rest.
+  - `Broom.at(steps)`: Another Broom with the state after the first ``steps`` steps (0: the original data) and those steps as its history. This one does not change, and both share the memory of what they have in common.
+  - `Broom.limit_states(max_mb)`: Limit the memory of the earlier states kept for ``step_back``, ``rewind`` and ``at`` (None: no limit, the default). The original data and the current state are always kept, besides the limit. Over it the oldest states are released and computed again when needed: results are the same, going back to them takes longer. With a limit, do not change the DataFrame of ``get_df()`` in place.
+  - `Broom.save_pipeline(path='pipeline.json')`: Save the data pipeline from a Broom instance. Return True if successful.
+  - `Broom.load_pipeline(path)`: Load data into a Broom instance.
+  - `Broom.load_pipeline_document(path)`: Load a pipeline file as a full v2 document (steps + dataset sources).
+  - `Broom.run_pipeline(loaded_history=False, path='pipeline.json', trust_code=False)`: Re-run a saved pipeline (file path, steps list or v2 document) from the original data.
+  - `Broom.apply(operation_name, /, *args, **params)`: Run any registered operation by name: broom.apply("filter_rows", where="age >= 18").
+  - `Broom.apply_function(function, /, **params)`: Run your own function as a step: ``broom.apply_function(clean_phone, column="phone")``.
+  - `Broom.add_dataset(alias, source, **read_options)`: Register a named dataset for multi-table operations (join, concat, reconcile, referential checks). ``source`` is a DataFrame, a Broom or a file path (the path is saved with the pipeline so it can be reloaded).
+  - `Broom.datasets` (property): Named datasets: {alias: DataFrame} (sources and results stored with output=...).
+  - `Broom.get_dataset(alias)`: Return a named dataset (e.g. a validation report stored with output=...).
+  - `Broom.validation_results` (property): Datasets produced by validation operations ({alias: DataFrame}).
+  - one method per operation, `Broom.<operation>(...)`: see [operations.md](operations.md)
+- class `CodeGenerator(language)`: Writes the code of a history in one language: Databroom, pandas, polars, R or SQL Server.
+  - `CodeGenerator.function_defaults` (property): Default parameter values of every operation (from the registry).
+  - `CodeGenerator.load_history(history, datasets=None)`: Load the history to translate.
+  - `CodeGenerator.translate(strict=True)`: Return (body, state) for the loaded history.
+  - `CodeGenerator.untranslatable_steps()`: [(step, operation, reason)] for the loaded history (does not raise).
+  - `CodeGenerator.generate_code(strict=True)`: Generate the code of the steps (without the script header / loading code).
+  - `CodeGenerator.render_script(data_filename=None, engine=None, strict=True, source=None, **options)`: Generate the complete script.
+  - `CodeGenerator.render_notebook(data_filename=None, engine=None, strict=True, source=None, title=None, **options)`: The script of :meth:`render_script` as a Jupyter notebook (nbformat 4 JSON text).
+  - `CodeGenerator.export_code(filename, data_filename=None, engine=None, strict=True, **options)`: Write the complete script to ``filename``.
+- `catalog()`: The 44-item functional coverage catalog (see databroom.core.catalog).
+- `convert_to_parquet(input_path, output_path=None, engine='auto', compression='zstd', threshold_mb=None, **read_kwargs)`: Convert a CSV / Excel / JSON / Parquet / pickle file to Parquet and return the output path.
+
+### `databroom.custom`
+
+Types for the parameters of your own functions (see :mod:`databroom.core.custom`):
+
+- `Column`: alias of `str`
+- `Columns`: type `List[str]`
+- `NewColumn`: alias of `str`
+
+### `databroom.core`
+
+The engine's entry points (`Broom` and `convert_to_parquet` are also in `databroom`).
+
+- `Broom`: the same as `databroom.Broom`
+- `convert_to_parquet`: the same as `databroom.convert_to_parquet`
+- warning `DatabroomFallbackWarning` (UserWarning): Emitted when polars could not read a file and the Parquet bridge was used.
+- class `LoadReport(engine, reason, file_type, size_bytes=None, source_name=None, fallback_used=False, fallback_reason=None, temp_parquet_path=None, separator=None)`: Describes how a file was loaded.
+  - `LoadReport.size_label` (property): The file size as text (``format_size``).
+  - `LoadReport.summary()`: One line: source, size, engine and why that engine.
+  - `LoadReport.fallback_message()`: What to tell the user when the Parquet bridge was used (empty text otherwise).
+
+### `databroom.core.engine`
+
+Engine selection and backend-agnostic DataFrame helpers.
+
+- `PANDAS` = `'pandas'`
+- `POLARS` = `'polars'`
+- `AUTO` = `'auto'`
+- `VALID_ENGINES` = `('auto', 'pandas', 'polars')`
+- `DEFAULT_POLARS_THRESHOLD_MB` = `50.0`
+- `THRESHOLD_ENV_VAR` = `'DATABROOM_POLARS_THRESHOLD_MB'`
+- `get_threshold_mb(threshold_mb=None)`: Resolve the polars size threshold: explicit value > env var > default.
+- `get_file_size_bytes(source)`: Return the size in bytes of a file path or file-like object (None if unknown).
+- `normalize_engine(engine)`: Validate and normalize an engine name.
+- `select_engine(source, engine='auto', threshold_mb=None)`: Decide which engine to use for a file.
+- `format_size(size_bytes)`: Human readable file size.
+- `is_pandas(df)`: Whether ``df`` is a pandas DataFrame.
+- `is_polars(df)`: Whether ``df`` is a polars DataFrame.
+- `is_dataframe(df)`: Whether ``df`` is a pandas or a polars DataFrame.
+- `detect_backend(df)`: ``"pandas"`` or ``"polars"`` (ValueError for anything else).
+- `copy_df(df)`: An independent copy of a DataFrame: changing one never changes the other.
+- `shape(df)`: (rows, columns).
+- `columns(df)`: Column names, in order.
+- `column_dtypes(df)`: One dtype string per column, in column order (engine-native names).
+- `schema(df)`: Column name -> dtype string (engine-native names), in column order.
+- `is_empty(df)`: Whether the table is empty (pandas ``DataFrame.empty``, polars ``is_empty()``).
+- `missing_counts(df)`: Missing values per column (null + NaN, matching pandas isnull()).
+- `total_missing(df)`: Missing cells in the whole table (null + NaN).
+- `percent_missing(df)`: Average percentage of missing cells (same formula as df.isnull().mean().mean() * 100).
+- `memory_bytes(df)`: Memory the data uses, in bytes (pandas ``memory_usage(deep=True)``, polars ``estimated_size()``).
+- `duplicate_count(df)`: Rows that repeat an earlier row (as pandas ``duplicated().sum()``).
+- `dtype_summary(df)`: Number of columns of each dtype (engine-native names).
+- `head(df, n=5)`: The first ``n`` rows.
+- `to_pandas(df)`: The table as a pandas DataFrame (a pandas one is returned as is).
+- `to_polars(df)`: The table as a polars DataFrame (a polars one is returned as is).
+- `convert(df, target)`: Convert a DataFrame to the target engine ('pandas' or 'polars').
+
+### `databroom.core.file_io`
+
+File reading / writing for both engines, Parquet conversion, and the "Parquet bridge" fallback.
+
+- `SUPPORTED_FILE_TYPES` = `('csv', 'excel', 'json', 'parquet', 'pickle')`
+- `EXTENSION_TO_TYPE` = `{'.csv': 'csv', '.json': 'json', '.jsonl': 'json', '.ndjson': 'json', '.parquet': 'parquet', '.pickle': 'pickle', '.pkl': 'pickle', '.pq': 'parquet', '.tsv': 'csv', '.txt': 'csv', '.xls': 'excel', '.xlsx': 'excel'}`
+- `JSON_LINES_EXTENSIONS` = `('.ndjson', '.jsonl')`
+- `PARQUET_COMPRESSIONS` = `('zstd', 'snappy', 'gzip', 'lz4', 'brotli', 'none')`
+- `TAKE` = `('first', 'last', 'random')`
+- `PICKLE_WARNING` = `'Pickle files can execute arbitrary code when they are loaded. Only open pickle files that you created yourself or that come from a source you trust.'`
+- `DatabroomFallbackWarning`: the same as `databroom.core.DatabroomFallbackWarning`
+- exception `UntrustedPickleError` (ValueError): A pickle file was read without trust_pickle=True.
+- `LoadReport`: the same as `databroom.core.LoadReport`
+- `read_file(source, file_type=None, engine='auto', threshold_mb=None, nrows=None, take='first', seed=0, **kwargs)`: Read a CSV / Excel / JSON / Parquet file (path or file-like object).
+- `write_file(df, path, compression='zstd')`: Write a pandas or polars DataFrame; the format is taken from the extension.
+- `count_rows(source, file_type=None, **read_options)`: Number of data rows of a file without loading it, or ``None`` when that is not possible.
+- `row_positions(total, nrows, take='first', seed=0)`: Positions, in order, of the rows that ``read_file(nrows=, take=, seed=)`` gives of a file of ``total`` rows.
+- `detect_file_type(source)`: Detect the file type from the file name / path extension.
+- `is_delimited(name)`: True for delimited text files (.csv, .tsv, .txt).
+- `sniff_separator(source, default=',', peek_bytes=65536)`: Detect the separator of a delimited text file from its first lines.
+- `default_separator(source)`: Separator to use for a delimited file when none is given (None = pandas default, comma).
+- `mixed_columns(df)`: Columns of a pandas table with values that a Parquet column cannot hold together, such as numbers and text: :func:`make_arrow_safe` (so every Parquet file Databroom writes) stores them as text.
+- `read_pickle_table(source, trust_pickle=False)`: The pandas or polars table of a pickle file, of the library it was saved with (only with explicit trust).
+- `convert_to_parquet`: the same as `databroom.convert_to_parquet`
+- `save_parquet_copy(temp_path, destination)`: Copy a (temporary) Parquet file to a permanent destination.
+- `default_parquet_path(input_path)`: Where :func:`convert_to_parquet` writes by default: the same name with ``.parquet`` (``_converted.parquet`` when the input already is one).
+- `to_parquet_bytes(df, compression='zstd')`: Serialize a pandas or polars DataFrame to Parquet bytes (for downloads).
+- `to_csv_bytes(df)`: The table as UTF-8 CSV bytes, without the index (for downloads).
+- `to_clipboard(df, excel=True)`: Copy a DataFrame to the system clipboard (tab separated, ready to paste in Excel).
+
+### `databroom.core.registry`
+
+Operation registry: the single source of truth for every operation databroom can run.
+
+- `REQUIRED`: alias of `_empty`
+- `TRANSFORM` = `'transform'`
+- `INTEGRATION` = `'integration'`
+- `VALIDATION` = `'validation'`
+- `KINDS` = `('transform', 'integration', 'validation')`
+- `CATEGORIES` = `{'aggregation': 'Aggregation', 'cleaning': 'Cleaning', 'integration': 'Integration', 'io': 'Input and output', 'selection': 'Selection', 'standardization': 'Standardization', 'structure': 'Structure', 'time_series': 'Time series', 'transformation': 'Transformation', 'validation': 'Validation'}`
+- `PARAM_KINDS` = `('column', 'columns', 'new_column', 'int', 'float', 'bool', 'str', 'choice', 'mapping', 'list', 'condition', 'expression', 'dataset', 'datasets', 'any')`
+- exception `OperationError` (ValueError): Invalid operation or parameters (raised before anything is executed).
+- class `Param(name, kind='any', default, help='', choices=(), nullable=False, min=None, max=None, must_exist=True, validator=None, ui=<factory>)`: Schema of one operation parameter.
+  - `Param.required` (property): Whether the parameter has no default.
+  - `Param.to_dict()`: Serializable description (for the CLI, GUI and documentation).
+- class `OperationSpec(name, func, impl, category, params, kind='transform', summary='', legacy=False, order_sensitive=False, expand=None, supports_output=False, example=None, resolve=None, dataset_refs=None, row_local=False, internal=False, prepare=None, recorded=None, row_local_for=None)`: Description of one operation.
+  - `OperationSpec.is_row_local(params=None)`: ``row_local`` of the operation with these (already checked) parameters.
+  - `OperationSpec.is_preset` (property): Whether the operation expands into other operations.
+  - `OperationSpec.param_names` (property): Names of the parameters, in order.
+  - `OperationSpec.param(name)`: The parameter called ``name`` (KeyError when there is none).
+  - `OperationSpec.defaults()`: Default value of each optional parameter.
+  - `OperationSpec.dataset_params()`: The parameters that name other datasets.
+  - `OperationSpec.describe()`: Serializable description of the operation and its parameters (for interfaces and documentation).
+  - `OperationSpec.bind(args, kwargs)`: Bind positional and keyword arguments to parameter names.
+  - `OperationSpec.normalize(df, args=(), kwargs=None, datasets=None)`: Validate and normalize parameters before execution.
+  - `OperationSpec.call_kwargs(record, datasets=None, engine=None)`: Turn recorded parameters into implementation kwargs (aliases -> DataFrames).
+- `get(name)`: The operation called ``name`` (OperationError when there is none).
+- `exists(name)`: Whether an operation called ``name`` is registered (internal ones included).
+- `names()`: Names of the catalog's operations (without the internal ones, see ``OperationSpec.internal``).
+- `all_operations(category=None, include_legacy=True)`: The catalog's operations (internal ones left out) in category order; ``category`` keeps one category.
+- `by_category(include_legacy=True)`: The catalog's operations grouped by category (categories without operations left out).
+- `expand_fully(name, params)`: Expand a preset (recursively) into base operations; base operations map to themselves.
+
+### `databroom.core.execution`
+
+Execution helpers for interfaces that keep a dataset's steps outside a :class:`~databroom.core.broom.Broom` (for example the Databroom GUI, which stores them in a project manifest).
+
+- `DEFAULT_SAMPLE_ROWS` = `1000`
+- `DISABLED` = `'disabled'`
+- `ERROR` = `'error'`
+- `NOT_RUN` = `'not_run'`
+- `OK` = `'ok'`
+- class `StepCheck(index, function, status, message=None, columns=None)`: How one step of a list behaves (see :func:`check_steps`).
+  - `StepCheck.to_dict()`: The check as JSON data.
+- exception `StepExecutionError` (ValueError): A step could not run. ``index`` is its 0-based position in the list given.
+- class `StepPreview(df, step, total_rows, sample_rows, row_local, output=None)`: Result of :func:`preview_step`.
+  - `StepPreview.sampled` (property): True when the preview did not use every row.
+  - `StepPreview.approximate` (property): True when the sample may not show what the full run gives for those rows.
+- class `StepsCheck(steps, total_rows, sample_rows)`: Result of :func:`check_steps`.
+  - `StepsCheck.ok` (property): Whether no step failed.
+  - `StepsCheck.first_error` (property): Index of the first failing step, or ``None``.
+  - `StepsCheck.sampled` (property): True when the check did not use every row: a step may still fail (or pass) on the full data.
+  - `StepsCheck.to_dict()`: The checks as JSON data.
+- `check_steps(data, steps, start=0, sample_rows=1000)`: Run ``steps[start:]`` on a copy of the first rows of ``data`` and report, for each step, whether it runs and which columns it leaves. ``data`` is never changed and nothing is recorded.
+- `preview_step(data, function, args=(), kwargs=None, sample_rows=1000)`: Run one operation on the first ``sample_rows`` rows of ``data`` without changing it or recording anything.
+- `run_steps(broom, steps, until=None, start=0, datasets=None)`: Run ``steps`` in order on ``broom`` (each one is recorded in its history).
+
+### `databroom.core.pipeline_io`
+
+Pipeline JSON persistence.
+
+- `FORMAT_NAME` = `'databroom-pipeline'`
+- `FORMAT_VERSION` = `2`
+- `STEP_KEYS` = `('function', 'args', 'kwargs')`
+- exception `PipelineFormatError` (ValueError): The pipeline file is not valid JSON or not a databroom pipeline.
+- `normalize_record(rec)`: Convert numpy scalars / tuples into plain JSON values.
+- `clean_step(record)`: Keep only the reproducible part of a history record.
+- `build_document(history, datasets=None)`: The pipeline document (format v2) of a history: its steps and the datasets they read.
+- `save_pipeline(history=None, path='pipeline.json', datasets=None)`: Save a pipeline (v2 format). Returns True if successful.
+- `migrate(document)`: Return a v2 document from a v1 list or a v2 dict (validating the structure).
+- `load_pipeline_document(path)`: Load a pipeline file (v1 or v2) as a v2 document.
+- `load_pipeline(path)`: Load the steps of a pipeline file (v1 or v2). Kept for backward compatibility.
+
+### `databroom.core.history`
+
+Editing a dataset's linear history as a list of steps.
+
+- class `HistoryChange(steps, first_affected)`: Result of a history edit.
+  - `HistoryChange.changed` (property): Whether the edit changed any step.
+- exception `HistoryError` (ValueError): A history edit refers to a step that does not exist or gives an invalid step.
+- `first_difference(old, new)`: Index of the first step at which ``old`` and ``new`` may give a different state. Only ``function``, ``args``, ``kwargs`` and ``enabled`` are compared. Returns ``len(new)`` when every state of ``new`` is also a state of ``old`` (identical lists, or ``new`` only drops trailing steps).
+- `insert_step(steps, index, step)`: Insert ``step`` so that it becomes ``steps[index]`` (``index == len(steps)`` appends).
+- `move_step(steps, index, to)`: Move ``steps[index]`` so that it ends up at position ``to``.
+- `remove_step(steps, index)`: Remove ``steps[index]``.
+- `replace_step(steps, index, step)`: Give ``steps[index]`` the ``function``, ``args`` and ``kwargs`` of ``step`` (for example after editing its parameters). The other keys of the existing step (``enabled``, an id...) are kept unless ``step`` sets them.
+- `set_enabled(steps, index, enabled)`: Enable or disable ``steps[index]``; a disabled step is kept but not run.
+- `truncate(steps, count)`: Keep only the first ``count`` steps (for example to replace the steps after an earlier state).
+
+### `databroom.core.snapshots`
+
+Snapshots: a dataset state frozen in a Parquet file.
+
+- `FILE_TYPE` = `'parquet'`
+- `SUFFIX` = `'.parquet'`
+- exception `SnapshotError` (ValueError): A snapshot file is missing, unreadable or not the one that was recorded.
+- class `SnapshotInfo(path, sha256, rows, columns, schema=<factory>, engine='pandas')`: What :func:`write_snapshot` wrote: enough to check and describe the file later.
+  - `SnapshotInfo.to_dict()`: The snapshot's details as JSON data.
+  - `SnapshotInfo.source(path=None)`: The dataset source for a pipeline document (``path`` overrides the stored one, for example to make it relative to the pipeline file).
+- `file_sha256(path)`: SHA-256 (hex) of a file's bytes.
+- `write_snapshot(df, path, compression='zstd')`: Write ``df`` (pandas or polars) to the Parquet file ``path`` and describe it.
+- `verify_snapshot(path, sha256)`: Raise :class:`SnapshotError` unless ``path`` exists and has the SHA-256 ``sha256``.
+- `load_snapshot(path, sha256=None, engine=None)`: Read a snapshot written by :func:`write_snapshot`.
+
+### `databroom.core.custom`
+
+Your own Python functions as operations.
+
+- `OPERATION` = `'custom_function'`
+- `Column`: alias of `str`
+- `Columns`: type `List[str]`
+- `NewColumn`: alias of `str`
+- class `FunctionDefinition(name, title, description, engine, params=<factory>, line=1, source='')`: What the text of a function says about it.
+  - `FunctionDefinition.sha256` (property): SHA-256 of the function's text (:func:`digest`).
+  - `FunctionDefinition.spec()`: The function as an operation (not registered), to check its parameters like any other's.
+  - `FunctionDefinition.describe()`: Serializable description, like the one of the other operations, plus its texts and engine.
+- exception `DefinitionError` (OperationError): The text is not a function that can be used as an operation. ``line`` says where (1-based), if known.
+- exception `CodeNotAllowedError` (OperationError): The step runs a user's own Python code and nobody allowed it.
+- exception `CustomFunctionError` (OperationError): The function failed. ``line`` is the line of its text (1-based), ``details`` the Python traceback.
+- `read_definition(source, name=None)`: Read the function a text defines, without running it.
+- `run_function(df, source, params=None, name=None)`: Run a function's text here and now on ``df`` and return the table it gives, in the engine of ``df``.
+- `load_function(source, name=None)`: The function object a text defines. It remembers its text, so ``broom.apply_function`` can save it.
+- `same_table(a, b)`: Whether two results are the same table (columns, types and values).
+- `use_runner(runner)`: Allow the users' functions of this block, run by ``runner``.
+- `trusted()`: Allow the users' functions of this block and run them in this process.
+- `allowed()`: Whether the users' functions can run now (some runner is in use).
+- `code_in_steps(steps)`: The users' functions that a list of steps would run, each text once: ``[{"name", "source", "sha256", "steps": [positions]}]`` (0-based). Use it to show them before allowing them. Nothing runs.
+- `digest(source)`: SHA-256 of the text: the same text gives the same digest whatever its line ends are.
+- `normalize_source(source)`: The text as it is kept: LF line ends, no byte order mark, one line end at the end.
+- `source_of(func)`: The text of a function object, complete: with the imports, constants and helper functions of its module that it uses.
+- `as_source(function)`: (text, name) of a function given as an object, as the path of a ``.py`` file or as text.
+- `prepare_step(df, params)`: Check a ``custom_function`` step against the function's signature, before running anything.
+
+### `databroom.core.macros`
+
+Macros: several steps saved as one operation, without any code.
+
+- `OPERATION` = `'macro'`
+- `FORMAT_NAME` = `'databroom-macro'`
+- `FORMAT_VERSION` = `1`
+- `PROBLEMS` = `{'cells': 'it changes cells by their position, which only makes sense in the data where they were edited', 'datasets': 'it uses another dataset', 'output': 'it stores its result as another dataset', 'own': "it is a user's own operation", 'unknown': 'the operation is not available'}`
+- exception `MacroError` (OperationError): The document is not a usable macro.
+- class `MacroDefinition(name, title, description, steps, params, targets, document=<factory>)`: A macro document, checked.
+  - `MacroDefinition.row_local` (property): Whether every step of the macro works row by row (see ``OperationSpec.row_local``).
+  - `MacroDefinition.spec()`: The macro as an operation (not registered), to check its parameters like any other's.
+  - `MacroDefinition.describe()`: Serializable description, like the one of the other operations, plus its texts and steps.
+  - `MacroDefinition.expand(values=None)`: The macro's steps with the values of its fields in place.
+- `read_macro(document)`: Check a macro document and read it. Nothing runs.
+- `step_problem(step)`: Why ``step`` cannot be part of a macro: a key of :data:`PROBLEMS`, or ``None`` when it can.
+- `propose_fields(steps)`: The fields a macro made of ``steps`` could ask for, in order: ``[{"name", "kind", "value", "ask", "targets": [{"step", "param"}]}]``.
+- `prepare_step(df, params)`: Check a ``macro`` step before running anything.
+
+### `databroom.core.profiling`
+
+Profile: the schema of a DataFrame and basic statistics of each column.
+
+- `CATEGORIES` = `('integer', 'float', 'boolean', 'datetime', 'text', 'category', 'mixed', 'other')`
+- class `ColumnProfile(name, dtype, category, missing, missing_percent, unique, min=None, max=None, mean=None, top=<factory>)`: One column. Values (``min``, ``max``, ``top``) are JSON scalars: numbers, booleans, or text (ISO for dates; ``"inf"`` / ``"-inf"`` for infinite numbers).
+- class `DataProfile(engine, rows, total_columns, missing, missing_percent, duplicate_rows, memory_bytes, columns=<factory>)`: What :func:`profile_data` returns.
+  - `DataProfile.to_dict()`: The profile as JSON data.
+- `profile_data(data, top=5)`: Schema and basic statistics of ``data`` (a Broom or a DataFrame), which is not changed.
+
+### `databroom.core.guides`
+
+Interactive guides: a plain-language explanation and runnable scenarios for every operation.
+
+- class `Guide(name, title, what, when, data, scenarios, columns=None, tips=<factory>, datasets=<factory>, replacement=None)`: Explanation of an operation: title, what it does, when to use it, tips and runnable scenarios.
+  - `Guide.spec` (property): The operation the guide explains.
+  - `Guide.frame()`: The demo table the scenarios run on.
+  - `Guide.data_label(lang='en')`: Name of the demo table, in ``lang``.
+  - `Guide.translated(lang)`: A copy with the texts in ``lang`` (parameters and data are language independent).
+- class `Scenario(label, params, note='', fails=False)`: A runnable example of an operation: its parameters, a note and whether it is meant to fail.
+- class `RunResult(before, after=None, output=None, result=None, error=None, broom=None, params=<factory>)`: What :func:`run` returns: the data before and after the step, its result or its error.
+- class `FrameDiff(new_columns, removed_columns, changed=None, removed_rows=None, added_rows=None, reordered=False, reshaped=False, renamed=<factory>, columns_moved=False, mixed=False)`: What a step changed (:func:`compare_frames`).
+  - `FrameDiff.changed_cells` (property): Number of cells whose value changed.
+  - `FrameDiff.summary(before, after, lang='en', colors=True)`: What changed, one line each. ``colors`` adds where the change is highlighted in the GUI.
+- `GUIDES`: operation id -> its `Guide`
+- `GUIDES_LIST`: every `Guide`, in the order of the catalog
+- `PARAM_KIND_LABELS` = `{'any': 'value', 'bool': 'yes / no', 'choice': 'option', 'column': 'column', 'columns': 'list of columns', 'condition': 'condition', 'dataset': 'dataset (alias)', 'datasets': 'datasets (alias)', 'expression': 'expression', 'float': 'number', 'int': 'integer', 'list': 'JSON list', 'mapping': 'JSON dictionary', 'new_column': 'new column name', 'str': 'text'}`
+- `get_guide(name, lang='en')`: The guide of an operation, translated to ``lang`` (None when it has none).
+- `param_help(param, lang='en')`: Help of a parameter: its own help, else the shared one.
+- `run(name, params, data=None, datasets=None, engine='pandas')`: Apply one operation to the guide's demo data (or ``data``) without touching anything else.
+- `compare_frames(before, after, reshaped=False)`: Describe what a step changed (pandas or polars frames).
+- `demo_frame(name, columns=None)`: One of the demo tables of the guides (a key of ``DATA``), optionally only some columns.
+- `extra_datasets()`: Other tables available to joins, concatenations, reconciliations and referential checks.
+
+### `databroom.core.cells`
+
+Single cells, for interfaces that show and edit a table (public API).
+
+- `cell_value(df, row, column)`: Exact value of one cell as a JSON scalar (``None`` for missing values, ISO text for dates).
+- `parse_cell_text(df, column, text)`: Value of the type of ``column`` from text typed or pasted by the user.
+- `cell_parser(df, column)`: :func:`parse_cell_text` for many values of one column (the column type is read once).
+
+### `databroom.i18n`
+
+Interface languages.
+
+- `DEFAULT` = `'en'`
+- `LANGUAGES` = `{'en': 'English', 'es': 'Español'}`
+- `normalize(lang)`: A supported language code ('es-CO' -> 'es'); anything else falls back to English.
+- `messages(lang)`: The translation table of a language (empty for English).
+- `t(text, lang='en', **kwargs)`: Translate English ``text`` into ``lang`` and fill its placeholders (only when given).
+- `has(text, lang)`: Whether ``text`` has a translation in ``lang`` (English always has it).
+- `category_label(key, lang='en')`: Display label of an operation category.
+
+### `databroom.generators`
+
+`CodeGenerator` (see `databroom.generators.base`).
+
+- `CodeGenerator`: the same as `databroom.CodeGenerator`
+
+### `databroom.generators.base`
+
+Code generation from a pipeline history.
+
+- `CodeGenerator`: the same as `databroom.CodeGenerator`
+- exception `UntranslatableStepError` (ValueError): Raised by strict generation when some steps cannot be translated.
+- `LANGUAGE_LABELS` = `{'broom': 'Python (Databroom)', 'pandas': 'Python (pandas)', 'polars': 'Python (polars)', 'r': 'R (tidyverse)', 'tsql': 'SQL Server (T-SQL)'}`
+- `READ_OPTIONS` = `('sep', 'encoding', 'sheet_name')`
+- `resolve_language(language)`: Target id (``broom``, ``pandas``, ``polars``, ``r``, ``tsql``) of a language name or alias (ValueError when unknown).
+
+<!-- reference:end -->

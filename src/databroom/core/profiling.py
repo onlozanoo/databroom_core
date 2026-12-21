@@ -68,6 +68,7 @@ class DataProfile:
     columns: List[ColumnProfile] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
+        """The profile as JSON data."""
         return asdict(self)
 
 
@@ -223,3 +224,9 @@ def profile_data(data: Any, top: int = 5) -> DataProfile:
     return DataProfile(engine=eng.detect_backend(df), rows=rows, total_columns=width, missing=missing,
                        missing_percent=_percent(missing, rows * width), duplicate_rows=duplicates,
                        memory_bytes=memory, columns=columns)
+
+
+# The public API (docs/public-api.md): kept through 1.x, see docs/compatibility.md
+__all__ = [
+    "CATEGORIES", "ColumnProfile", "DataProfile", "profile_data",
+]

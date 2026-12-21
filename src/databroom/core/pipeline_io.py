@@ -63,6 +63,7 @@ def clean_step(record: Dict[str, Any]) -> Dict[str, Any]:
 
 def build_document(history: List[Dict[str, Any]],
                    datasets: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """The pipeline document (format v2) of a history: its steps and the datasets they read."""
     return {
         "format": FORMAT_NAME,
         "version": FORMAT_VERSION,
@@ -134,3 +135,10 @@ def load_pipeline_document(path: str) -> Dict[str, Any]:
 def load_pipeline(path: str) -> List[Dict[str, Any]]:
     """Load the steps of a pipeline file (v1 or v2). Kept for backward compatibility."""
     return load_pipeline_document(path)["steps"]
+
+
+# The public API (docs/public-api.md): kept through 1.x, see docs/compatibility.md
+__all__ = [
+    "FORMAT_NAME", "FORMAT_VERSION", "STEP_KEYS", "PipelineFormatError", "normalize_record", "clean_step",
+    "build_document", "save_pipeline", "migrate", "load_pipeline_document", "load_pipeline",
+]
