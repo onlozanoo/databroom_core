@@ -148,7 +148,7 @@ def version_callback(value: bool):
 
         console.print(f"[bold cyan]databroom[/bold cyan] version [green]{version}[/green]")
         console.print("[bold]DataFrame cleaning tool[/bold] with [green]code generation[/green]")
-        console.print("[blue]Visit:[/blue] [link]https://github.com/onlozanoo/databroom[/link]")
+        console.print("[blue]Visit:[/blue] [link]https://github.com/onlozanoo/databroom_core[/link]")
         raise typer.Exit()
 
 # Main application callback
