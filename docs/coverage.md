@@ -190,6 +190,9 @@ paso: `raise` en Python, `stop()` en R y `THROW` en SQL. Nunca se genera código
 
 **pandas frente a polars (motores)**
 
+Ver `docs/engines.md` (en inglés): cómo se comprueba que los dos motores dan el mismo resultado y por qué, desde 1.0,
+las columnas enteras con valores faltantes son decimales con los dos.
+
 - Diferencias de bajo nivel documentadas, que no aparecen en los casos de prueba:
   - Python considera espacios los caracteres `\x1c`-`\x1f` y polars no (afecta a `strip`).
   - Las expresiones regulares siguen la sintaxis de Python en pandas y la de Rust en polars. Por eso

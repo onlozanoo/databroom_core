@@ -15,6 +15,13 @@ from databroom.core.backends.common import (
 _TMP = "__databroom_pos__"
 
 
+def missing_integers_as_float(df: pl.DataFrame) -> pl.DataFrame:
+    """Integer columns with missing values as Float64. pandas cannot keep a missing value in an integer column (NumPy)
+    and holds them as float: Databroom gives the same types with both engines."""
+    columns = [name for name, dtype in df.schema.items() if dtype.is_integer() and df.get_column(name).null_count()]
+    return df.with_columns(pl.col(columns).cast(pl.Float64)) if columns else df
+
+
 def _col(df: pl.DataFrame, name: str) -> pl.Expr:
     """Column with NaN turned into null (pandas missing-value semantics)."""
     expr = pl.col(name)

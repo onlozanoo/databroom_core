@@ -26,7 +26,8 @@ _PLACEHOLDER = "_databroom_own_{}_"
 #: Names every script of a target already uses: name -> what it imports (None: something of the script's own).
 #: The steps' temporary names are here too.
 _TEMPORARY = ("_both", "_d", "_f", "_names", "_other", "_own", "_parts", "_sub", "_t")
-_COMMON = {"re": "re", "unicodedata": "unicodedata", "read_data": None, "df": None, "df_original": None,
+_COMMON = {"re": "re", "unicodedata": "unicodedata", "read_data": None, "missing_integers_as_float": None,
+           "df": None, "df_original": None,
            "df_cleaned": None, "datasets": None, **{name: f"typing.{name}" for name in
                                                     ("Any", "Dict", "Iterable", "List", "Optional", "Tuple")},
            **{name: None for name in _TEMPORARY}}

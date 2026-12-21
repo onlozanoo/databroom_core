@@ -14,6 +14,22 @@ from databroom.core.engine import copy_df
 _TMP = "__databroom_pos__"
 
 
+def missing_integers_as_float(df: pd.DataFrame) -> pd.DataFrame:
+    """Integer columns with missing values (nullable integers such as Int64) as float64, the type NumPy integer
+    columns take when a value is missing: Databroom gives the same types with both engines."""
+    positions = [i for i, dtype in enumerate(df.dtypes) if isinstance(dtype, pd.api.extensions.ExtensionDtype)
+                 and pd.api.types.is_integer_dtype(dtype) and df.iloc[:, i].isna().any()]
+    if not positions:
+        return df
+    columns = list(df.columns)
+    if len(set(columns)) == len(columns):
+        return df.astype({columns[i]: "float64" for i in positions})
+    out = pd.concat([df.iloc[:, i].astype("float64") if i in positions else df.iloc[:, i]
+                     for i in range(len(columns))], axis=1)
+    out.columns = df.columns
+    return out
+
+
 def _quiet():
     """Silence pandas' downcasting FutureWarnings (behaviour is explicit here)."""
     ctx = warnings.catch_warnings()

@@ -287,13 +287,27 @@ def assemble_steps(pieces: List[Tuple[Step, Any]]) -> str:
     return "\n\n".join(blocks)
 
 
+# After these steps pandas may hold an integer column with missing values (a nullable Int64): cast_types to int and
+# the user's own functions. Databroom gives such columns as float64 (docs/engines.md) and so does the script, which
+# also calls missing_integers_as_float on reading.
+MAY_LEAVE_MISSING_INTEGERS = frozenset({"cast_types", "custom_function"})
+
+
+def _after(step: Step, state: EmitState, lines: List[str]) -> List[str]:
+    if step.function not in MAY_LEAVE_MISSING_INTEGERS:
+        return lines
+    return list(lines) + [f"{DST} = missing_integers_as_float({DST})"]
+
+
+emitter.after = _after
+
+
 def prelude(state: EmitState) -> str:
     parts = []
     if state.helpers:
         parts.append(helper_sources(pandas_funcs, state.helpers))
-    functions = state.data.get("functions") or []
-    if functions:
-        parts.append(collect(functions))
+    # every script reads its data with missing_integers_as_float (see the template)
+    parts.append(collect([T.missing_integers_as_float] + list(state.data.get("functions") or [])))
     return "\n\n\n".join(parts)
 
 

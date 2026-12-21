@@ -3,6 +3,9 @@ versions gave, with pandas and with polars (docs/compatibility.md).
 
 Each folder of tests/fixtures/pipelines/ was written by that version (tools/pipeline_fixtures.py): the pipelines it
 saved with ``save_pipeline`` and, in ``expected/``, the data each one gave it on ``data/orders.csv``.
+
+One change of 1.0 is allowed: with polars, an integer column that had missing values is float, as pandas always gave
+it (docs/engines.md). The values are the same.
 """
 
 import io
@@ -32,6 +35,17 @@ def _comparable(df):
             column = column.astype(object).where(column.notna(), None)
         columns[name] = column
     return pd.DataFrame(columns)
+
+
+def _with_the_types_of_1_0(expected, result, pandas_expected):
+    """polars results before 1.0 kept integer columns that had missing values; 1.0 gives them as float, the type the
+    pandas result of the same version has. Only those columns change, and only to the type of pandas."""
+    expected = expected.copy()
+    for name in expected.columns:
+        if (pd.api.types.is_integer_dtype(expected[name]) and pd.api.types.is_float_dtype(result[name])
+                and pd.api.types.is_float_dtype(pandas_expected[name])):
+            expected[name] = expected[name].astype("float64")
+    return expected
 
 
 def _cases():
@@ -67,4 +81,7 @@ def test_an_old_pipeline_gives_the_same_result(folder, name, engine):
     broom.get_df(as_="pandas").reset_index(drop=True).to_parquet(buffer, index=False)
     result = pd.read_parquet(buffer)
     expected = pd.read_parquet(folder / "expected" / f"{name}.{engine}.parquet")
+    if engine == "polars":
+        pandas_expected = pd.read_parquet(folder / "expected" / f"{name}.pandas.parquet")
+        expected = _with_the_types_of_1_0(expected, result, pandas_expected)
     pd.testing.assert_frame_equal(_comparable(result), _comparable(expected))

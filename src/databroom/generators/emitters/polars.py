@@ -261,13 +261,31 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
     return own.resolve(assemble_steps(pieces), state, prelude(state))
 
 
+# polars keeps an integer column with missing values, pandas (NumPy) cannot: Databroom gives such columns as Float64
+# with both engines (docs/engines.md). The script does the same on reading and after every step, except these, which
+# only select, filter, sort, rename or reorder rows and columns, or add a row number.
+KEEPS_TYPES = frozenset({
+    "add_row_index", "drop_columns", "drop_duplicates", "filter_rows", "keep_columns", "normalize_column_names",
+    "remove_empty_cols", "remove_empty_rows", "remove_n_rows", "rename_column", "rename_columns", "reorder_columns",
+    "select_columns", "sort_rows", "standardize_column_names",
+})
+
+
+def _after(step: Step, state: EmitState, lines: List[str]) -> List[str]:
+    if step.function in KEEPS_TYPES:
+        return lines
+    return list(lines) + [f"{DST} = missing_integers_as_float({DST})"]
+
+
+emitter.after = _after
+
+
 def prelude(state: EmitState) -> str:
     parts = []
     if state.helpers:
         parts.append(helper_sources(polars_funcs, state.helpers))
-    functions = state.data.get("functions") or []
-    if functions:
-        parts.append(collect(functions))
+    # every script reads its data with missing_integers_as_float (see the template)
+    parts.append(collect([T.missing_integers_as_float] + list(state.data.get("functions") or [])))
     return "\n\n\n".join(parts)
 
 

@@ -287,6 +287,7 @@ class Emitter:
         self.language = language
         self.lowers = lowers
         self.handlers: Dict[str, Handler] = {}
+        self.after: Optional[Callable[[Step, "EmitState", List[str]], List[str]]] = None  # lines after each step
 
     def handles(self, *names: str):
         def decorator(func: Handler) -> Handler:
@@ -302,7 +303,8 @@ class Emitter:
         handler = self.handlers.get(step.function)
         if handler is None:
             raise Unsupported(f"no {self.language} translation for '{step.function}'")
-        return handler(step, state)
+        lines = handler(step, state)
+        return self.after(step, state, lines) if self.after is not None else lines
 
 
 def get_emitter(language: str):

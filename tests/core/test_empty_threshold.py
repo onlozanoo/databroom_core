@@ -94,7 +94,7 @@ def test_scripts_use_the_threshold(gaps, operation, language):
 def _steps_only(generator):
     """The generated script with the table already loaded."""
     lines = generator.render_script(data_filename="x.csv").split("\n")
-    return "\n".join(line for line in lines if not line.startswith("df = read_data("))
+    return "\n".join(line for line in lines if not line.startswith("df = missing_integers_as_float(read_data("))
 
 
 @pytest.mark.parametrize("flag, shape", [

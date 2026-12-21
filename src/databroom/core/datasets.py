@@ -46,6 +46,7 @@ class DatasetRegistry:
         if not valid_alias(alias):
             raise OperationError(f"'{alias}' is not a valid dataset alias (letters, digits and '_')")
         _engine.ensure_dataframe(df)
+        df = _engine.missing_integers_as_float(df)  # polars: the types pandas gives (docs/engines.md)
         self._entries[alias] = DatasetEntry(df=df, source=source, derived=derived, step=step)
         return alias
 

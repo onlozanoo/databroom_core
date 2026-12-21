@@ -113,6 +113,9 @@ def reconcile(left: pl.DataFrame, right: pl.DataFrame, keys: List[str], right_ke
     exprs = [pl.coalesce(pl.col(f"__lk_{i}"), pl.col(f"__rk_{i}")).alias(k) for i, k in enumerate(keys)]
     exprs.append(status.alias("_status"))
     out = out.with_columns(exprs)
+    if out.height and (out.get_column("__l") < 0).any():
+        # pandas holds the keys as float when some row is only in the other dataset: the same type here
+        out = out.with_columns([pl.col(k).cast(pl.Float64) for k in keys if out.schema[k].is_integer()])
     final = list(keys) + ["_status"]
     match_all = pl.col("_status") == "both"
     for c in compare:

@@ -66,11 +66,11 @@ def read_data(path, sep=",", encoding=None, sheet_name=None):
     return pl.read_csv(path, separator=sep, encoding=encoding)
 
 
-df = read_data({{ (filename or 'your_data_file.csv') | tojson }}{{ main_read_kwargs if main_read_kwargs is defined else '' }})
+df = missing_integers_as_float(read_data({{ (filename or 'your_data_file.csv') | tojson }}{{ main_read_kwargs if main_read_kwargs is defined else '' }}))
 df_original = df
 datasets = {}
 {% for alias, source in datasets.items() %}
-datasets["{{ alias }}"] = read_data({{ ((source or {}).get('path') or (alias ~ '.csv')) | tojson }}{{ (dataset_read_kwargs or {}).get(alias, '') if dataset_read_kwargs is defined else '' }})
+datasets["{{ alias }}"] = missing_integers_as_float(read_data({{ ((source or {}).get('path') or (alias ~ '.csv')) | tojson }}{{ (dataset_read_kwargs or {}).get(alias, '') if dataset_read_kwargs is defined else '' }}))
 {% endfor %}
 
 {{ steps }}

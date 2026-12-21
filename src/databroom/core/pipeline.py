@@ -13,7 +13,7 @@ from databroom.core import cleaning_ops  # noqa: F401  (registers every operatio
 from databroom.core import custom, registry
 from databroom.core.datasets import DatasetRegistry
 from databroom.core.debug_logger import debug_log
-from databroom.core.engine import copy_df, detect_backend
+from databroom.core.engine import copy_df, detect_backend, missing_integers_as_float
 from databroom.core.history_tracker import build_log_entry, schema_of
 from databroom.core.memory import frame_buffers
 from databroom.core.pipeline_io import (
@@ -30,6 +30,7 @@ available_functions = registry.names()
 class CleaningPipeline:
     def __init__(self, df):
         debug_log(f"Initializing CleaningPipeline with DataFrame shape: {df.shape}", "PIPELINE")
+        df = missing_integers_as_float(df)  # polars: the types pandas gives (docs/engines.md)
         self.df = df
         self.df_original = copy_df(df)  # Store the original DataFrame
         self.operations = registry.names()
@@ -221,7 +222,7 @@ class CleaningPipeline:
         extra = {}
         if spec.legacy:
             # Original operations: parameters are recorded exactly as given
-            result = spec.func(before, *args, **kwargs)
+            result = missing_integers_as_float(spec.func(before, *args, **kwargs))
             record_args, record_kwargs = args, kwargs
             datasets = self.datasets.copy()
             new_df = result
@@ -237,6 +238,7 @@ class CleaningPipeline:
                 result, extra["resolved"] = spec.recorded(before, **call)
             else:
                 result = spec.impl(before, **call)
+            result = missing_integers_as_float(result)
             if output:
                 self.datasets.add(output, result, derived=True, step=len(self.history_list))
                 extra["output"] = {"name": output, "shape": result.shape}

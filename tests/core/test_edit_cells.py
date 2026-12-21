@@ -59,12 +59,12 @@ def test_types_are_kept(data, make):
 
 
 def test_null_in_integer_column():
-    # pandas has no missing value for int64: the column becomes float (as when reading a CSV with blanks);
-    # polars keeps Int64 with a null. The values are the same.
+    # pandas has no missing value for int64: the column becomes float (as when reading a CSV with blanks).
+    # Since 1.0 polars gives it as Float64 too (docs/engines.md). The values are the same.
     df = pd.DataFrame({"i": [1, 2]})
     pandas_df = Broom(df.copy()).edit_cells([edit(0, "i", 1, None)]).get_df()
     polars_df = Broom(pl.from_pandas(df)).edit_cells([edit(0, "i", 1, None)]).get_df()
-    assert pandas_df["i"].dtype == np.float64 and polars_df.schema["i"] == pl.Int64
+    assert pandas_df["i"].dtype == np.float64 and polars_df.schema["i"] == pl.Float64
     assert normalize(pandas_df) == normalize(polars_df)
 
 

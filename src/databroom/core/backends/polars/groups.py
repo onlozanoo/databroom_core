@@ -92,6 +92,7 @@ def _window_expr(df: pl.DataFrame, column: str, func: str, periods: int, size: O
         op = func.split("_", 1)[1]
         source = x.reverse() if forward else x
         out = getattr(source, f"rolling_{op}")(window_size=size, min_samples=min_periods)
+        out = out.cast(pl.Float64)  # pandas rolling windows always give float: the same type with both engines
         return out.reverse() if forward else out
     raise ValueError(f"Unknown window function {func}")  # pragma: no cover
 

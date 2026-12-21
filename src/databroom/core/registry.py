@@ -679,7 +679,8 @@ def run_expansion(df, steps: List[Tuple[str, Dict[str, Any]]], datasets=None):
         record = spec.normalize(df, (), op_params, datasets=datasets)
         call = spec.call_kwargs(record, datasets=datasets, engine=_engine.detect_backend(df))
         call.pop("output", None)
-        df = spec.impl(df, **call)
+        # as after every step of the pipeline, so a preset gives what its steps give one by one
+        df = _engine.missing_integers_as_float(spec.impl(df, **call))
     return df
 
 

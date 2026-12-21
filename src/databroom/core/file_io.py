@@ -698,9 +698,17 @@ def read_file(
     the whole file, which polars does without holding it in memory and pandas
     loading it first.
 
+    With polars, integer columns with missing values are read as Float64, the type
+    pandas gives them (docs/engines.md).
+
     Returns:
         (DataFrame, LoadReport)
     """
+    df, report = _read_file(source, file_type, engine, threshold_mb, nrows, take, seed, **kwargs)
+    return eng.missing_integers_as_float(df), report
+
+
+def _read_file(source, file_type, engine, threshold_mb, nrows, take, seed, **kwargs):
     file_type = file_type or detect_file_type(source)
     if file_type not in SUPPORTED_FILE_TYPES:
         raise ValueError(f"Unsupported file type: {file_type}")

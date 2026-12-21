@@ -292,6 +292,21 @@ def column_dtypes(df) -> List[str]:
     return [str(dtype) for dtype in (df.dtypes if is_polars(df) else list(df.dtypes))]
 
 
+def missing_integers_as_float(df):
+    """Integer columns with missing values as float (polars Float64, pandas float64), the type pandas gives them
+    with NumPy, so both engines give the same types (docs/engines.md). Databroom applies it on reading, to the data
+    it is given and after every step. Other data is returned as is."""
+    if is_polars(df):
+        from databroom.core.backends.polars.table import missing_integers_as_float as _as_float
+
+        return _as_float(df)
+    if is_pandas(df):
+        from databroom.core.backends.pandas.table import missing_integers_as_float as _as_float_pandas
+
+        return _as_float_pandas(df)
+    return df
+
+
 def schema(df) -> Dict[str, str]:
     """Column name -> dtype string (engine-native names), in column order."""
     return dict(zip(columns(df), column_dtypes(df)))
