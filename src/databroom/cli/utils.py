@@ -4,13 +4,13 @@ import os
 import warnings
 from pathlib import Path
 from typing import Optional, Dict, Any
-from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
 from databroom.core import engine as eng
 from databroom.core import file_io
 from databroom.core.broom import Broom
 from databroom.generators.base import CodeGenerator
+from .console import make_console
 from .config import (
     FILE_TYPE_MAPPING,
     SUPPORTED_INPUT_FORMATS,
@@ -20,7 +20,7 @@ from .config import (
     MESSAGES
 )
 
-console = Console()
+console = make_console()
 
 
 def validate_input_file(file_path: str) -> bool:

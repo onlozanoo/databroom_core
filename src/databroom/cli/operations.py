@@ -1,13 +1,13 @@
 # databroom/cli/operations.py
 
 from typing import Any, Dict, List, Tuple, get_origin
-from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from databroom.core.broom import Broom
 from databroom.core.engine import copy_df, memory_bytes
 from .config import CLEANING_OPERATIONS, MESSAGES
+from .console import make_console
 
-console = Console()
+console = make_console()
 
 
 class OperationApplier:

@@ -2,9 +2,9 @@
 
 import typer
 from typing import Optional, Annotated, List
-from rich.console import Console
 from databroom.core import custom
 from .config import CLEANING_OPERATIONS, MESSAGES
+from .console import make_console
 from .operations import OperationApplier
 from .utils import (
     validate_input_file,
@@ -22,7 +22,7 @@ from .utils import (
     register_datasets,
 )
 
-console = Console()
+console = make_console()
 
 
 def clean_command(

@@ -1,9 +1,9 @@
 # databroom/cli/main.py
 
 import typer
-from rich.console import Console
 from typing import Optional
 
+from .console import make_console
 from .commands import clean_command, run_command, convert_command, list_operations, catalog_command, gui_command
 
 # Create main application
@@ -15,7 +15,7 @@ app = typer.Typer(
     context_settings={"help_option_names": ["-h", "--help"]}
 )
 
-console = Console()
+console = make_console()
 
 # Register main command
 app.command(
