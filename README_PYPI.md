@@ -177,8 +177,8 @@ Additive release for front ends such as the Databroom GUI (no behaviour changes)
   preparation and validation catalog (`databroom catalog`).
 - **Code export to five targets**: Databroom, pandas, polars, R (tidyverse) and SQL Server (T-SQL). A step
   that cannot be translated with the same semantics stops the script instead of producing different results.
-- **pandas or polars engine**: picked automatically from the file size (polars from 50 MB), or forced with
-  `--engine`. Parquet input/output and `databroom convert` for much faster reloads.
+- **pandas or polars engine**: picked automatically (Excel files and files from 50 MB open with polars), or forced
+  with `--engine`. Both give the same results ([engines](docs/engines.md), [benchmarks](docs/benchmarks.md)). Parquet input/output and `databroom convert` for much faster reloads.
 - **Safe expressions** for filters, derived columns, conditional rules and validations (whitelisted syntax,
   never `eval`).
 - **Named datasets** for joins, reconciliations and referential integrity checks.

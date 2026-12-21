@@ -262,8 +262,9 @@ says where each of its features is now. Its **🎓 Learn** tab lives on in the t
 - **One loader for every file type** (`from_file()`: CSV, TXT, TSV, Excel, JSON and JSON Lines (`.ndjson` / `.jsonl`,
   one object per line), Parquet), whole or only some rows; pickle files only with your permission (`trust_pickle=True`),
   because reading one can run code
-- **pandas or polars** (1.37 or later), chosen from the file size or by you, with the same results
-  ([docs/engines.md](docs/engines.md)). When polars cannot
+- **pandas or polars** (1.37 or later), chosen by you or automatically (Excel files and files from 50 MB open with
+  polars, [docs/benchmarks.md](docs/benchmarks.md)), with the same results ([docs/engines.md](docs/engines.md)). When
+  polars cannot
   read a file, pandas reads it and `broom.load_report` says so (`fallback_used`, `fallback_reason`), also when only
   some rows were read
 - **Editable history**: go back to any state, and insert, replace, move or disable steps

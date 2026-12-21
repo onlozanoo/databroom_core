@@ -722,7 +722,7 @@ def _read_file(source, file_type, engine, threshold_mb, nrows, take, seed, **kwa
     if file_type == "csv":
         kwargs = _with_default_separator(source, kwargs)
 
-    selected, reason, size_bytes = eng.select_engine(source, engine, threshold_mb)
+    selected, reason, size_bytes = eng.select_engine(source, engine, threshold_mb, file_type=file_type)
     report = LoadReport(
         engine=selected,
         reason=reason,
@@ -894,7 +894,7 @@ def convert_to_parquet(
 
     file_type = detect_file_type(input_path)
     codec = _parquet_compression(compression)
-    selected, reason, _ = eng.select_engine(input_path, engine, threshold_mb)
+    selected, reason, _ = eng.select_engine(input_path, engine, threshold_mb, file_type=file_type)
     debug_log(f"convert_to_parquet: {input_path} -> {output_path} using {selected} ({reason})", "IO")
 
     if file_type == "csv":

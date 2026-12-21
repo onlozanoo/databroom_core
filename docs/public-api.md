@@ -140,7 +140,7 @@ Engine selection and backend-agnostic DataFrame helpers.
 - `get_threshold_mb(threshold_mb=None)`: Resolve the polars size threshold: explicit value > env var > default.
 - `get_file_size_bytes(source)`: Return the size in bytes of a file path or file-like object (None if unknown).
 - `normalize_engine(engine)`: Validate and normalize an engine name.
-- `select_engine(source, engine='auto', threshold_mb=None)`: Decide which engine to use for a file.
+- `select_engine(source, engine='auto', threshold_mb=None, file_type=None)`: Decide which engine to use for a file.
 - `format_size(size_bytes)`: Human readable file size.
 - `is_pandas(df)`: Whether ``df`` is a pandas DataFrame.
 - `is_polars(df)`: Whether ``df`` is a polars DataFrame.

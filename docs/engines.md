@@ -2,7 +2,8 @@
 
 Databroom runs every operation with pandas or with polars, and both engines give the same result: the same rows, the
 same values and the same kind of column (integer, float, boolean, text, date, date and time, duration or category).
-The engine is chosen from the file size or by you (`engine="pandas"`, `"polars"` or `"auto"`).
+You choose the engine (`engine="pandas"` or `"polars"`), or Databroom does (`"auto"`): Excel files and files from 50 MB
+open with polars, the rest with pandas (docs/benchmarks.md).
 
 ## How it is checked
 

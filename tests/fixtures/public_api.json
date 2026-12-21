@@ -1223,7 +1223,7 @@
    },
    "select_engine": {
     "kind": "function",
-    "signature": "(source, engine='auto', threshold_mb=None)"
+    "signature": "(source, engine='auto', threshold_mb=None, file_type=None)"
    },
    "shape": {
     "kind": "function",

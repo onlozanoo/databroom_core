@@ -94,6 +94,25 @@ class TestSelectEngine:
     def test_unknown_size_defaults_to_pandas(self, clear_threshold_env):
         assert eng.select_engine("does/not/exist.csv")[0] == eng.PANDAS
 
+    def test_excel_opens_with_polars_at_any_size(self, tmp_path, clear_threshold_env):
+        # docs/benchmarks.md: polars reads Excel 20-25 times faster than pandas, from 1,000 rows up
+        path = tmp_path / "small.xlsx"
+        pd.DataFrame({"a": [1, 2]}).to_excel(path, index=False)
+        engine, reason, _ = eng.select_engine(str(path))
+        assert engine == eng.POLARS and "Excel" in reason
+        assert eng.select_engine(_Upload(path.read_bytes(), "book.XLS"))[0] == eng.POLARS
+        assert eng.select_engine(io.BytesIO(path.read_bytes()), file_type="excel")[0] == eng.POLARS
+        assert eng.select_engine(str(path), engine="pandas")[0] == eng.PANDAS
+        assert eng.select_engine(str(path), file_type="csv")[0] == eng.PANDAS  # the type file_io gives wins
+
+    def test_a_small_excel_file_is_read_with_polars(self, tmp_path, clear_threshold_env):
+        from databroom.core import file_io
+
+        path = tmp_path / "small.xlsx"
+        pd.DataFrame({"a": [1, 2], "b": ["x", None]}).to_excel(path, index=False)
+        df, report = file_io.read_file(str(path))
+        assert eng.is_polars(df) and report.engine == eng.POLARS and df.shape == (2, 2)
+
 
 class TestHelpers:
     @pytest.fixture

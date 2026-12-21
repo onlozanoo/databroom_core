@@ -113,9 +113,14 @@ def select_engine(
     source: Any,
     engine: Optional[str] = AUTO,
     threshold_mb: Optional[float] = None,
+    file_type: Optional[str] = None,
 ) -> Tuple[str, str, Optional[int]]:
     """
     Decide which engine to use for a file.
+
+    With ``engine="auto"``, Excel files open with polars whatever their size (polars reads them many times faster,
+    docs/benchmarks.md); other files open with polars from the size threshold up, and with pandas below it.
+    ``file_type`` is the type :mod:`databroom.core.file_io` gives the file; without it, it comes from the name.
 
     Returns:
         (engine, reason, size_bytes)
@@ -125,6 +130,9 @@ def select_engine(
 
     if requested != AUTO:
         reason = f"engine forced to {requested}"
+    elif (file_type or _file_type(source)) == "excel":
+        requested = POLARS
+        reason = "Excel files open with polars, much faster than pandas at every size"
     else:
         threshold = get_threshold_mb(threshold_mb)
         # Parquet: compare the uncompressed data size, not the (compressed) file size
@@ -143,6 +151,13 @@ def select_engine(
 
     debug_log(f"Engine selected: {requested} ({reason})", "ENGINE")
     return requested, reason, size_bytes
+
+
+def _file_type(source: Any) -> Optional[str]:
+    from databroom.core.file_io import EXTENSION_TO_TYPE, source_name
+
+    name = source_name(source)
+    return EXTENSION_TO_TYPE.get(os.path.splitext(name)[1].lower()) if name else None
 
 
 def format_size(size_bytes: Optional[float]) -> str:
