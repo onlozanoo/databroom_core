@@ -1,4 +1,4 @@
-"""The engine must work without Streamlit (an optional dependency, the [gui] extra).
+"""Core never needs Streamlit: its interface was an optional extra until 0.9 and was retired in 1.0.
 
 Each check runs in a fresh interpreter where ``import streamlit`` fails, so the
 result does not depend on what the rest of the suite has already imported.
@@ -63,6 +63,7 @@ def test_cli_runs_without_streamlit():
 def test_gui_command_explains_missing_extra():
     result = _run(
         """
+        sys.modules["databroom_gui"] = None  # Databroom GUI is not installed
         from typer.testing import CliRunner
         from databroom.cli.main import app
 

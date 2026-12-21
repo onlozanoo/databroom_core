@@ -1,6 +1,6 @@
 """Spanish translations of the operation metadata (parameter help, guides, catalog, functions).
 
-Keys are the English source texts. A test checks that every text shown by the GUI has an entry.
+Keys are the English source texts. A test checks that every operation text shown to users has an entry.
 """
 
 # flake8: noqa: E501

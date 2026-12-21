@@ -44,7 +44,7 @@ def get_threshold_mb(threshold_mb: Optional[float] = None) -> float:
 
 def get_file_size_bytes(source: Any) -> Optional[int]:
     """Return the size in bytes of a file path or file-like object (None if unknown)."""
-    # Streamlit UploadedFile exposes .size
+    # uploaded file objects (web frameworks) expose .size
     size = getattr(source, "size", None)
     if isinstance(size, int):
         return size

@@ -10,7 +10,6 @@ import pytest
 from databroom import Broom, convert_to_parquet
 from databroom.core import file_io
 from databroom.generators.base import CodeGenerator
-from databroom.gui.components.file_upload import parse_custom_separator
 
 ROWS = [["id", "name", "amount"], ["1", "Alice", "10.5"], ["2", "Bob", "20"], ["3", "Chloé", "7"]]
 
@@ -20,7 +19,7 @@ def _text(sep):
 
 
 class _Upload(io.BytesIO):
-    """Mimics a Streamlit UploadedFile (BytesIO with a name)."""
+    """An uploaded file object (BytesIO with a name)."""
 
     def __init__(self, data, name):
         super().__init__(data)
@@ -108,11 +107,6 @@ def test_dataset_keeps_detected_separator(tmp_path):
     broom.add_dataset("other", str(other))
     source = broom.pipeline.datasets.sources()["other"]
     assert source["read_options"]["sep"] == ";"
-
-
-@pytest.mark.parametrize("text,expected", [("~", "~"), ("\\t", "\t"), ("", None), ("ab", None), (None, None)])
-def test_parse_custom_separator(text, expected):
-    assert parse_custom_separator(text) == expected
 
 
 # ---------------------------------------------------------------------------

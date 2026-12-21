@@ -2,11 +2,10 @@
 Interactive guides: a plain-language explanation and runnable scenarios for every operation.
 
 Each guide explains what an operation does and when to use it. Its scenarios
-run the operation on small demo tables where the effect is easy to see. The
-GUI's "Learn" tab uses them as a playground: the user switches scenarios,
-edits the parameters and sees the result and the equivalent code at once.
-Everything here is plain data and pure functions (no Streamlit), so the CLI and
-the tests use it too. Texts are written in English; functions that return text
+run the operation on small demo tables where the effect is easy to see:
+``databroom list <operation> --demo`` runs them (until 0.9 the "Learn" tab of the
+Streamlit interface was their playground). Everything here is plain data and pure
+functions, so front ends, the CLI and the tests can use it. Texts are written in English; functions that return text
 take a ``lang`` argument and translate through :mod:`databroom.i18n`.
 """
 

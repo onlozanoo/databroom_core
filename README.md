@@ -20,8 +20,6 @@
 > **[Databroom GUI](https://github.com/onlozanoo/databroom_gui)**, built on top of this package. Each has its own
 > repository, versions and PyPI package; see [The Databroom projects](#-the-databroom-projects).
 
-🌐 [**Try the demo app**](https://databroom.streamlit.app/): the built-in Streamlit interface in your browser, no install needed.
-
 ## 📑 Table of Contents
 
 - [🧭 The Databroom projects](#-the-databroom-projects)
@@ -235,23 +233,16 @@ profile = profile_data(sample)                                        # types, m
 table with editable cells, steps you can edit, reorder or undo, snapshots, and a module with the generated code.
 
 ```bash
-pip install databroom-gui
-databroom-gui
+pip install "databroom[gui]"   # or: pip install databroom-gui
+databroom gui                  # or: databroom-gui
 ```
 
 See it in light and dark in its [screenshots](https://github.com/onlozanoo/databroom_gui#-screenshots).
 
-**Built-in Streamlit interface.** This package also includes a simpler interface. It is the one in the
-[demo app](https://databroom.streamlit.app/), and needs the `[gui]` extra:
-
-```bash
-pip install "databroom[gui]"
-databroom gui          # opens http://localhost:8501
-```
-
-Its **🎓 Learn** tab has an interactive example of every operation: choose a scenario, edit the parameters and see the
-result with the changes highlighted, next to the same step as Python, JSON, CLI, pandas, polars, R and SQL Server code.
-In the terminal, `databroom list <operation> --demo` runs the same examples.
+Until 0.9 this package also included a simpler Streamlit interface. Version 1.0 retired it: `[gui]` and
+`databroom gui` now install and open Databroom GUI. [docs/migrating-from-streamlit.md](docs/migrating-from-streamlit.md)
+says where each of its features is now. Its **🎓 Learn** tab lives on in the terminal: `databroom list <operation>
+--demo` runs an example of every operation, with the result and the changes.
 
 ---
 
@@ -468,8 +459,7 @@ src/databroom/
 │   ├── emitters/        # One emitter per target language
 │   └── templates/       # Jinja2 script templates
 ├── cli/                 # Command line interface (Typer + Rich)
-├── gui/                 # Built-in Streamlit interface
-└── i18n/                # Spanish texts of the Streamlit interface
+└── i18n/                # Spanish texts of the operations, guides and catalog
 tests/                   # Test suite (pytest)
 ```
 

@@ -13,7 +13,7 @@ MB = 1024 ** 2
 
 
 class _Upload(io.BytesIO):
-    """Mimics a Streamlit UploadedFile (BytesIO + .name + .size)."""
+    """An uploaded file object (BytesIO + .name + .size)."""
 
     def __init__(self, data: bytes, name: str):
         super().__init__(data)

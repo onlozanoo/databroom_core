@@ -3,8 +3,8 @@
 Generated with `python tools/gen_docs.py` from the operation registry
 (`src/databroom/core/registry.py`). Every operation is available in the API
 (`broom.<operation>(...)` or `broom.apply("<operation>", ...)`), in the CLI
-(`databroom clean data.csv --step '<operation>={...}'`), in the GUI (*Operation catalog*
-panel) and in JSON pipelines (`{"function": ..., "kwargs": {...}}`).
+(`databroom clean data.csv --step '<operation>={...}'`), in Databroom GUI
+and in JSON pipelines (`{"function": ..., "kwargs": {...}}`).
 
 - **base**: operation with its own pandas and polars implementation.
 - **preset**: predefined configuration that expands into base operations

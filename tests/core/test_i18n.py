@@ -1,9 +1,7 @@
 """Interface languages: English source texts, complete Spanish translations, English-only CLI."""
 
-import ast
 import re
 import string
-from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -14,7 +12,6 @@ from databroom.cli.main import app
 from databroom.core import catalog, guides, registry
 from databroom.core.expr.functions import FUNCTIONS, PARSER_FUNCTIONS
 
-GUI_DIR = Path(__file__).resolve().parents[2] / "src" / "databroom" / "gui"
 TRANSLATED = [lang for lang in i18n.LANGUAGES if lang != i18n.DEFAULT]
 # Accented letters and Spanish punctuation: the CLI must not print them (demo data aside)
 SPANISH_CHARS = re.compile(r"[áéíóúñÁÉÍÓÚÑ¿¡]")
@@ -69,42 +66,10 @@ def _content_texts():
     return texts
 
 
-def _gui_texts():
-    """Literal first arguments of every ``t(...)`` call in the GUI, plus the label tables it translates."""
-    texts = []
-    for path in GUI_DIR.rglob("*.py"):
-        if path.name == "app_backup.py":
-            continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant):
-                func = node.func
-                name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-                if name == "t" and isinstance(node.args[0].value, str):
-                    texts.append(node.args[0].value)
-    from databroom.core import file_io
-    from databroom.gui.app import WELCOME_TEXT
-    from databroom.gui.components.column_sorter import LABELS
-    from databroom.gui.components.file_upload import ENGINE_OPTIONS, PARQUET_SOURCES
-    from databroom.gui.components.playground import KINDS
-
-    texts += [*LABELS.values(), *ENGINE_OPTIONS.values(), *PARQUET_SOURCES.values(), *KINDS.values(),
-              WELCOME_TEXT, file_io.PICKLE_WARNING]
-    texts += [c.capitalize() for c in guides.PARAM_TABLE_COLUMNS]
-    return texts
-
-
 @pytest.mark.parametrize("lang", TRANSLATED)
 def test_operation_content_is_translated(lang):
     missing = sorted({text for text in _content_texts() if not i18n.has(text, lang)})
     assert not missing, f"Add these texts to databroom/i18n/{lang}_content.py: {missing}"
-
-
-@pytest.mark.parametrize("lang", TRANSLATED)
-def test_gui_texts_are_translated(lang):
-    texts = _gui_texts()
-    assert len(texts) > 200   # the scan found the GUI calls
-    missing = sorted({text for text in texts if not i18n.has(text, lang)})
-    assert not missing, f"Add these texts to databroom/i18n/{lang}_ui.py: {missing}"
 
 
 # ---------------------------------------------------------------------------

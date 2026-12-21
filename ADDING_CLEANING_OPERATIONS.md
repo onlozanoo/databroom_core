@@ -6,7 +6,7 @@ esa declaración quedan disponibles automáticamente en:
 - la API (`broom.<operación>(...)` y `broom.apply("<operación>", ...)`);
 - los pipelines JSON (guardar, cargar, reejecutar, `step_back`);
 - el CLI (`--step '<operación>={...}'`, `databroom list`);
-- la GUI (panel *Catálogo de operaciones*, formulario generado desde los parámetros);
+- Databroom GUI (formulario generado desde los parámetros);
 - la documentación (`python tools/gen_docs.py`).
 
 Antes de añadir una operación nueva, comprueba si se puede resolver con las existentes. El diccionario
@@ -83,8 +83,8 @@ Broom, R y SQL usan el código de esas operaciones.
 ### Guía interactiva
 
 Toda operación necesita una guía en `src/databroom/core/guides.py`: título, *qué hace*, *cuándo usarla* y uno o
-más escenarios que se ejecuten sobre una de las tablas de ejemplo (`DATA`). La pestaña **🎓 Aprende** de la
-GUI y `databroom list <operación> --demo` la muestran.
+más escenarios que se ejecuten sobre una de las tablas de ejemplo (`DATA`). `databroom list <operación> --demo` la
+muestra, y Databroom GUI usa su título, su descripción y la ayuda de los parámetros.
 
 ```python
 Guide("pad_codes", "Rellenar códigos con ceros",

@@ -36,12 +36,12 @@ databroom clean messy_data.csv --clean-all --output-file clean_data.csv --output
 
 ```bash
 pip install databroom            # engine, API and CLI
-pip install "databroom[gui]"     # adds the Streamlit GUI
+pip install "databroom[gui]"     # adds Databroom GUI, the visual workspace
 ```
 
 Prefer a visual workspace, with projects, a full table and editable steps?
 [Databroom GUI](https://pypi.org/project/databroom-gui/) is a parallel project built on this package:
-`pip install databroom-gui`.
+`pip install "databroom[gui]"` (or `pip install databroom-gui`), then `databroom gui`.
 
 ## What's new in 0.9.3
 
@@ -212,7 +212,7 @@ databroom clean loans.csv --step 'filter_rows={"where": "balance > 0"}' --output
 databroom list
 databroom list handle_missing --demo
 
-# Launch the interactive GUI
+# Open Databroom GUI (pip install "databroom[gui]")
 databroom gui
 ```
 
@@ -241,7 +241,7 @@ broom.save("clean.parquet")
 | `databroom convert` | Convert a data file to Parquet |
 | `databroom list` | List operations by category, or explain one (`--demo` runs its examples) |
 | `databroom catalog` | Show the 44-item coverage catalog (`--check` runs every example on both engines) |
-| `databroom gui` | Launch the Streamlit GUI |
+| `databroom gui` | Open Databroom GUI, when installed (`--port`, `--no-browser`) |
 
 Common `clean` options:
 
@@ -264,19 +264,17 @@ Common `clean` options:
 --pipeline-file pipeline.json   # reusable pipeline
 ```
 
-## GUI Interface
+## Visual workspace
 
 ```bash
+pip install "databroom[gui]"
 databroom gui
-# Opens http://localhost:8501
 ```
 
-- Drag & drop upload with import preview (CSV, TSV, TXT, Excel, JSON, Parquet, pickle after explicit consent)
-- Every catalog operation as a form, plus quick cleaning, column reordering and step back / reset
-- Validation results and named datasets in their own tab
-- Code export in five languages and downloadable pipelines
-- "Learn" tab with an interactive example of every operation
-- English / Spanish interface
+[Databroom GUI](https://pypi.org/project/databroom-gui/) opens in the browser and runs on your computer: projects, a
+full editable table, an editable history, profiles, your own operations and the code of every step in five languages.
+Until 0.9 `databroom gui` opened a simpler Streamlit interface, retired in 1.0
+([where each feature is now](https://github.com/onlozanoo/databroom_core/blob/main/docs/migrating-from-streamlit.md)).
 
 ## Method Chaining
 

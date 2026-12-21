@@ -131,7 +131,7 @@ app.command(
 # Register GUI command
 app.command(
     "gui",
-    help="[bold magenta]Launch Streamlit GUI[/bold magenta] for interactive data cleaning"
+    help="[bold magenta]Open Databroom GUI[/bold magenta], the visual workspace (a separate package)"
 )(gui_command)
 
 # Version command

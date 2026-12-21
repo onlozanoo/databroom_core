@@ -4,15 +4,14 @@ Interface languages.
 English is the source language: every user-facing text in the code is written
 in English, and a translation maps that English text to another language
 (gettext style), so a missing translation falls back to English instead of
-failing. The CLI is English only; the GUI lets the user switch language.
+failing. The CLI is English only; Databroom GUI asks for the translated texts.
 
-Translations live in one module per language and kind of text:
+Translations live in one module per language, ``<lang>_content``: operation
+metadata shared with the CLI and the docs (parameter help, categories, guides,
+catalog, expression functions). The texts of the Streamlit interface
+(``<lang>_ui``) went with it in 1.0.
 
-- ``<lang>_content``: operation metadata shared with the CLI and the docs
-  (parameter help, categories, guides, catalog, expression functions).
-- ``<lang>_ui``: GUI texts.
-
-Both are plain ``MESSAGES = {english: translation}`` dictionaries. Texts with
+It is a plain ``MESSAGES = {english: translation}`` dictionary. Texts with
 ``{placeholders}`` are formatted after translation: ``t("Loaded: {name}", lang, name=...)``.
 """
 
@@ -22,7 +21,7 @@ from typing import Any, Dict, Optional
 DEFAULT = "en"
 LANGUAGES: Dict[str, str] = {"en": "English", "es": "Español"}
 
-_PARTS = ("content", "ui")
+_PARTS = ("content",)
 _CACHE: Dict[str, Dict[str, str]] = {}
 
 

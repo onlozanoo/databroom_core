@@ -61,8 +61,8 @@ databroom clean loans.csv --dataset clients=clients.csv \
 databroom run loans_2025.csv pipeline.json --dataset clients=clients_2025.csv -o clean_2025.csv -c script.sql -l sql
 ```
 
-En la GUI: pestaña *History & Pipeline* → *Run Saved Pipeline*. Registra antes en el panel *Datasets
-adicionales* los datasets que el pipeline necesite.
+En Databroom GUI: **Importar → Pipeline…** aplica un pipeline del proyecto o de un archivo al dataset abierto; los
+datasets que necesite son los del proyecto.
 
 ## Historial, trazabilidad y reversibilidad
 

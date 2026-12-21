@@ -738,132 +738,52 @@ def show_available_operations():
             for param, info in config['params'].items():
                 console.print(f"    - {param}: {info['type'].__name__} = {info['default']}")
 
+def _gui_installed() -> bool:
+    """Whether Databroom GUI (the separate package ``databroom-gui``) is installed."""
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec("databroom_gui") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def gui_command(
-    port: Annotated[Optional[int], typer.Option("--port", "-p", help="Port number for Streamlit server (default: 8501)")] = None,
-    no_browser: Annotated[bool, typer.Option("--no-browser", help="Don't automatically open browser")] = False,
-    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Show detailed server output")] = False,
-    max_upload_mb: Annotated[Optional[int], typer.Option("--max-upload-mb",
-                                                         help="Largest file the GUI accepts, in MB (default: 10240 = 10 GB, env DATABROOM_MAX_UPLOAD_MB). Streamlit's own default is 200 MB.")] = None
+    port: Annotated[Optional[int], typer.Option("--port", "-p", help="Port of the GUI (default: the GUI's own, 8765)")] = None,
+    no_browser: Annotated[bool, typer.Option("--no-browser", help="Don't open the browser")] = False,
 ):
     """
-    [bold magenta]Launch Streamlit GUI[/bold magenta] for interactive data cleaning.
-    
-    The GUI provides a user-friendly interface where you can:
-    
-    [bold cyan]Features:[/bold cyan]
-    • [green]Drag & drop file upload[/green] (CSV, Excel, JSON, Parquet)
-    • [magenta]Automatic pandas/polars engine[/magenta] based on file size
-    • [blue]Live preview[/blue] of cleaning operations
-    • [yellow]Interactive parameter tuning[/yellow] with sliders and inputs  
-    • [magenta]Real-time code generation[/magenta] (Python/R)
-    • [cyan]One-click download[/cyan] of cleaned data and generated code
-    • [green]Operation history tracking[/green] with undo functionality
-    
-    [bold yellow]Supported Operations:[/bold yellow]
-    • Remove empty rows/columns with custom thresholds
-    • Standardize and normalize column names
-    • Clean and normalize text values
-    • Handle missing data with multiple strategies
-    
-    [bold red]Requirements:[/bold red]
-    • The GUI extra must be installed: [dim]pip install "databroom\\[gui]"[/dim]
-    • Web browser for interface access
-    
-    [bold green]Usage Tips:[/bold green]
-    • The GUI runs on [link]http://localhost:8501[/link] by default
-    • Use [bold]Ctrl+C[/bold] in terminal to stop the server
-    • All operations are reversible through the interface
-    • Generated code is immediately downloadable
-    
+    [bold magenta]Open Databroom GUI[/bold magenta], the visual workspace built on this package.
+
+    Projects, a full editable table, an editable history and the code of every step in five languages. It runs on
+    this computer and opens in the browser. Databroom GUI is a separate package:
+
+        [dim]pip install "databroom\\[gui]"[/dim]   (or [dim]pip install databroom-gui[/dim])
+
     [bold cyan]Examples:[/bold cyan]
-    
-        [dim]# Launch GUI on default port[/dim]
+
         [green]databroom gui[/green]
-        
-        [dim]# Use custom port[/dim]
-        [green]databroom gui[/green] [blue]--port 8502[/blue]
-        
-        [dim]# Launch without opening browser[/dim]
-        [green]databroom gui[/green] [red]--no-browser[/red]
-        
-        [dim]# Show detailed server logs[/dim]
-        [green]databroom gui[/green] [yellow]--verbose[/yellow]
-        
-        [dim]# Accept files up to 20 GB (default 10 GB; Streamlit's own default is 200 MB)[/dim]
-        [green]databroom gui[/green] [blue]--max-upload-mb 20480[/blue]
+        [green]databroom gui[/green] [blue]--port 8800[/blue] [red]--no-browser[/red]
+
+    Until 0.9 this command opened a Streamlit interface, retired in 1.0: see docs/migrating-from-streamlit.md.
     """
     import subprocess
     import sys
-    import os
-    from pathlib import Path
-    
-    import importlib.util
 
-    from databroom.gui.launcher import DEFAULT_PORT, get_max_upload_mb, streamlit_command
-
-    # Streamlit is an optional dependency (the [gui] extra)
-    if importlib.util.find_spec("streamlit") is None:
-        console.print("[red]Streamlit not installed![/red]")
-        console.print('Install the GUI extra with: [bold]pip install "databroom\\[gui]"[/bold]')
+    if not _gui_installed():
+        console.print("[red]Databroom GUI is not installed.[/red]")
+        console.print('Install it with: [bold]pip install "databroom\\[gui]"[/bold] (or [bold]pip install databroom-gui[/bold])')
         raise typer.Exit(1)
-
-    # Configure port and upload limit
-    server_port = port or DEFAULT_PORT
+    command = [sys.executable, "-m", "databroom_gui"]
+    if port is not None:
+        command += ["--port", str(port)]
+    if no_browser:
+        command.append("--no-browser")
     try:
-        upload_limit_mb = get_max_upload_mb(max_upload_mb)
-    except ValueError as e:
-        console.print(f"[red]{e}[/red]")
-        raise typer.Exit(1)
-    
-    console.print("[bold magenta]Launching Databroom GUI...[/bold magenta]")
-    
-    # Find the GUI file path
-    try:
-        # Locate the GUI script
-        from databroom.gui.launcher import APP_PATH as gui_path
-        
-        if not gui_path.exists():
-            console.print("[red]GUI file not found![/red]")
-            console.print(f"Expected path: {gui_path}")
-            raise typer.Exit(1)
-        
-        console.print("[green]Starting Streamlit server...[/green]")
-        if not no_browser:
-            console.print("[dim]The GUI will open in your default web browser.[/dim]")
-        else:
-            console.print("[dim]Browser auto-open disabled. Navigate manually to the URL below.[/dim]")
-        
-        console.print(f"[yellow]URL:[/yellow] [link]http://localhost:{server_port}[/link]")
-        console.print(f"[yellow]Upload limit:[/yellow] {upload_limit_mb:,} MB per file [dim](--max-upload-mb to change; uploads are held in RAM)[/dim]")
-        console.print("[yellow]Tip:[/yellow] Use [bold]Ctrl+C[/bold] to stop the GUI server\n")
-
-        # Configure Streamlit arguments (includes --server.maxUploadSize)
-        streamlit_args = streamlit_command(server_port, headless=no_browser, max_upload_mb=upload_limit_mb)
-        
-        # Execute Streamlit
-        try:
-            if verbose:
-                console.print("[dim]Streamlit command:[/dim]")
-                console.print("[dim]" + " ".join(streamlit_args) + "[/dim]\n")
-                subprocess.run(streamlit_args, check=True)
-            else:
-                # Redirect stdout if not verbose for clean output
-                with open(os.devnull, 'w') as devnull:
-                    subprocess.run(streamlit_args, check=True, stdout=devnull, stderr=subprocess.PIPE)
-        except subprocess.CalledProcessError as e:
-            console.print(f"[red]Error launching GUI: {e}[/red]")
-            raise typer.Exit(1)
-        except KeyboardInterrupt:
-            console.print("\n[yellow]GUI server stopped by user[/yellow]")
-            raise typer.Exit(0)
-            
-    except ImportError:
-        console.print("[red]Streamlit not installed![/red]")
-        console.print('Install the GUI extra with: [bold]pip install "databroom\\[gui]"[/bold]')
-        raise typer.Exit(1)
-    except Exception as e:
-        console.print(f"[red]Unexpected error: {e}[/red]")
-        raise typer.Exit(1)
+        code = subprocess.run(command).returncode
+    except KeyboardInterrupt:
+        code = 0
+    raise typer.Exit(code)
 
 if __name__ == "__main__":
     # For direct testing
