@@ -1,7 +1,8 @@
 """Regenerate docs/operations.md, the final matrix of docs/coverage.md and the reference of docs/public-api.md
 from the code.
 
-Usage: python tools/gen_docs.py
+Usage: python tools/gen_docs.py [--check]
+    --check  write nothing; exit 1 when one of them is out of date (CI)
 """
 
 import importlib
@@ -226,16 +227,15 @@ def public_api_md() -> str:
     return "\n".join(out)
 
 
-def _replace_between(path: Path, start: str, end: str, block: str) -> None:
-    text = path.read_text(encoding="utf-8")
+def _replaced_between(text: str, start: str, end: str, block: str) -> str:
     head, rest = text.split(start, 1)
-    path.write_text(head + block + rest.split(end, 1)[1], encoding="utf-8")
+    return head + block + rest.split(end, 1)[1]
 
 
-def main():
-    _replace_between(ROOT / "docs" / "public-api.md", REFERENCE_START, REFERENCE_END, public_api_md())
-    (ROOT / "docs" / "operations.md").write_text(operations_md() + "\n", encoding="utf-8")
-    coverage = ROOT / "docs" / "coverage.md"
+def documents():
+    """{path: text} of the generated documents, as they should be."""
+    docs = ROOT / "docs"
+    public, coverage = docs / "public-api.md", docs / "coverage.md"
     text = coverage.read_text(encoding="utf-8")
     if MATRIX_START in text:
         head, rest = text.split(MATRIX_START, 1)
@@ -243,9 +243,31 @@ def main():
         text = head + matrix_md() + tail
     else:
         text = text.rstrip() + "\n\n## 3. Final coverage matrix\n\n" + matrix_md() + "\n"
-    coverage.write_text(text, encoding="utf-8")
-    print("docs/operations.md, docs/coverage.md and docs/public-api.md updated")
+    return {
+        public: _replaced_between(public.read_text(encoding="utf-8"), REFERENCE_START, REFERENCE_END, public_api_md()),
+        docs / "operations.md": operations_md() + "\n",
+        coverage: text,
+    }
+
+
+def main(argv=None) -> int:
+    """Write the generated documents; with --check, write nothing and fail when one is out of date."""
+    check = "--check" in (sys.argv[1:] if argv is None else argv)
+    outdated = []
+    for path, text in documents().items():
+        if not path.exists() or path.read_text(encoding="utf-8") != text:
+            outdated.append(path.relative_to(ROOT).as_posix())
+            if not check:
+                path.write_text(text, encoding="utf-8")
+    if check and outdated:
+        print(f"Out of date: {', '.join(outdated)}. Run: python tools/gen_docs.py")
+        return 1
+    if outdated:
+        print(f"Updated: {', '.join(outdated)}")
+    else:
+        print("The generated docs are current")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
