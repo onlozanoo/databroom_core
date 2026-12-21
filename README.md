@@ -485,8 +485,8 @@ cd databroom_core
 python -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
 
-# Install in development mode
-pip install -e ".[dev,cli,all]"
+# Install in development mode (add the gui extra to also install Databroom GUI)
+pip install -e ".[dev]"
 
 # Run tests
 pytest
@@ -517,12 +517,22 @@ pytest tests/core/             # Test core functionality
 black src/databroom/
 isort src/databroom/
 
-# Lint
-flake8 src/databroom/
+# Lint the whole repository (settings in .flake8)
+flake8
 
 # Type check
 mypy src/databroom/
+
+# Check that docs/operations.md and docs/coverage.md are current (without --check, rewrites them)
+python tools/gen_docs.py --check
 ```
+
+### Continuous integration
+
+`.github/workflows/tests.yml` runs on every push and pull request: the tests on Linux with Python 3.10 to 3.13 and on
+Windows with Python 3.10 and 3.13, the tests with the oldest versions `pyproject.toml` allows
+(`tools/minimum_versions.py`), flake8, and the docs check above. Tests marked `integration` need SQL Server and run only
+locally (`DATABROOM_MSSQL`).
 
 ---
 

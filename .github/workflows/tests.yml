@@ -1,0 +1,122 @@
+name: Tests
+
+# Every push and pull request: the tests on Linux (Python 3.10 to 3.13) and on Windows, the tests with the
+# oldest versions pyproject.toml allows, flake8, and a check that the generated docs are current.
+# This workflow publishes nothing: publish.yml publishes from main.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  tests:
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.10", "3.11", "3.12", "3.13"]
+        include:
+          - os: windows-latest
+            python: "3.10"
+          - os: windows-latest
+            python: "3.13"
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run tests
+        run: python -m pytest -m "not integration"
+
+  minimum-versions:
+    name: Oldest supported versions (Python 3.10)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+          cache: pip
+
+      - name: Install the lower bounds of pyproject.toml
+        run: |
+          python -m pip install --upgrade pip
+          python tools/minimum_versions.py > minimum-versions.txt
+          cat minimum-versions.txt
+          python -m pip install -e ".[dev]" -c minimum-versions.txt
+          python -m pip list
+
+      - name: Run tests
+        run: python -m pytest -m "not integration"
+
+  lint:
+    name: flake8
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install flake8
+        run: python -m pip install "flake8>=6.0"
+
+      - name: Run flake8
+        run: python -m flake8
+
+  docs:
+    name: Generated docs are current
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+
+      - name: Check docs/operations.md and docs/coverage.md
+        run: python tools/gen_docs.py --check

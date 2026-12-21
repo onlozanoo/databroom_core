@@ -51,12 +51,23 @@ instead.
 | | Supported in 1.0 |
 |---|---|
 | Python | 3.10, 3.11, 3.12 and 3.13, on Linux and Windows (both tested in CI); macOS is not tested |
-| pandas | 1.3 or later, including pandas 3 |
+| pandas | 2.1 or later, including pandas 3 |
 | polars | 1.37 or later, including polars 2 |
-| pyarrow | 14 or later |
+| pyarrow | 16 or later |
+| numpy | 1.22.4 or later, including numpy 2 |
+| typer | 0.13 or later (older versions do not work with current versions of click) |
+| openpyxl, fastexcel, xlrd | 3.0.10, 0.10 and 2.0 or later |
+| jinja2, rich, unidecode | 3.0, 12.0 and 1.3.2 or later |
 
-The lower bounds are the ones `pyproject.toml` declares, and CI tests them. A minor version may raise them, and may
-drop a Python version after its end of life, saying so in its release notes. Upper bounds are not declared: when a
-new major version of a dependency breaks something, a patch release fixes it.
+The lower bounds are the ones `pyproject.toml` declares. CI tests them in a job that installs exactly those versions
+on Python 3.10, while the other jobs install the newest ones. A minor version may raise them, and may drop a Python
+version after its end of life, saying so in its release notes. Upper bounds are not declared: when a new major
+version of a dependency breaks something, a patch release fixes it.
+
+1.0 raised the lower bounds of 0.9 to the oldest versions the tests pass with: pandas 1.3 to 2.1 (`DataFrame.map`,
+the `ISO8601` and `mixed` date formats), numpy 1.20 to 1.22.4 (what pandas 2.1 needs), pyarrow 14 to 16 (reading
+polars columns without copying them, for the memory of the history), typer 0.7 to 0.13 and openpyxl 3.0 to 3.0.10
+(what pandas 2.1 needs). Unidecode 1.3.0 was withdrawn from PyPI, so the bound is 1.3.2. `setuptools` is no longer
+required: Databroom does not use it.
 
 Databroom GUI 1.x requires `databroom>=1.0,<2.0`.
