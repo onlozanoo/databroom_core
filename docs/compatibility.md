@@ -19,7 +19,8 @@ what a version may change depends on which number goes up.
   replaced by better ones keep running, and their guide names the replacement.
 - **Pipeline files**: every 1.x version reads the files of every earlier version, from 0.5 on (format v1 lists and
   format v2 documents), and runs them with the same result. `tests/fixtures/pipelines/` keeps files written by each
-  version, and a test runs them. A file written by a newer format version is refused with a clear message
+  version since 0.5.0 with the results it gave, and `tests/core/test_old_pipelines.py` runs them
+  (`tools/pipeline_fixtures.py` writes them; each release adds its tag). A file written by a newer format version is refused with a clear message
   (`PipelineFormatError`), never misread. Keys a version does not know are left alone in the document; a step keeps
   its `function`, `args` and `kwargs`.
 - **Command line**: the commands of `databroom` and their options, and exit code 0 on success and non-zero on failure.

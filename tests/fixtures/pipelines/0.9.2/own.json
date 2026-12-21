@@ -1,0 +1,77 @@
+{
+  "format": "databroom-pipeline",
+  "version": 2,
+  "databroom_version": "0.9.2",
+  "datasets": {},
+  "steps": [
+    {
+      "function": "clean_columns",
+      "args": [],
+      "kwargs": {
+        "remove_empty": false
+      }
+    },
+    {
+      "function": "custom_function",
+      "args": [],
+      "kwargs": {
+        "name": "add_tax",
+        "source": "from databroom.custom import Column\nimport pandas as pd\n\n\ndef add_tax(df: pd.DataFrame, column: Column, rate: float = 0.19) -> pd.DataFrame:\n    \"\"\"Add a column with the tax included.\n\n    Args:\n        column: the amount\n        rate: the tax rate\n    \"\"\"\n    df[column + \"_with_tax\"] = df[column] * (1 + rate)\n    return df\n",
+        "params": {
+          "column": "amount",
+          "rate": 0.19
+        }
+      }
+    },
+    {
+      "function": "macro",
+      "args": [],
+      "kwargs": {
+        "definition": {
+          "format": "databroom-macro",
+          "version": 1,
+          "name": "tidy_city",
+          "title": "Tidy the city",
+          "description": "",
+          "steps": [
+            {
+              "function": "transform_text",
+              "kwargs": {
+                "columns": [
+                  "city"
+                ],
+                "steps": [
+                  "strip",
+                  "upper"
+                ]
+              }
+            },
+            {
+              "function": "filter_rows",
+              "kwargs": {
+                "where": "amount > 0"
+              }
+            }
+          ],
+          "fields": [
+            {
+              "name": "column",
+              "label": "column",
+              "targets": [
+                {
+                  "step": 0,
+                  "param": "columns"
+                }
+              ]
+            }
+          ]
+        },
+        "params": {
+          "column": [
+            "city"
+          ]
+        }
+      }
+    }
+  ]
+}

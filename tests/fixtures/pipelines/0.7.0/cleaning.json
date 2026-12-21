@@ -1,0 +1,23 @@
+{
+  "format": "databroom-pipeline",
+  "version": 2,
+  "databroom_version": "0.7.0",
+  "datasets": {},
+  "steps": [
+    {
+      "function": "clean_columns",
+      "args": [],
+      "kwargs": {}
+    },
+    {
+      "function": "clean_rows",
+      "args": [],
+      "kwargs": {}
+    },
+    {
+      "function": "drop_duplicates",
+      "args": [],
+      "kwargs": {}
+    }
+  ]
+}

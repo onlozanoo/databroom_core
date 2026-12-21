@@ -1,0 +1,138 @@
+{
+  "format": "databroom-pipeline",
+  "version": 2,
+  "databroom_version": "0.7.0",
+  "datasets": {},
+  "steps": [
+    {
+      "function": "clean_columns",
+      "args": [],
+      "kwargs": {
+        "remove_empty": false
+      }
+    },
+    {
+      "function": "filter_rows",
+      "args": [],
+      "kwargs": {
+        "where": "amount > 0"
+      }
+    },
+    {
+      "function": "handle_missing",
+      "args": [],
+      "kwargs": {
+        "strategy": "value",
+        "columns": [
+          "qty"
+        ],
+        "value": 0
+      }
+    },
+    {
+      "function": "derive",
+      "args": [],
+      "kwargs": {
+        "expressions": {
+          "total": "amount * qty"
+        }
+      }
+    },
+    {
+      "function": "cast_types",
+      "args": [],
+      "kwargs": {
+        "types": {
+          "order_date": "date"
+        }
+      }
+    },
+    {
+      "function": "date_transform",
+      "args": [],
+      "kwargs": {
+        "column": "order_date",
+        "operation": "part",
+        "part": "month",
+        "alias": "month"
+      }
+    },
+    {
+      "function": "replace_values",
+      "args": [],
+      "kwargs": {
+        "columns": [
+          "status"
+        ],
+        "mapping": {
+          "paid": "PAID"
+        }
+      }
+    },
+    {
+      "function": "case_when",
+      "args": [],
+      "kwargs": {
+        "alias": "size",
+        "rules": [
+          {
+            "when": "total >= 500",
+            "then": "big"
+          }
+        ],
+        "default": "small"
+      }
+    },
+    {
+      "function": "bin_values",
+      "args": [],
+      "kwargs": {
+        "column": "amount",
+        "edges": [
+          0,
+          100,
+          1000,
+          10000
+        ],
+        "labels": [
+          "low",
+          "mid",
+          "high"
+        ],
+        "alias": "band"
+      }
+    },
+    {
+      "function": "transform_text",
+      "args": [],
+      "kwargs": {
+        "columns": [
+          "city"
+        ],
+        "steps": [
+          "strip",
+          "upper"
+        ]
+      }
+    },
+    {
+      "function": "rename_columns",
+      "args": [],
+      "kwargs": {
+        "mapping": {
+          "customer_name": "customer"
+        }
+      }
+    },
+    {
+      "function": "sort_rows",
+      "args": [],
+      "kwargs": {
+        "by": [
+          "total"
+        ],
+        "descending": true
+      }
+    }
+  ]
+}

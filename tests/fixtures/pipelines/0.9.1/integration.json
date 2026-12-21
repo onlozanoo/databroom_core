@@ -1,0 +1,75 @@
+{
+  "format": "databroom-pipeline",
+  "version": 2,
+  "databroom_version": "0.9.1",
+  "datasets": {
+    "clients": {
+      "path": "../data/clients.csv",
+      "file_type": "csv",
+      "read_options": {}
+    }
+  },
+  "steps": [
+    {
+      "function": "clean_columns",
+      "args": [],
+      "kwargs": {
+        "remove_empty": false
+      }
+    },
+    {
+      "function": "handle_missing",
+      "args": [],
+      "kwargs": {
+        "strategy": "drop_all"
+      }
+    },
+    {
+      "function": "cast_types",
+      "args": [],
+      "kwargs": {
+        "types": {
+          "customer_id": "int"
+        }
+      }
+    },
+    {
+      "function": "join",
+      "args": [],
+      "kwargs": {
+        "other": "clients",
+        "on": [
+          "customer_id"
+        ],
+        "how": "left"
+      }
+    },
+    {
+      "function": "aggregate",
+      "args": [],
+      "kwargs": {
+        "aggs": [
+          {
+            "column": "amount",
+            "func": "sum"
+          },
+          {
+            "func": "size"
+          }
+        ],
+        "group_by": [
+          "segment"
+        ]
+      }
+    },
+    {
+      "function": "sort_rows",
+      "args": [],
+      "kwargs": {
+        "by": [
+          "segment"
+        ]
+      }
+    }
+  ]
+}

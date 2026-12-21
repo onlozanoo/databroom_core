@@ -1,0 +1,9 @@
+ Order ID ,Customer ID,Customer Name,Amount,Qty,Order Date,City,Empty Col,Status
+1,10,  ana LÓPEZ ,100.5,2,2025-01-03,Bogotá,,paid
+2,11,Juan Pérez,-5,1,2025-01-04,MEDELLIN,,refund
+3,12,,250,3,2025-02-10, bogota,,paid
+,,,,,,,,
+4,10,maría,80,,2025-02-11,Cali,,
+4,10,maría,80,,2025-02-11,Cali,,
+5,13,Pedro,1200,10,2025-03-01,Medellín,,paid
+6,11,Juan Pérez,40.25,4,2025-03-15,Cali,,PAID

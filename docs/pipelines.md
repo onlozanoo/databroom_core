@@ -39,6 +39,13 @@ Los pipelines de databroom <= 0.4 son una lista de pasos. Se cargan y ejecutan s
 los convierte en memoria a la versión 2. Los identificadores y parámetros de las 15 operaciones
 originales no han cambiado. Un renombre futuro se registraría en `registry.LEGACY_ALIASES`.
 
+Desde 1.0 esto es una garantía ([compatibility.md](compatibility.md)): cada versión 1.x lee los pipelines de todas las
+anteriores y da el mismo resultado. `tests/fixtures/pipelines/` guarda, para cada versión desde 0.5.0, los pipelines
+que esa versión guardó (limpieza, catálogo, combinación con otro dataset, validación y, desde 0.9.2, una función propia
+y una macro) y el resultado que dio con pandas y con polars; `tests/core/test_old_pipelines.py` los ejecuta con la
+versión actual. Los escribe `tools/pipeline_fixtures.py`, que instala cada tag en un entorno desechable; al publicar
+una versión se añade su tag a la lista `TAGS` y se ejecuta de nuevo (solo escribe los que faltan).
+
 ## Uso
 
 ```python
