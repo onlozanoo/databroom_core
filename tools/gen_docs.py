@@ -78,7 +78,8 @@ def operations_md() -> str:
             "columns by name, in backticks (`` `Total amount` ``) or with `col(\"...\")`.", "",
             "Semantics shared by every engine and language: a comparison with a missing value is false;",
             "division by zero gives missing (`zero_division=\"null\"`), infinity (`\"inf\"`) or an error",
-            "(`\"error\"`); `%` takes the sign of the divisor; `round` rounds half to even on `x * 10**n`.", "",
+            "(`\"error\"`); `%` takes the sign of the divisor; `round` rounds half to even on `x * 10**n`;",
+            "`*` multiplies numbers only (text is not repeated: convert the column with `cast_types` first).", "",
             "| Function | Arguments | Description |", "|---|---|---|"]
     for name, (lo, hi, _, desc) in sorted(FUNCTIONS.items()):
         args = f"{lo}" if lo == hi else (f"{lo}+" if hi is None else f"{lo}-{hi}")

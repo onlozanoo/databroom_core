@@ -235,6 +235,28 @@ def test_text_functions_reject_numbers(data):
         pandas_column(parse_expression("lower(a)"), data)
 
 
+@pytest.mark.parametrize("text", ["t * 2", "2 * t", "t * n", "t * 2.5", "t * True", "t * -1", "'ab' * n",
+                                  "upper(t) * 2", "m * 2"])
+def test_text_is_not_multiplied(text):
+    """0.9.3 (user decision 2026-12-21): pandas used to repeat the text; polars, R and SQL Server reject it."""
+    frame = pd.DataFrame({"t": ["ab", "c", None], "n": [2, 3, 1], "m": ["x", 1, None]})
+    node = parse_expression(text)
+    with pytest.raises(TypeError, match="multiplies numbers, not text"):
+        pandas_column(node, frame)
+    table = pl.from_pandas(frame.drop(columns="m")) if "m" not in text else None
+    if table is not None:
+        with pytest.raises(Exception, match="multiplies numbers, not text|not allowed|not supported"):
+            table.select(compile_polars(node, dict(table.schema))[0])
+
+
+def test_numbers_and_joined_text_still_work():
+    frame = pd.DataFrame({"t": ["ab", "c", None], "n": [2, 3, 1], "b": [True, False, None]})
+    assert pandas_column(parse_expression("n * 2"), frame).tolist() == [4, 6, 2]
+    assert pandas_column(parse_expression("t + t"), frame).tolist()[:2] == ["abab", "cc"]
+    table = pl.from_pandas(frame)
+    assert table.select(compile_polars(parse_expression("n * 2"), dict(table.schema))[0]).to_series().to_list() == [4, 6, 2]
+
+
 def test_tsql_unsupported_constructs():
     with pytest.raises(PrintUnsupported, match="regular expressions"):
         TsqlPrinter().print(parse_expression("matches(s, 'a+')"))

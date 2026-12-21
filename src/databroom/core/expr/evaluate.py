@@ -30,6 +30,23 @@ def _check_policy(policy: str) -> None:
         raise ValueError(f"zero_division must be one of {ZERO_DIVISION_POLICIES}")
 
 
+#: ``*`` multiplies numbers in every engine and target. pandas would repeat a text ("ab" * 2 = "abab"), which polars,
+#: R and SQL Server reject: Core 0.9.3 rejects it on pandas too (user decision 2026-12-21).
+TEXT_PRODUCT = "'*' multiplies numbers, not text; convert the column first with cast_types"
+
+
+def _pandas_text(value: Any) -> bool:
+    """True for a text value, or a column with some text in it."""
+    if isinstance(value, str):
+        return True
+    if not isinstance(value, pd.Series):
+        return False
+    if value.dtype != object:
+        return pd.api.types.is_string_dtype(value.dtype)
+    kind = pd.api.types.infer_dtype(value, skipna=True)
+    return kind == "string" or (kind.startswith("mixed") and value.map(lambda v: isinstance(v, str)).any())
+
+
 # ---------------------------------------------------------------------------
 # pandas
 # ---------------------------------------------------------------------------
@@ -60,6 +77,8 @@ def evaluate_pandas(node: Node, df: pd.DataFrame, zero_division: str = "null"):
                 return a + b
             if n.op == "-":
                 return a - b
+            if _pandas_text(a) or _pandas_text(b):
+                raise TypeError(TEXT_PRODUCT)
             return a * b
         if isinstance(n, Unary):
             value = ev(n.operand)
@@ -99,6 +118,10 @@ def _polars_literal(value: Any):
     return pl.lit(value)
 
 
+def _text_dtype(dtype: Any) -> bool:
+    return dtype is not None and (dtype == pl.String or dtype == pl.Categorical or dtype == pl.Enum)
+
+
 def compile_polars(node: Node, schema: Dict[str, Any], zero_division: str = "null"
                    ) -> Tuple[pl.Expr, List[pl.Expr]]:
     """
@@ -109,6 +132,10 @@ def compile_polars(node: Node, schema: Dict[str, Any], zero_division: str = "nul
     """
     _check_policy(zero_division)
     divisors: List[pl.Expr] = []
+
+    def _polars_text(n: Node) -> bool:  # a text value or column, as far as the schema says
+        return (isinstance(n, Lit) and isinstance(n.value, str)) or \
+            (isinstance(n, Col) and _text_dtype(schema.get(n.name)))
 
     def cp(n: Node):
         if isinstance(n, Col):
@@ -129,6 +156,8 @@ def compile_polars(node: Node, schema: Dict[str, Any], zero_division: str = "nul
                 return a + b
             if n.op == "-":
                 return a - b
+            if any(_polars_text(side) for side in (n.left, n.right)):
+                raise TypeError(TEXT_PRODUCT)  # polars rejects it too, with a less helpful message
             return a * b
         if isinstance(n, Unary):
             value = cp(n.operand)
