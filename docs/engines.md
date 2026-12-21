@@ -43,6 +43,33 @@ and your own functions. The R and SQL Server scripts keep the types of those lan
 CSV written from the result shows `1.0` where it showed `1`. Pipelines saved by earlier versions still give the same
 values (`tests/core/test_old_pipelines.py`).
 
+## Dates in JSON, CSV and the clipboard
+
+Since 1.0 both engines write the same text for dates, times, date-times and durations
+(`tests/core/test_export_dates.py`):
+
+| | JSON | CSV and the clipboard |
+|---|---|---|
+| Date-time | `2024-01-31T10:30:00`, `2024-01-31T10:30:00.500` | `2024-01-31 10:30:00` |
+| With a time zone | `2024-01-31T10:30:00-05:00` (the local time and its offset) | `2024-01-31 10:30:00-05:00` |
+| Date | `2024-01-31` | `2024-01-31` |
+| Time | `10:30:05` | `10:30:05` |
+| Duration | `P1DT2H0M0S`, `-P0DT1H0M0S` | `1 days 02:00:00`, `-1 days +23:00:00` |
+
+- JSON uses ISO 8601. A fraction of a second takes 3, 6 or 9 digits, the fewest that keep it exact, and none for a
+  whole second. Before 1.0, pandas wrote the number of milliseconds since 1970 (`1706697000000`), and polars wrote text
+  with a space and no time zone conversion. pandas 4 will write ISO text by default too.
+- CSV and the clipboard use the text pandas writes, which is what pandas files held before 1.0: polars now writes the
+  same. pandas applies its rules to the whole column. A date-time column whose times are all midnight is written as
+  dates only, and every value of a column gets the fraction digits its most precise value needs
+  (`2024-01-31 10:30:00.500` and `2024-02-01 08:00:00.000`). polars alone writes `2024-01-31T10:30:00.000000000` and
+  cannot write durations to CSV.
+- Dates inside lists or structs (polars) are written by polars as before.
+
+Other CSV differences remain, because they do not change the values: booleans are `True` and `False` with pandas and
+`true` and `false` with polars, and very small numbers are `1e-07` and `1e-7`. pandas ends lines with the system's line
+break (`\r\n` on Windows), and polars always with `\n`.
+
 ## Known low-level differences
 
 These differences do not appear in the test cases. They are listed in Spanish in `docs/coverage.md`:

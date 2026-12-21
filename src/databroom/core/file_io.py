@@ -794,30 +794,121 @@ def to_clipboard(df: Any, excel: bool = True) -> None:
     """Copy a DataFrame to the system clipboard (tab separated, ready to paste in Excel)."""
     try:
         if eng.is_polars(df):
-            df.write_clipboard(separator="\t" if excel else ",")
+            _polars_csv_dates(df).write_clipboard(separator="\t" if excel else ",")
         else:
             df.to_clipboard(index=False, excel=excel)
     except Exception as exc:  # pyperclip / platform errors
         raise ValueError(f"The clipboard is not available on this system: {exc}") from exc
 
 
+# Dates, times, date-times and durations in text files. Both engines write the same text: in JSON, ISO 8601
+# (what pandas 4 will write by default), and in CSV and the clipboard, the text pandas writes (pandas files stay as
+# they were before 1.0; polars writes the same).
+
+_OBJECT_TEMPORAL = frozenset({"date", "datetime", "datetime64", "time", "timedelta", "timedelta64"})
+_SECOND = 1_000_000_000
+
+
+def _fraction(nanoseconds: pl.Expr) -> pl.Expr:
+    """The fraction of a second as ``.fff``, ``.ffffff`` or ``.fffffffff``: the fewest of 3, 6 or 9 digits that keep
+    it exact, and nothing for a whole second."""
+    digits = nanoseconds.cast(pl.String).str.zfill(9)
+    return (pl.when(nanoseconds == 0).then(pl.lit(""))
+            .when(nanoseconds % 1_000_000 == 0).then(pl.concat_str([pl.lit("."), digits.str.slice(0, 3)]))
+            .when(nanoseconds % 1_000 == 0).then(pl.concat_str([pl.lit("."), digits.str.slice(0, 6)]))
+            .otherwise(pl.concat_str([pl.lit("."), digits])))
+
+
+def _iso_text(column: pl.Expr, dtype: Any) -> pl.Expr:
+    """ISO 8601 text of a temporal column: ``2024-01-31``, ``10:30:05``, ``2024-01-31T10:30:05.500`` (with
+    ``-05:00`` when the column has a time zone: the local time and its offset) and ``P1DT2H0M0S`` (``-P...`` when
+    negative). A missing value stays missing."""
+    if dtype == pl.Date:
+        return column.dt.to_string("%Y-%m-%d")
+    if dtype == pl.Time:
+        return pl.concat_str([column.dt.to_string("%H:%M:%S"), _fraction(column.dt.nanosecond())])
+    if isinstance(dtype, pl.Datetime):
+        parts = [column.dt.to_string("%Y-%m-%dT%H:%M:%S"), _fraction(column.dt.nanosecond())]
+        if dtype.time_zone:
+            parts.append(column.dt.to_string("%:z"))
+        return pl.concat_str(parts)
+    total = column.dt.total_nanoseconds()  # a Duration
+    size = total.abs()
+    return pl.concat_str([
+        pl.when(total < 0).then(pl.lit("-")).otherwise(pl.lit("")), pl.lit("P"),
+        (size // (86_400 * _SECOND)).cast(pl.String), pl.lit("DT"),
+        (size // (3_600 * _SECOND) % 24).cast(pl.String), pl.lit("H"),
+        (size // (60 * _SECOND) % 60).cast(pl.String), pl.lit("M"),
+        (size // _SECOND % 60).cast(pl.String), _fraction(size % _SECOND), pl.lit("S"),
+    ])
+
+
+def _polars_iso_dates(df: pl.DataFrame) -> pl.DataFrame:
+    columns = [_iso_text(pl.col(name), dtype).alias(name) for name, dtype in df.schema.items() if dtype.is_temporal()]
+    return df.with_columns(columns) if columns else df
+
+
+def _is_temporal(series: pd.Series) -> bool:
+    dtype = series.dtype
+    if pd.api.types.is_datetime64_any_dtype(dtype) or pd.api.types.is_timedelta64_dtype(dtype):
+        return True
+    if isinstance(dtype, pd.ArrowDtype):
+        return pa.types.is_temporal(dtype.pyarrow_dtype)
+    return dtype == object and pd.api.types.infer_dtype(series, skipna=True) in _OBJECT_TEMPORAL
+
+
+def _pandas_iso_dates(df: pd.DataFrame) -> pd.DataFrame:
+    """The temporal columns of a pandas DataFrame as the ISO text polars columns get (the same code writes it).
+    A column polars cannot hold (for instance date-times with several time zones) is left to pandas."""
+    out = None
+    for position in range(df.shape[1]):
+        series = df.iloc[:, position]
+        if not _is_temporal(series):
+            continue
+        try:
+            text = _polars_iso_dates(pl.from_pandas(series.rename("v")).to_frame()).to_series()
+        except Exception:  # pandas writes it, as ISO text too (date_format="iso")
+            continue
+        out = df.copy(deep=False) if out is None else out
+        out.isetitem(position, pd.Series(text.to_list(), index=series.index, dtype=object))
+    return df if out is None else out
+
+
+def _polars_csv_dates(df: pl.DataFrame) -> pl.DataFrame:
+    """The temporal columns of a polars DataFrame as the text pandas writes for them in a CSV file (pandas itself
+    formats them: its rules depend on the whole column, for instance only the date when every time is midnight)."""
+    columns = []
+    for name, dtype in df.schema.items():
+        if not dtype.is_temporal():
+            continue
+        lines = df.get_column(name).to_pandas().to_frame("v").to_csv(index=False, header=False, lineterminator="\n")
+        # one value per line; a missing one is "" (pandas quotes an empty value when it is the whole line)
+        values = [None if line in ("", '""') else line for line in lines.split("\n")[:-1]]
+        columns.append(pl.Series(name, values, dtype=pl.String))
+    return df.with_columns(columns) if columns else df
+
+
 def write_file(df: Any, path: str, compression: Optional[str] = "zstd") -> str:
-    """Write a pandas or polars DataFrame; the format is taken from the extension."""
+    """Write a pandas or polars DataFrame; the format is taken from the extension.
+
+    Both engines write the same dates: ISO 8601 text in JSON (``2024-01-31T10:30:00``, ``2024-01-31``,
+    ``P1DT2H0M0S`` for durations; a time zone keeps its local time and offset, ``-05:00``), and in CSV the text
+    pandas writes (``2024-01-31 10:30:00``; only the date when every time in the column is midnight)."""
     ext = Path(path).suffix.lower()
     polars_df = eng.is_polars(df)
 
     if ext == ".csv":
         if polars_df:
-            df.write_csv(path)
+            _polars_csv_dates(df).write_csv(path)
         else:
             df.to_csv(path, index=False)
     elif ext in (".xlsx", ".xls"):
         eng.to_pandas(df).to_excel(path, index=False)
     elif ext == ".json":
         if polars_df:
-            df.write_json(path)
+            _polars_iso_dates(df).write_json(path)
         else:
-            df.to_json(path, orient="records", indent=2)
+            _pandas_iso_dates(df).to_json(path, orient="records", indent=2, date_format="iso")
     elif ext in (".parquet", ".pq"):
         codec = _parquet_compression(compression)
         if polars_df:
@@ -841,9 +932,9 @@ def to_parquet_bytes(df: Any, compression: Optional[str] = "zstd") -> bytes:
 
 
 def to_csv_bytes(df: Any) -> bytes:
-    """The table as UTF-8 CSV bytes, without the index (for downloads)."""
+    """The table as UTF-8 CSV bytes, without the index (for downloads); dates as :func:`write_file` writes them."""
     if eng.is_polars(df):
-        return df.write_csv().encode("utf-8")
+        return _polars_csv_dates(df).write_csv().encode("utf-8")
     return df.to_csv(index=False).encode("utf-8")
 
 

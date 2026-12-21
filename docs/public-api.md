@@ -190,7 +190,7 @@ File reading / writing for both engines, Parquet conversion, and the "Parquet br
 - `save_parquet_copy(temp_path, destination)`: Copy a (temporary) Parquet file to a permanent destination.
 - `default_parquet_path(input_path)`: Where :func:`convert_to_parquet` writes by default: the same name with ``.parquet`` (``_converted.parquet`` when the input already is one).
 - `to_parquet_bytes(df, compression='zstd')`: Serialize a pandas or polars DataFrame to Parquet bytes (for downloads).
-- `to_csv_bytes(df)`: The table as UTF-8 CSV bytes, without the index (for downloads).
+- `to_csv_bytes(df)`: The table as UTF-8 CSV bytes, without the index (for downloads); dates as :func:`write_file` writes them.
 - `to_clipboard(df, excel=True)`: Copy a DataFrame to the system clipboard (tab separated, ready to paste in Excel).
 
 ### `databroom.core.registry`
