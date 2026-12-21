@@ -43,6 +43,27 @@ Prefer a visual workspace, with projects, a full table and editable steps?
 [Databroom GUI](https://pypi.org/project/databroom-gui/) is a parallel project built on this package:
 `pip install databroom-gui`.
 
+## What's new in 0.9.2
+
+Your own operations, pickle files and a fix of the empty threshold (with the Databroom GUI 0.4.2). Pipelines saved by
+earlier versions keep working; what is read changes in one case, see the last point.
+
+- **Your own operations**: `broom.apply_function(func, **params)` runs a Python function (or its file, or its text) as
+  a step; its parameters, from the signature, are the fields of a form (`databroom.custom.Column`, `Columns`,
+  `NewColumn`). A pipeline carries the function's code and only runs it with `run_pipeline(..., trust_code=True)` or
+  `databroom run --trust-code`. **Macros** (`broom.apply("macro", definition=..., params=...)`) save several steps as
+  one, with the fields they ask for. Databroom, pandas and polars scripts include the functions; a macro writes its
+  steps in the five languages.
+  See [docs/custom-operations.md](https://github.com/onlozanoo/databroom_core/blob/main/docs/custom-operations.md).
+- **Empty threshold**: `clean_rows(empty_threshold=)` and `clean_all(empty_threshold=)`, and `--empty-threshold` now
+  also works with `--clean-rows`, `--clean-all` and `--remove-empty-cols` (it was ignored).
+- **Pickle files**: the Databroom, pandas and polars scripts of a pickle source read it (they used `read_csv`); R says
+  that it cannot. `databroom convert data.pkl --trust-pickle` writes it as Parquet, and
+  `file_io.read_pickle_table(path, trust_pickle=True)` gives its table without changing its library.
+- **Changes in what is read**: with pandas, the data kept in the index of a pickle or Parquet file are now the last
+  columns of the table, as polars already gave them for Parquet (they were hidden and lost when the data was written).
+  Row numbers are not data and are still dropped. Column names of several levels in a pickle are joined with `_`.
+
 ## What's new in 0.9.1
 
 Large files and a quick look at the data, for scripts and for front ends (such as the Databroom GUI 0.4.1). Additive:
