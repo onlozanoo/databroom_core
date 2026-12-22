@@ -239,6 +239,10 @@
       "kind": "method",
       "signature": "(self, column, group_by=None, order_by=None, alias=None, direction='backward')"
      },
+     "dataset_sources": {
+      "kind": "method",
+      "signature": "(self)"
+     },
      "datasets": {
       "kind": "property"
      },
@@ -349,6 +353,9 @@
       "kind": "method",
       "signature": "(self, path)"
      },
+     "load_report": {
+      "kind": "property"
+     },
      "math_transform": {
       "kind": "method",
       "signature": "(self, column, function, alias=None, digits=0, exponent=None)"
@@ -369,6 +376,9 @@
       "kind": "method",
       "signature": "(self, columns, prefix=None, separator='_', drop_first=False, dtype='int')"
      },
+     "original_shape": {
+      "kind": "property"
+     },
      "promote_headers": {
       "kind": "method",
       "signature": "(self, row_index=0, drop_promoted_row=True)"
@@ -380,6 +390,10 @@
      "reconcile": {
       "kind": "method",
       "signature": "(self, other, keys, right_keys=None, compare=None, tolerance=0.0, relative=False, mode='detail', output=None)"
+     },
+     "remove_dataset": {
+      "kind": "method",
+      "signature": "(self, alias)"
      },
      "remove_empty_cols": {
       "kind": "method",
@@ -633,6 +647,10 @@
       "kind": "method",
       "signature": "(self, column, group_by=None, order_by=None, alias=None, direction='backward')"
      },
+     "dataset_sources": {
+      "kind": "method",
+      "signature": "(self)"
+     },
      "datasets": {
       "kind": "property"
      },
@@ -743,6 +761,9 @@
       "kind": "method",
       "signature": "(self, path)"
      },
+     "load_report": {
+      "kind": "property"
+     },
      "math_transform": {
       "kind": "method",
       "signature": "(self, column, function, alias=None, digits=0, exponent=None)"
@@ -763,6 +784,9 @@
       "kind": "method",
       "signature": "(self, columns, prefix=None, separator='_', drop_first=False, dtype='int')"
      },
+     "original_shape": {
+      "kind": "property"
+     },
      "promote_headers": {
       "kind": "method",
       "signature": "(self, row_index=0, drop_promoted_row=True)"
@@ -774,6 +798,10 @@
      "reconcile": {
       "kind": "method",
       "signature": "(self, other, keys, right_keys=None, compare=None, tolerance=0.0, relative=False, mode='detail', output=None)"
+     },
+     "remove_dataset": {
+      "kind": "method",
+      "signature": "(self, alias)"
      },
      "remove_empty_cols": {
       "kind": "method",
@@ -1354,6 +1382,10 @@
    "preview_step": {
     "kind": "function",
     "signature": "(data, function, args=(), kwargs=None, sample_rows=1000)"
+   },
+   "register_datasets": {
+    "kind": "function",
+    "signature": "(broom, datasets)"
    },
    "run_steps": {
     "kind": "function",

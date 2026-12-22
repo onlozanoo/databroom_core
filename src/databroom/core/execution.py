@@ -343,5 +343,6 @@ __all__: List[str] = [
     "StepsCheck",
     "check_steps",
     "preview_step",
+    "register_datasets",
     "run_steps",
 ]

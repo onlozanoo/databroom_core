@@ -69,6 +69,8 @@ The entry points: `Broom`, `CodeGenerator`, the catalog and Parquet conversion.
   - `Broom.from_pickle(file_source, trust_pickle=False, engine='auto', polars_threshold_mb=None)`: Create Broom from a pickled DataFrame.
   - `Broom.from_file(file_source, file_type=None, engine='auto', polars_threshold_mb=None, **kwargs)`: Smart factory method - auto-detects file type (csv, excel, json, parquet) and engine.
   - `Broom.engine` (property): Engine of the current DataFrame: 'pandas' or 'polars'.
+  - `Broom.load_report` (property): How the file was read (engine and why, file type, separator, a fallback to pandas); None when this Broom was made from a DataFrame.
+  - `Broom.original_shape` (property): (rows, columns) of the data as it was read, before any step.
   - `Broom.get_df(as_=None)`: Return the current DataFrame (optionally converted: as_='pandas' or 'polars').
   - `Broom.to_pandas()`: Return the current DataFrame as pandas.
   - `Broom.to_polars()`: Return the current DataFrame as polars.
@@ -92,6 +94,8 @@ The entry points: `Broom`, `CodeGenerator`, the catalog and Parquet conversion.
   - `Broom.apply_function(function, /, **params)`: Run your own function as a step: ``broom.apply_function(clean_phone, column="phone")``.
   - `Broom.add_dataset(alias, source, **read_options)`: Register a named dataset for multi-table operations (join, concat, reconcile, referential checks). ``source`` is a DataFrame, a Broom or a file path (the path is saved with the pipeline so it can be reloaded).
   - `Broom.datasets` (property): Named datasets: {alias: DataFrame} (sources and results stored with output=...).
+  - `Broom.dataset_sources()`: The registered source datasets as the ``datasets`` section of a pipeline file writes them: ``{alias: {"path", "file_type"?, "read_options"?, "sha256"?}}``, ``{}`` for a DataFrame given as it is. Results stored with ``output=...`` are left out. A copy: changing it changes nothing here.
+  - `Broom.remove_dataset(alias)`: Forget a source dataset registered with :meth:`add_dataset` or :func:`databroom.core.execution.register_datasets`; nothing happens when ``alias`` is not registered.
   - `Broom.get_dataset(alias)`: Return a named dataset (e.g. a validation report stored with output=...).
   - `Broom.validation_results` (property): Datasets produced by validation operations ({alias: DataFrame}).
   - one method per operation, `Broom.<operation>(...)`: see [operations.md](operations.md)
@@ -248,6 +252,7 @@ Execution helpers for interfaces that keep a dataset's steps outside a :class:`~
   - `StepsCheck.to_dict()`: The checks as JSON data.
 - `check_steps(data, steps, start=0, sample_rows=1000)`: Run ``steps[start:]`` on a copy of the first rows of ``data`` and report, for each step, whether it runs and which columns it leaves. ``data`` is never changed and nothing is recorded.
 - `preview_step(data, function, args=(), kwargs=None, sample_rows=1000)`: Run one operation on the first ``sample_rows`` rows of ``data`` without changing it or recording anything.
+- `register_datasets(broom, datasets)`: Register named datasets on ``broom`` for the steps that reference them (``join(other=...)``, ``concat(others=...)``, ``reconcile(other=...)``).
 - `run_steps(broom, steps, until=None, start=0, datasets=None)`: Run ``steps`` in order on ``broom`` (each one is recorded in its history).
 
 ### `databroom.core.pipeline_io`

@@ -1,8 +1,9 @@
 # broom.py
 
+import copy
 import warnings
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import inspect
 
@@ -27,17 +28,17 @@ class Broom:
     """
     Fluent DataFrame cleaning API that runs on pandas or polars.
 
-    When loading from a file the engine is chosen automatically from the file
-    size (pandas below the threshold, polars at or above it). Pass
-    engine="pandas" / "polars" to force one, or polars_threshold_mb to change
-    the threshold (default 50 MB, env var DATABROOM_POLARS_THRESHOLD_MB).
+    When loading from a file the engine is chosen automatically: polars for
+    Excel files and for other files from the size threshold up, pandas below
+    it. Pass engine="pandas" / "polars" to force one, or polars_threshold_mb to
+    change the threshold (default 50 MB, env var DATABROOM_POLARS_THRESHOLD_MB).
     """
 
     def __init__(self, df, load_report: Optional[LoadReport] = None):
         eng.ensure_dataframe(df)
         debug_log(f"Initializing Broom with {eng.detect_backend(df)} DataFrame shape: {df.shape}", "BROOM")
         self.df = df
-        self.load_report = load_report
+        self._load_report = load_report
         self.pipeline = CleaningPipeline(self.df)
         debug_log(f"Broom initialized - Pipeline created with {len(self.pipeline.operations)} available "
                   f"operations", "BROOM")
@@ -129,6 +130,17 @@ class Broom:
         """Engine of the current DataFrame: 'pandas' or 'polars'."""
         return self.pipeline.engine
 
+    @property
+    def load_report(self) -> Optional[LoadReport]:
+        """How the file was read (engine and why, file type, separator, a fallback to pandas); None when this Broom was
+        made from a DataFrame."""
+        return self._load_report
+
+    @property
+    def original_shape(self) -> Tuple[int, int]:
+        """(rows, columns) of the data as it was read, before any step."""
+        return eng.shape(self.pipeline.df_original)
+
     def get_df(self, as_: Optional[str] = None):
         """Return the current DataFrame (optionally converted: as_='pandas' or 'polars')."""
         df = self.pipeline.get_current_dataframe()
@@ -213,7 +225,7 @@ class Broom:
         """
         other = type(self).__new__(type(self))
         other.df = self.df
-        other.load_report = self.load_report
+        other._load_report = self._load_report
         other.pipeline = self.pipeline.at(steps)
         return other
 
@@ -293,6 +305,27 @@ class Broom:
     def datasets(self):
         """Named datasets: {alias: DataFrame} (sources and results stored with output=...)."""
         return dict(self.pipeline.datasets.items())
+
+    def dataset_sources(self) -> Dict[str, Dict[str, Any]]:
+        """
+        The registered source datasets as the ``datasets`` section of a pipeline file writes them:
+        ``{alias: {"path", "file_type"?, "read_options"?, "sha256"?}}``, ``{}`` for a DataFrame given as it is.
+        Results stored with ``output=...`` are left out. A copy: changing it changes nothing here.
+        """
+        return copy.deepcopy(self.pipeline.datasets.sources())
+
+    def remove_dataset(self, alias: str) -> "Broom":
+        """
+        Forget a source dataset registered with :meth:`add_dataset` or
+        :func:`databroom.core.execution.register_datasets`; nothing happens when ``alias`` is not registered.
+
+        Raises:
+            OperationError: ``alias`` is the result of a step (``output=...``): the steps make it again.
+        """
+        if alias in self.pipeline.datasets and self.pipeline.datasets.entry(alias).derived:
+            raise registry.OperationError(f"Dataset '{alias}' is the result of a step: remove that step instead")
+        self.pipeline.datasets.remove(alias)
+        return self
 
     def get_dataset(self, alias: str):
         """Return a named dataset (e.g. a validation report stored with output=...)."""

@@ -52,7 +52,9 @@ result: they are part of the tests. Read the migration notes before upgrading: s
 
 - **A documented public API**: [docs/public-api.md](https://github.com/onlozanoo/databroom_core/blob/main/docs/public-api.md) lists the public modules, names and errors, and a
   test keeps them from changing by accident. New public homes: `databroom.core.cells` (`cell_value`,
-  `parse_cell_text`, `cell_parser`) and `engine.schema(df)`; the old paths still work.
+  `parse_cell_text`, `cell_parser`) and `engine.schema(df)`; the old paths still work. New on `Broom`:
+  `original_shape`, `dataset_sources()` and `remove_dataset(alias)`, and `load_report` is now read-only;
+  `execution.register_datasets` is public.
 - **The Streamlit interface is retired**: `pip install "databroom[gui]"` installs Databroom GUI 1.x, and
   `databroom gui [--port] [--no-browser]` opens it. Where each feature of the old interface went:
   [docs/migrating-from-streamlit.md](https://github.com/onlozanoo/databroom_core/blob/main/docs/migrating-from-streamlit.md); the Learn tab is now
