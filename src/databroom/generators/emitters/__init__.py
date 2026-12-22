@@ -317,6 +317,7 @@ class Emitter:
         self.language = language
         self.lowers = lowers
         self.handlers: Dict[str, Handler] = {}
+        self.refused: set = set()  # operations whose handler only explains why the language has no translation
         self.after: Optional[Callable[[Step, "EmitState", List[str]], List[str]]] = None  # lines after each step
 
     def handles(self, *names: str):

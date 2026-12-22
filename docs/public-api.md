@@ -43,7 +43,7 @@ Every error of Databroom is a `ValueError`, so `except ValueError` catches them 
 | `DefinitionError`, `CodeNotAllowedError`, `CustomFunctionError` | `custom` | Your own function cannot be read, is not allowed to run yet, or failed (all are `OperationError`) |
 | `MacroError` | `macros` | A macro document is not valid (an `OperationError`) |
 | `StepExecutionError` | `execution` | `run_steps` stopped at a step; it says which one |
-| `WorkflowError` | `workflow` | A workflow file cannot be read or is not valid; it has a `code` |
+| `WorkflowError` | `workflow` | A workflow cannot be read or run; it has a `code`, `node_id` and `edge_id` |
 | `HistoryError` | `history` | An edit of a step list refers to a step that does not exist or would leave the list invalid |
 | `PipelineFormatError` | `pipeline_io` | A file is not a Databroom pipeline, or it was written by a newer version |
 | `SnapshotError` | `snapshots` | A snapshot is missing or its content is not the one recorded (SHA-256) |
@@ -452,11 +452,20 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
   - `WorkflowDefinition.nodes` (property): The nodes of the graph.
   - `WorkflowDefinition.edges` (property): The connections between the nodes.
   - `WorkflowDefinition.parameters` (property): The declared parameters.
-- exception `WorkflowError` (ValueError): A workflow cannot be read, checked or run. ``code`` says why (``invalid_format``, ``unsupported_version``, ``duplicate_id``, ``incompatible_type``, …) and ``node_id`` which node, when it is about one.
+- exception `WorkflowError` (ValueError): A workflow cannot be read, checked or run. ``code`` says why (``invalid_format``, ``unsupported_version``, ``duplicate_id``, ``incompatible_type``, ``cycle``, …); ``node_id`` and ``edge_id`` which node and connection, when it is about one.
 - `parse_workflow(document)`: Check a workflow document (a dictionary) and give it as a :class:`WorkflowDefinition`.
 - `load_workflow(path)`: Read a workflow file. A newer format version raises ``unsupported_version``; the file is never changed.
 - `save_workflow(workflow, path)`: Write a workflow file. It is written apart and then moved into place, so a failure leaves the previous one.
 - `new_workflow(name)`: An empty workflow with a new id.
 - `workflow_schema()`: The JSON Schema of the workflow file, for other programs. :func:`parse_workflow` checks more than it can say.
+- `SCOPES` = `('all', 'until', 'selection', 'branch')`
+- `check_graph(workflow, node_ids=None)`: Every problem of the graph, or of ``node_ids`` and the connections into them: nodes that are not supported or badly configured, unknown ports, incompatible types, missing or repeated connections and cycles. An empty list: it can run.
+- `validate_graph(workflow, node_ids=None)`: Raise the first problem of :func:`check_graph`.
+- `plan_nodes(workflow, *, scope='all', targets=())`: The nodes to run, each after those it depends on; ties go by id, so the order does not depend on the file.
+- `descendants(workflow, node_ids)`: The nodes that depend on ``node_ids``, directly or not.
+- `input_edges(workflow, node_id)`: The connections into a node, by port; those of one port in their ``order``.
+- `describe_nodes()`: The node kinds. Those that run an operation list their ``operations`` (parameters and texts are in the operation registry); the others give their ports.
+- `node_ports(node)`: ``{"inputs": [...], "outputs": [...]}`` of a configured node: some ports depend on its ``config``.
+- `port_types()`: The port types and, for each one, the types that can be connected to it.
 
 <!-- reference:end -->

@@ -59,7 +59,59 @@ workflow.save_workflow(flow, "monthly.json")    # written apart, then moved into
 - The JSON Schema is `databroom.workflow.workflow_schema()`; the checks in Python also cover unique ids and parameter
   types.
 
+## Nodes and ports
+
+| Node `kind` | `config` | Inputs | Output |
+|---|---|---|---|
+| `source` | `source`: the name of the input data | none | `dataset` |
+| `operation` | `operation`, `args`, `kwargs`: a transformation of the catalog | `input` | `result` |
+| `combine` | the same, with `concat` or `join` | `left`, `right` (join); `inputs` (concat) | `result` |
+| `validation` | the same, with `validate` or `reconcile` | `input` and one `ref:<alias>` per referential check; `left`, `right` (reconcile) | `result` |
+| `subpipeline` | `pipeline`: a [pipeline document](pipelines.md), kept inside the node | `input` and one `ref:<alias>` per dataset it needs | `result` |
+| `output` | `name`: the name of the result | `input` | none |
+
+- An operation is the catalog's, with the parameters it has everywhere else. A parameter that names another dataset is
+  not written in `config`: it comes from a connection (`left`, `right`, `inputs`, `ref:<alias>`). `output=` is not used:
+  the result of a node is its port. Own functions and macros are not nodes yet.
+- A subpipeline asks for a `ref:<alias>` for every dataset its steps read, unless an earlier step makes it or the
+  document pins a file for it (a `datasets` entry with `sha256`).
+- Every output can feed several connections. An input takes one, except a variadic one (`concat`), which takes two or
+  more, each with its own `order`: the position of the nodes on the canvas means nothing.
+- Port types: `dataset` and the scalar types `float`, `integer`, `string`, `bool`, `date`. An `integer` can go where a
+  `float` is taken; nothing else is converted. `bindings` are refused (`unsupported_capability`) until parameters can
+  be bound.
+
+```python
+workflow.describe_nodes()          # node kinds; operations with their ports, engines and translations
+workflow.port_types()              # [{"name": "float", "accepts": ["float", "integer"]}, ...]
+workflow.node_ports(node)          # the ports of a configured node (some depend on its config)
+```
+
+## Checking and order
+
+```python
+problems = workflow.check_graph(flow)     # every problem, each with code, node_id and edge_id; [] can run
+workflow.validate_graph(flow)             # raises the first one
+workflow.plan_nodes(flow)                 # node ids in the order they run
+workflow.plan_nodes(flow, scope="until", targets=["n_join"])
+workflow.descendants(flow, ["n_filter"])  # what depends on a node
+```
+
+- A file can be saved while its graph still has problems; it cannot run.
+- `plan_nodes` scopes: `all`; `until` and `selection` (the targets and what they need); `branch` (the targets,
+  everything that depends on them and what all of that needs). The order is topological and ties go by node id, so it
+  does not depend on how the file lists the nodes.
+- `check_graph(flow, node_ids=plan)` checks only what is going to run, so an unfinished branch does not stop another.
+- Columns and values are checked when a node runs, not here.
+
 ## Errors
 
-`workflow.WorkflowError` is a `ValueError` with a `code` and, when it is about one node, its `node_id`:
-`invalid_format`, `unsupported_version` (a newer format), `duplicate_id`, `incompatible_type`.
+`workflow.WorkflowError` is a `ValueError` with a `code` and, when it is about one of them, its `node_id` and
+`edge_id`:
+
+| Where | Codes |
+|---|---|
+| Reading the file | `invalid_format`, `unsupported_version` (a newer format), `duplicate_id`, `incompatible_type` (a parameter's default) |
+| Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config` |
+| Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
+| Planning | `invalid_request` |

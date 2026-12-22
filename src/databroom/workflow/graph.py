@@ -1,0 +1,199 @@
+"""The connections of a workflow: what is wrong with them and in which order its nodes run.
+
+Nothing here looks at data: the columns and values are checked when a node runs.
+"""
+
+import heapq
+from collections import deque
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+from databroom.workflow import registry
+from databroom.workflow.model import WorkflowDefinition, WorkflowError
+
+SCOPES = ("all", "until", "selection", "branch")
+
+
+def _neighbours(nodes: Iterable[str], edges: Iterable[Tuple[str, str]]) -> Dict[str, List[str]]:
+    found: Dict[str, List[str]] = {node: [] for node in nodes}
+    for source, target in edges:
+        if source in found and target in found:
+            found[source].append(target)
+    return found
+
+
+def _reached(start: Iterable[str], neighbours: Dict[str, List[str]]) -> Set[str]:
+    """The nodes reached from ``start`` through one connection or more."""
+    found: Set[str] = set()
+    pending = list(start)
+    while pending:
+        for node in neighbours[pending.pop()]:
+            if node not in found:
+                found.add(node)
+                pending.append(node)
+    return found
+
+
+def _cycle_through(node: str, neighbours: Dict[str, List[str]]) -> Optional[List[str]]:
+    """The shortest way from ``node`` back to itself, or ``None``."""
+    came_from: Dict[str, str] = {}
+    pending = deque([node])
+    while pending:
+        current = pending.popleft()
+        for target in sorted(neighbours[current]):
+            if target == node:
+                path = [current]
+                while path[-1] != node:
+                    path.append(came_from[path[-1]])
+                return path[::-1] + [node]
+            if target not in came_from:
+                came_from[target] = current
+                pending.append(target)
+    return None
+
+
+def _cycles(neighbours: Dict[str, List[str]]) -> List[WorkflowError]:
+    problems = []
+    for node in sorted(neighbours):
+        path = _cycle_through(node, neighbours)
+        if path:
+            problems.append(WorkflowError("cycle", f"Node '{node}' is part of a cycle: {' → '.join(path)}", node))
+    return problems
+
+
+def _pairs(edges: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
+    return [(edge["from"]["node"], edge["to"]["node"]) for edge in edges]
+
+
+def input_edges(workflow: WorkflowDefinition, node_id: str) -> Dict[str, List[Dict[str, Any]]]:
+    """The connections into a node, by port; those of one port in their ``order``."""
+    found: Dict[str, List[Dict[str, Any]]] = {}
+    for edge in sorted(workflow.edges, key=lambda item: (item.get("order", 0), item["id"])):
+        if edge["to"]["node"] == node_id:
+            found.setdefault(edge["to"]["port"], []).append(edge)
+    return found
+
+
+def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] = None) -> List[WorkflowError]:
+    """Every problem of the graph, or of ``node_ids`` and the connections into them: nodes that are not supported or
+    badly configured, unknown ports, incompatible types, missing or repeated connections and cycles. An empty list:
+    it can run."""
+    nodes = {node["id"]: node for node in workflow.nodes}
+    checked = set(nodes) if node_ids is None else set(node_ids)
+    problems: List[WorkflowError] = []
+    ports: Dict[str, Tuple[Dict[str, registry.Port], Dict[str, registry.Port]]] = {}
+    for node_id, node in nodes.items():
+        try:
+            inputs, outputs = registry.ports_of(node)
+        except WorkflowError as exc:
+            if node_id in checked:
+                problems.append(exc)
+            continue
+        ports[node_id] = ({port.name: port for port in inputs}, {port.name: port for port in outputs})
+
+    edges = [edge for edge in workflow.edges if node_ids is None or edge["to"]["node"] in checked]
+    connected: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    for edge in edges:
+        source, target = edge["from"], edge["to"]
+        missing = next((end["node"] for end in (source, target) if end["node"] not in nodes), None)
+        if missing is not None:
+            problems.append(WorkflowError("unknown_node", f"Connection '{edge['id']}': there is no node "
+                                                          f"'{missing}'", edge_id=edge["id"]))
+            continue
+        given = taken = None
+        if source["node"] in ports:
+            given = ports[source["node"]][1].get(source["port"])
+            if given is None:
+                problems.append(WorkflowError("unknown_port", f"Node '{source['node']}' has no output "
+                                                              f"'{source['port']}'", source["node"], edge["id"]))
+                continue
+        if target["node"] in ports:
+            taken = ports[target["node"]][0].get(target["port"])
+            if taken is None:
+                problems.append(WorkflowError("unknown_port", f"Node '{target['node']}' has no input "
+                                                              f"'{target['port']}'", target["node"], edge["id"]))
+                continue
+        if given and taken and given.type not in registry.PORT_TYPES[taken.type].accepts:
+            problems.append(WorkflowError("incompatible_type", f"A {given.type} cannot go into the input "
+                                                               f"'{taken.name}' of '{target['node']}', which takes "
+                                                               f"a {taken.type}", target["node"], edge["id"]))
+        already = connected.setdefault((target["node"], target["port"]), [])
+        already.append(edge)
+        if taken and not taken.variadic and len(already) == 2:
+            problems.append(WorkflowError("port_in_use", f"The input '{taken.name}' of '{target['node']}' takes "
+                                                         "one connection", target["node"], edge["id"]))
+
+    for node_id in nodes:
+        if node_id not in checked or node_id not in ports:
+            continue
+        for port in ports[node_id][0].values():
+            found = connected.get((node_id, port.name), [])
+            if port.required and len(found) < port.min:
+                needed = f"at least {port.min} connections" if port.min > 1 else "a connection"
+                problems.append(WorkflowError("missing_input", f"The input '{port.name}' of '{node_id}' needs "
+                                                               f"{needed}", node_id))
+            elif port.variadic and len({edge.get("order", 0) for edge in found}) < len(found):
+                problems.append(WorkflowError("ambiguous_order", f"Give each connection into '{port.name}' of "
+                                                                 f"'{node_id}' its own 'order'", node_id))
+
+    cycles = _cycles(_neighbours(nodes, _pairs(workflow.edges)))
+    return problems + [problem for problem in cycles if problem.node_id in checked]
+
+
+def validate_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] = None) -> None:
+    """Raise the first problem of :func:`check_graph`."""
+    problems = check_graph(workflow, node_ids)
+    if problems:
+        raise problems[0]
+
+
+def descendants(workflow: WorkflowDefinition, node_ids: Iterable[str]) -> frozenset:
+    """The nodes that depend on ``node_ids``, directly or not."""
+    neighbours = _neighbours([node["id"] for node in workflow.nodes], _pairs(workflow.edges))
+    return frozenset(_reached([node for node in node_ids if node in neighbours], neighbours))
+
+
+def plan_nodes(workflow: WorkflowDefinition, *, scope: str = "all",
+               targets: Sequence[str] = ()) -> Tuple[str, ...]:
+    """The nodes to run, each after those it depends on; ties go by id, so the order does not depend on the file.
+
+    ``scope``: ``all`` (no ``targets``); ``until`` or ``selection``: the ``targets`` and what they need;
+    ``branch``: the ``targets``, everything that depends on them and what all of that needs.
+    """
+    nodes = [node["id"] for node in workflow.nodes]
+    pairs = _pairs(workflow.edges)
+    unknown = sorted({node for pair in pairs for node in pair} - set(nodes))
+    if unknown:
+        raise WorkflowError("unknown_node", f"A connection names the node '{unknown[0]}', which does not exist")
+    if scope not in SCOPES or bool(targets) == (scope == "all"):
+        raise WorkflowError("invalid_request", f"'scope' is one of {', '.join(SCOPES)}; every one but 'all' needs "
+                                               "'targets', and 'all' takes none")
+    for target in targets:
+        if target not in nodes:
+            raise WorkflowError("unknown_node", f"There is no node '{target}'", target)
+
+    forward = _neighbours(nodes, pairs)
+    wanted = set(nodes)
+    if scope != "all":
+        wanted = set(targets)
+        if scope == "branch":
+            wanted |= _reached(targets, forward)
+        wanted |= _reached(list(wanted), _neighbours(nodes, [(target, source) for source, target in pairs]))
+
+    waiting = {node: 0 for node in wanted}
+    for source, target in pairs:
+        if source in wanted and target in wanted:
+            waiting[target] += 1
+    ready = [node for node, count in waiting.items() if not count]
+    heapq.heapify(ready)
+    order: List[str] = []
+    while ready:
+        node = heapq.heappop(ready)
+        order.append(node)
+        for target in forward[node]:
+            if target in waiting:
+                waiting[target] -= 1
+                if not waiting[target]:
+                    heapq.heappush(ready, target)
+    if len(order) < len(wanted):
+        raise _cycles(_neighbours(wanted, pairs))[0]
+    return tuple(order)
