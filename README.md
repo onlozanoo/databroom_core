@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://pypi.org/project/databroom/"><img src="https://badge.fury.io/py/databroom.svg" alt="PyPI version"></a>
-  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.8+-blue.svg" alt="Python 3.8+"></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.10+-blue.svg" alt="Python 3.10+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT License"></a>
 </p>
 
@@ -51,7 +51,7 @@
 | **Use it to** | Automate, schedule, or clean inside your own scripts | Explore a file, try steps and see their effect |
 | **Install** | `pip install databroom` | `pip install databroom-gui` (installs Core too) |
 | **Start** | `databroom clean data.csv --clean-all` | `databroom-gui` |
-| **Python** | 3.8+ | 3.10+ |
+| **Python** | 3.10+ | 3.10+ |
 
 They are developed side by side. Core works on its own and never depends on the GUI; the GUI runs every operation through
 Core's public Python API. Pipelines are shared: save the steps in the GUI and run them here with `databroom run`, or the
@@ -140,6 +140,8 @@ databroom clean survey_data.xlsx \
 ## 🚀 Quick Start
 
 ### Installation
+
+Databroom needs Python 3.10 or newer. 0.9 was the last version for Python 3.8 and 3.9: `pip` picks it there.
 
 ```bash
 # Engine, API and CLI

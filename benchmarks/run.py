@@ -38,6 +38,7 @@ HERE = Path(__file__).resolve().parent
 EXCEL_MAX_ROWS = 1_048_575  # rows of data under the header
 SIZES = [100_000, 1_000_000, 5_000_000]
 FORMATS = ["csv", "parquet", "excel"]
+EXTENSIONS = {"excel": "xlsx"}  # the other formats are their own extension
 ENGINES = ["pandas", "polars"]
 CITIES = [" Madrid", "madrid ", "MADRID", "Sevilla", " sevilla ", "Valencia", "Bilbao ", "bilbao"]
 
@@ -94,7 +95,8 @@ def memory_mb():
         current = pages * os.sysconf("SC_PAGE_SIZE") / 2**20
     except (OSError, ValueError, IndexError):
         current = peak
-    return current, peak
+    # Linux updates ru_maxrss lazily: for a moment it can trail the current value, which is part of the peak
+    return current, max(peak, current)
 
 
 def machine() -> Dict[str, Any]:
@@ -200,7 +202,7 @@ def write_excel(df, path: Path) -> None:
 def data_files(rows: int, folder: Path, formats: List[str]) -> Dict[str, Path]:
     """The files of ``rows`` rows, written once and kept."""
     folder.mkdir(parents=True, exist_ok=True)
-    paths = {fmt: folder / f"orders_{rows}.{ {'excel': 'xlsx'}.get(fmt, fmt)}" for fmt in formats}
+    paths = {fmt: folder / f"orders_{rows}.{EXTENSIONS.get(fmt, fmt)}" for fmt in formats}
     too_many = rows > EXCEL_MAX_ROWS
     missing = [fmt for fmt, path in paths.items() if not path.exists() and not (fmt == "excel" and too_many)]
     if missing:
