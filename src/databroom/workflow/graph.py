@@ -81,13 +81,18 @@ def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] 
     checked = set(nodes) if node_ids is None else set(node_ids)
     problems: List[WorkflowError] = []
     ports: Dict[str, Tuple[Dict[str, registry.Port], Dict[str, registry.Port]]] = {}
+    partial = set()  # nodes wrongly configured: their ref: inputs cannot be told
     for node_id, node in nodes.items():
         try:
             inputs, outputs = registry.ports_of(node)
         except WorkflowError as exc:
             if node_id in checked:
                 problems.append(exc)
-            continue
+            fixed = registry.fixed_ports(node)
+            if fixed is None:
+                continue
+            inputs, outputs = fixed
+            partial.add(node_id)
         ports[node_id] = ({port.name: port for port in inputs}, {port.name: port for port in outputs})
 
     edges = [edge for edge in workflow.edges if node_ids is None or edge["to"]["node"] in checked]
@@ -109,6 +114,8 @@ def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] 
         if target["node"] in ports:
             taken = ports[target["node"]][0].get(target["port"])
             if taken is None:
+                if target["node"] in partial and target["port"].startswith("ref:"):
+                    continue
                 problems.append(WorkflowError("unknown_port", f"Node '{target['node']}' has no input "
                                                               f"'{target['port']}'", target["node"], edge["id"]))
                 continue

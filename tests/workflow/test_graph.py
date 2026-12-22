@@ -191,3 +191,35 @@ def test_problems_say_which_edge():
 
 def test_the_diamond_fixture_is_plain_json():
     assert json.loads(json.dumps(diamond().document)) == diamond().document
+
+
+def found(workflow):
+    return sorted((problem.code, problem.edge_id) for problem in wf.check_graph(workflow))
+
+
+def waiting(node_id="f", name="filter_rows", kind="operation"):
+    """A node just placed: its operation is chosen, its parameters are not."""
+    return operation(node_id, name, kind)
+
+
+def test_the_connections_of_a_node_still_without_parameters_are_checked():
+    two = [source("s_a"), source("s_b"), waiting()]
+    graph = flow(two, [edge("s_a", "f", edge_id="first"), edge("s_b", "f", edge_id="second")])
+    assert found(graph) == [("invalid_config", None), ("port_in_use", "second")]
+    graph = flow(two, [edge("s_a", "f", "left", edge_id="first")])
+    assert ("unknown_port", "first") in found(graph)
+    assert found(flow(two, [edge("s_a", "f")])) == [("invalid_config", None)]
+
+
+def test_a_reference_of_a_check_without_parameters_is_not_called_unknown():
+    graph = flow([source("s_a"), source("s_b"), waiting("v", "validate", "validation")],
+                 [edge("s_a", "v"), edge("s_b", "v", "ref:b")])
+    assert found(graph) == [("invalid_config", None)]
+
+
+def test_a_source_or_output_without_a_name_still_has_its_port():
+    nameless, unnamed = source("s_a"), output("o")
+    nameless["config"], unnamed["config"] = {}, {}
+    graph = flow([nameless, source("s_b"), unnamed],
+                 [edge("s_a", "o", edge_id="first"), edge("s_b", "o", edge_id="second")])
+    assert found(graph) == [("invalid_config", None), ("invalid_config", None), ("port_in_use", "second")]
