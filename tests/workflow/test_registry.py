@@ -7,7 +7,7 @@ import pytest
 from databroom import workflow as wf
 from databroom.core import guides, registry
 from databroom.workflow import registry as nodes
-from tests.workflow.builders import codes, edge, flow, operation, output, source
+from tests.workflow.graphs import codes, edge, flow, operation, output, source
 
 
 def catalog():

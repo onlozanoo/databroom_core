@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from databroom import workflow as wf
-from tests.workflow.builders import codes, concat, diamond, edge, flow, join, operation, output, source
+from tests.workflow.graphs import codes, concat, diamond, edge, flow, join, operation, output, source
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "workflows" / "minimal.json"
 
