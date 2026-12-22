@@ -34,7 +34,7 @@ _COMMON = {"re": "re", "unicodedata": "unicodedata", "read_data": None, "missing
 RESERVED: Dict[str, Dict[str, Optional[str]]] = {
     "pandas": {**_COMMON, "np": "numpy", "pd": "pandas", "warnings": "warnings"},
     "polars": {**_COMMON, "datetime": "datetime", "pl": "polars"},
-    "broom": {"Broom": "databroom.Broom", "df": None, "df_original": None, "df_cleaned": None, "custom": None},
+    "broom": {"Broom": "databroom.Broom", "df": None, "original_shape": None, "df_cleaned": None, "custom": None},
 }
 
 

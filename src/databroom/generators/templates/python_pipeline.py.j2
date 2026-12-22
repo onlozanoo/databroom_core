@@ -20,10 +20,10 @@ from databroom import Broom
 
 # Load your dataset using Databroom
 {% if engine and engine != 'auto' %}
-# Engine: {{ engine }} (Databroom picks pandas or polars from the file size when engine="auto")
+# Engine: {{ engine }} (with engine="auto", Databroom picks polars for Excel files and from 50 MB on, pandas otherwise)
 df = Broom.from_file({{ (filename or 'your_data_file.csv') | tojson }}, engine="{{ engine }}"{{ main_read_kwargs if main_read_kwargs is defined else '' }})
 {% else %}
-# Engine is chosen automatically: pandas below 50 MB, polars above
+# Engine is chosen automatically: polars for Excel files and from 50 MB on, pandas otherwise
 df = Broom.from_file({{ (filename or 'your_data_file.csv') | tojson }}{{ main_read_kwargs if main_read_kwargs is defined else '' }})
 {% endif %}
 print(f"Loaded with {df.engine} - original shape: {df.get_df().shape}")
@@ -40,14 +40,14 @@ df.add_dataset("{{ alias }}", {{ ((source or {}).get('path') or (alias ~ '.csv')
 
 # Get the cleaned DataFrame (pandas or polars, depending on the engine)
 df_cleaned = df.get_df()
-df_original = df.pipeline.df_original
+original_shape = df.original_shape  # (rows, columns) as read, before any step
 
 # Display results
 print("Data cleaning completed!")
-print(f"Original shape: {df_original.shape}")
+print(f"Original shape: {original_shape}")
 print(f"Final shape: {df_cleaned.shape}")
-print(f"Columns removed: {df_original.shape[1] - df_cleaned.shape[1]}")
-print(f"Rows removed: {df_original.shape[0] - df_cleaned.shape[0]}")
+print(f"Columns removed: {original_shape[1] - df_cleaned.shape[1]}")
+print(f"Rows removed: {original_shape[0] - df_cleaned.shape[0]}")
 print("\nFirst 5 rows of cleaned data:")
 print(df_cleaned.head())
 
