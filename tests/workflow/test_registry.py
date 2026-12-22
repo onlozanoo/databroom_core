@@ -116,3 +116,20 @@ def test_a_new_port_type_needs_no_change_in_the_checks(monkeypatch):
     assert codes(good) == []
     wrong = flow(made, [edge("a", "p", source_port="report"), edge("a", "o", source_port="report")])
     assert codes(wrong) == [("incompatible_type", "o")]
+
+
+@pytest.mark.parametrize("other", [5, ["a", "b"], "not an alias"])
+def test_a_referential_check_needs_a_dataset_name(other):
+    node = operation("v", "validate", "validation",
+                     checks=[{"type": "referential", "columns": ["client"], "other": other}])
+    assert ("invalid_config", "v") in codes(flow([node], []))
+
+
+def test_positional_parameters_give_the_same_ports():
+    checks = [{"type": "referential", "columns": ["client"], "other": "clients"}]
+    node = {"id": "v", "kind": "validation", "config": {"operation": "validate", "args": [checks]}}
+    assert names(wf.node_ports(node)["inputs"]) == ["input", "ref:clients"]
+    step = {"function": "validate", "args": [checks]}
+    node = {"id": "p", "kind": "subpipeline",
+            "config": {"pipeline": {"format": "databroom-pipeline", "version": 2, "steps": [step]}}}
+    assert names(wf.node_ports(node)["inputs"]) == ["input", "ref:clients"]

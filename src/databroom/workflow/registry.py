@@ -116,8 +116,8 @@ def operation_inputs(spec: registry.OperationSpec) -> List[Port]:
     return [Port("left"), Port("right", required=datasets[0].required)]
 
 
-def _check_values(node: Dict[str, Any], spec: registry.OperationSpec, args: list, kwargs: dict) -> None:
-    """The parameters, as far as they can be checked without data."""
+def _check_values(node: Dict[str, Any], spec: registry.OperationSpec, args: list, kwargs: dict) -> Dict[str, Any]:
+    """Check the parameters as far as it can be done without data, and give them by name."""
     bound = spec.bind(args, kwargs)
     for param in spec.params:
         if param.kind in ("dataset", "datasets"):
@@ -131,6 +131,20 @@ def _check_values(node: Dict[str, Any], spec: registry.OperationSpec, args: list
                 raise _wrong(node, f"'{spec.name}' needs '{param.name}'")
         elif not spec.legacy:  # the original operations take their parameters untouched
             registry._normalize_value(spec.name, param, bound[param.name], None, None)
+    return bound
+
+
+def _references(node: Dict[str, Any], spec: registry.OperationSpec, params: Dict[str, Any]) -> List[str]:
+    """The datasets named inside the parameters (referential checks)."""
+    if spec.dataset_refs is None:
+        return []
+    try:
+        found = spec.dataset_refs(params)
+    except TypeError:  # values that cannot even be compared
+        found = [None]
+    if not all(registry.valid_alias(alias) for alias in found):
+        raise _wrong(node, "a referential check needs the name of a dataset in 'other' (letters, digits and '_')")
+    return found
 
 
 def _operation_ports(kind: str):
@@ -144,8 +158,7 @@ def _operation_ports(kind: str):
         if not isinstance(args, list) or not isinstance(kwargs, dict):
             raise _wrong(node, "'args' must be a list and 'kwargs' an object")
         try:
-            _check_values(node, spec, args, kwargs)
-            references = spec.dataset_refs(kwargs) if spec.dataset_refs is not None else []
+            references = _references(node, spec, _check_values(node, spec, args, kwargs))
         except registry.OperationError as exc:
             raise _wrong(node, str(exc)) from exc
         return operation_inputs(spec) + [Port(f"ref:{alias}") for alias in references], [RESULT]
