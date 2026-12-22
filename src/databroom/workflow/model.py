@@ -46,6 +46,8 @@ class WorkflowError(ValueError):
     ``duplicate_id``, ``incompatible_type``, ``cycle``, …); ``node_id`` and ``edge_id`` which node and connection,
     when it is about one."""
 
+    published: Dict[str, str] = {}  # the files a ``partial_publish`` did write
+
     def __init__(self, code: str, message: str, node_id: Optional[str] = None, edge_id: Optional[str] = None):
         super().__init__(message)
         self.code = code

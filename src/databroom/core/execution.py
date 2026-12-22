@@ -84,6 +84,15 @@ def _on_sample(broom: Broom, index: int, step: Mapping[str, Any]) -> Optional[Ma
     return None if params is None else {"function": function, "args": [], "kwargs": params}
 
 
+def _apply_at(broom: Broom, steps: Sequence[Mapping[str, Any]], index: int, sampled: bool) -> None:
+    """Run ``steps[index]``, when it is enabled. ``sampled``: ``broom`` holds only the first rows of the data."""
+    if _is_disabled(steps[index]):
+        return
+    step = _on_sample(broom, index, steps[index]) if sampled else steps[index]
+    if step is not None:
+        _run_one(broom, index, step)
+
+
 def register_datasets(broom: Broom, datasets: Optional[Mapping[str, Any]]) -> Broom:
     """
     Register named datasets on ``broom`` for the steps that reference them

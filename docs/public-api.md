@@ -29,7 +29,7 @@ and parameters, CLI options and expression functions.
 | Write the code of the steps | `databroom.CodeGenerator`: `load_history(broom.get_history())`, then `export_code(...)` |
 | Read the data files of a folder | `databroom.core.folders`: `scan_folder(...)` lists them, `read_folder(...)` reads them, one `Broom` per file |
 | Run saved steps again | `Broom.run_pipeline(...)` or `databroom run` |
-| Read and write graphs of operations over several datasets | `databroom.workflow` ([workflows.md](workflows.md)) |
+| Read, write and run graphs of operations over several datasets | `databroom.workflow`, `databroom workflow run` ([workflows.md](workflows.md)) |
 | Build an interface on top of Core | `databroom.core.execution`, `history`, `snapshots`, `file_io`, `folders`, `engine`, `cells`, `registry`, `guides`, `i18n` (what Databroom GUI uses) |
 | Your own operations | `databroom.core.custom`, `databroom.core.macros` and the types in `databroom.custom` ([custom-operations.md](custom-operations.md)) |
 
@@ -467,5 +467,18 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - `describe_nodes()`: The node kinds. Those that run an operation list their ``operations`` (parameters and texts are in the operation registry); the others give their ports.
 - `node_ports(node)`: ``{"inputs": [...], "outputs": [...]}`` of a configured node: some ports depend on its ``config``.
 - `port_types()`: The port types and, for each one, the types that can be connected to it.
+- `RUN_MODES` = `('full', 'preview')`
+- `run_workflow(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, cache=None, cancel=None, base_dir=None)`: Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
+- class `RunResult(run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files)`: One run: ``nodes`` in the order they were planned, ``outputs`` (node id -> name) the results that can be published and ``source_files`` what was read. ``digest`` is :func:`semantic_digest` of what ran.
+  - `RunResult.data(node_id, offset=0, limit=None)`: A copy of the rows a node gave, or of ``limit`` of them from ``offset``.
+  - `RunResult.to_dict()`: The run as JSON data, without the tables.
+- class `NodeRun(node_id, status, rows=None, columns=None, sample=False, cached=False, engine=None, seconds=0.0, code=None, message=None, error=None)`: What happened to one node. ``sample``: its rows come from only the first rows of a source.
+  - `NodeRun.to_dict()`
+- `publish_outputs(result, targets, *, overwrite=False, protected_paths=(), cancel=None)`: Write outputs of a successful full run. ``targets``: output node id (or unique output name) -> file, whose extension gives the format. Returns the keys given and what was written.
+- `semantic_digest(workflow)`: Identity of what a workflow computes: its nodes, connections and parameters. Names, positions, notes, groups and export preferences are not part of it.
+- class `MemoryCache(max_bytes=536870912)`: Results of nodes, up to ``max_bytes`` of tables; the least recently used go first. Pass the same one to several runs: a node whose inputs and configuration did not change is not computed again.
+  - `MemoryCache.size_bytes` (property): Memory of the tables it holds (tables that share columns are counted each time).
+  - `MemoryCache.clear()`
+- `DEFAULT_CACHE_BYTES` = `536870912`
 
 <!-- reference:end -->

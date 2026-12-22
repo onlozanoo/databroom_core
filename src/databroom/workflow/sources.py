@@ -1,0 +1,176 @@
+"""Where the data of each source node comes from, and how it is read.
+
+A source is a table given in memory, a file, or a *definition*::
+
+    {"path": "loans.csv", "file_type": "csv", "read_options": {}, "sha256": "…",
+     "steps": [...], "datasets": {"clients": {"path": "clients.csv"}}}
+
+``steps`` is the history the file goes through (pipeline steps) and ``datasets`` the other files those steps read. It
+is given to the run (``inputs``) or written in the node (``config.definition``).
+"""
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from databroom.core import engine as eng
+from databroom.core import registry
+from databroom.core.broom import Broom
+from databroom.core.execution import _apply_at, register_datasets
+from databroom.core.snapshots import SnapshotInfo, file_sha256, verify_snapshot
+from databroom.workflow.cache import digest
+from databroom.workflow.model import WorkflowDefinition, WorkflowError
+
+_KEYS = {"path", "file_type", "read_options", "sha256", "steps", "datasets"}
+
+
+class RunCancelled(Exception):
+    """The run was given up in the middle of a node."""
+
+
+@dataclass
+class Source:
+    node_id: str
+    data: Any = None                       # a table given in memory
+    path: Optional[str] = None
+    file_type: Optional[str] = None
+    read_options: Dict[str, Any] = field(default_factory=dict)
+    sha256: Optional[str] = None
+    steps: List[Dict[str, Any]] = field(default_factory=list)
+    datasets: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
+    @property
+    def files(self) -> List[str]:
+        """Every file it reads."""
+        own = [] if self.path is None else [self.path]
+        return own + [value["path"] for value in self.datasets.values()]
+
+
+def _options(given: Any) -> Dict[str, Any]:
+    options = dict(given or {})
+    options.pop("trust_pickle", None)  # never granted by data
+    return options
+
+
+def _located(node_id: str, path: Any, base: Optional[Path]) -> str:
+    target = Path(path)
+    if base is not None and not target.is_absolute():
+        target = base / target
+    if not target.is_file():
+        raise WorkflowError("unresolved_source", f"Node '{node_id}': the file '{target}' was not found", node_id)
+    return str(target.resolve())
+
+
+def _source(node_id: str, value: Any, base: Optional[Path], code: str) -> Source:
+    """``value`` (see the module) as a :class:`Source`; ``code``: the error when it is none of those."""
+    if eng.is_dataframe(value):
+        return Source(node_id, data=value)
+    if isinstance(value, SnapshotInfo):
+        value = value.source()
+    if isinstance(value, (str, os.PathLike)):
+        value = {"path": value}
+    wrong = WorkflowError(code, f"Node '{node_id}': give a table, a file or {{'path', 'file_type'?, "
+                                "'read_options'?, 'sha256'?, 'steps'?, 'datasets'?}", node_id)
+    if not isinstance(value, Mapping) or not set(value) <= _KEYS or not isinstance(value.get("path"),
+                                                                                   (str, os.PathLike)):
+        raise wrong
+    steps, datasets = value.get("steps") or [], value.get("datasets") or {}
+    if not isinstance(steps, (list, tuple)) or not isinstance(datasets, Mapping):
+        raise wrong
+    found = {}
+    for alias, other in datasets.items():
+        if isinstance(other, SnapshotInfo):
+            other = other.source()
+        if isinstance(other, (str, os.PathLike)):
+            other = {"path": other}
+        if not isinstance(other, Mapping) or not isinstance(other.get("path"), (str, os.PathLike)):
+            raise wrong
+        found[alias] = {**other, "path": _located(node_id, other["path"], base),
+                        "read_options": _options(other.get("read_options"))}
+    return Source(node_id, path=_located(node_id, value["path"], base), file_type=value.get("file_type"),
+                  read_options=_options(value.get("read_options")), sha256=value.get("sha256"), steps=list(steps),
+                  datasets=found)
+
+
+def resolve_sources(workflow: WorkflowDefinition, plan: Sequence[str], inputs: Optional[Mapping[str, Any]],
+                    base_dir: Any = None) -> Dict[str, Source]:
+    """The source of every source node in ``plan``, before anything runs.
+
+    ``inputs`` are looked up by node id and then by the name in ``config.source``; a name no source node has is
+    refused. Without one, ``config.definition`` is used, its relative paths counted from ``base_dir``.
+    """
+    inputs = dict(inputs or {})
+    sources = [node for node in workflow.nodes if node["kind"] == "source"]
+    known = {node["id"] for node in sources} | {node["config"].get("source") for node in sources}
+    unknown = sorted(str(key) for key in set(inputs) - known)
+    if unknown:
+        raise WorkflowError("invalid_request", f"There is no source '{unknown[0]}' in the workflow")
+    base = None if base_dir is None else Path(base_dir)
+    found = {}
+    for node in sources:
+        node_id, config = node["id"], node["config"]
+        if node_id not in plan:
+            continue
+        key = next((key for key in (node_id, config["source"]) if key in inputs), None)
+        if key is not None:
+            source = _source(node_id, inputs[key], None, "invalid_request")
+        elif config.get("definition") is not None:
+            source = _source(node_id, config["definition"], base, "invalid_config")
+        else:
+            raise WorkflowError("unresolved_source", f"Node '{node_id}': give the input '{config['source']}'",
+                                node_id)
+        if config.get("state") == "original":
+            source.steps = []
+        found[node_id] = source
+    return found
+
+
+def _runs_own_code(steps: Sequence[Any]) -> bool:
+    """Whether a history runs functions or macros of the user (the internal operations of the registry)."""
+    for step in steps:
+        name = step.get("function") if isinstance(step, Mapping) else None
+        if isinstance(name, str) and registry.exists(name) and registry.get(name).internal:
+            return True
+    return False
+
+
+def source_key(source: Source, engine: str, sample_rows: Optional[int]) -> Optional[str]:
+    """What identifies the data of a source, or ``None`` when nothing does: a table in memory, or a history with the
+    user's own code, which may give something else each time and has to be allowed each time."""
+    if source.data is not None or _runs_own_code(source.steps):
+        return None
+    others = {alias: {**value, "path": Path(value["path"]).suffix, "content": file_sha256(value["path"])}
+              for alias, value in source.datasets.items()}
+    return digest({"content": file_sha256(source.path), "extension": Path(source.path).suffix,
+                   "file_type": source.file_type, "read_options": source.read_options, "steps": source.steps,
+                   "datasets": others, "engine": engine, "sample_rows": sample_rows})
+
+
+def load_source(source: Source, engine: str, sample_rows: Optional[int],
+                cancel: Optional[Callable[[], bool]] = None) -> Tuple[Any, bool]:
+    """``(table, is a sample)``. ``sample_rows``: read only the first rows and run the history on them (a preview);
+    ``None``: all of them."""
+    wanted = None if sample_rows is None else sample_rows + 1  # one more tells whether there are others
+    if source.data is not None:
+        data = source.data if engine == eng.AUTO else eng.convert(source.data, engine)
+        data = eng.copy_df(data if wanted is None else eng.head(data, wanted))
+    else:
+        if source.sha256:
+            verify_snapshot(source.path, source.sha256)
+        options = dict(source.read_options)
+        if wanted is not None:
+            options["nrows"] = wanted
+        data = Broom.from_file(source.path, source.file_type, engine=engine, **options).get_df()
+    sample = sample_rows is not None and eng.shape(data)[0] > sample_rows
+    if sample:
+        data = eng.head(data, sample_rows)
+    if not source.steps:
+        return data, sample
+    broom = Broom(data)
+    register_datasets(broom, source.datasets)
+    for index in range(len(source.steps)):
+        if cancel is not None and cancel():
+            raise RunCancelled
+        _apply_at(broom, source.steps, index, sample)
+    return broom.get_df(), sample

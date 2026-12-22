@@ -109,6 +109,17 @@
    "-v",
    "<input_file>",
    "<pipeline_file>"
+  ],
+  "workflow run": [
+   "--engine",
+   "--input",
+   "--output",
+   "--overwrite",
+   "--scope",
+   "--target",
+   "-i",
+   "-o",
+   "<workflow_file>"
   ]
  },
  "expression_functions": [
@@ -2454,6 +2465,11 @@
     "type": "tuple",
     "value": "('auto',)"
    },
+   "DEFAULT_CACHE_BYTES": {
+    "kind": "constant",
+    "type": "int",
+    "value": "536870912"
+   },
    "ENGINES": {
     "kind": "constant",
     "type": "tuple",
@@ -2479,10 +2495,100 @@
     "type": "int",
     "value": "1"
    },
+   "MemoryCache": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, max_bytes=536870912)"
+     },
+     "clear": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "size_bytes": {
+      "kind": "property"
+     }
+    }
+   },
+   "NodeRun": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, cached=False, engine=None, seconds=0.0, code=None, message=None, error=None)"
+     },
+     "cached": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "code": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "columns": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "engine": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "error": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "message": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "rows": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "sample": {
+      "kind": "attribute",
+      "value": "False"
+     },
+     "seconds": {
+      "kind": "attribute",
+      "value": "0.0"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
    "PARAMETER_TYPES": {
     "kind": "constant",
     "type": "tuple",
     "value": "('float', 'integer', 'string', 'bool', 'date')"
+   },
+   "RUN_MODES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('full', 'preview')"
+   },
+   "RunResult": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files)"
+     },
+     "data": {
+      "kind": "method",
+      "signature": "(self, node_id, offset=0, limit=None)"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
    },
    "SCOPES": {
     "kind": "constant",
@@ -2528,6 +2634,10 @@
      "__init__": {
       "kind": "method",
       "signature": "(self, code, message, node_id=None, edge_id=None)"
+     },
+     "published": {
+      "kind": "attribute",
+      "value": "{}"
      }
     }
    },
@@ -2571,9 +2681,21 @@
     "kind": "function",
     "signature": "()"
    },
+   "publish_outputs": {
+    "kind": "function",
+    "signature": "(result, targets, *, overwrite=False, protected_paths=(), cancel=None)"
+   },
+   "run_workflow": {
+    "kind": "function",
+    "signature": "(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, cache=None, cancel=None, base_dir=None)"
+   },
    "save_workflow": {
     "kind": "function",
     "signature": "(workflow, path)"
+   },
+   "semantic_digest": {
+    "kind": "function",
+    "signature": "(workflow)"
    },
    "validate_graph": {
     "kind": "function",
