@@ -1,0 +1,263 @@
+"""What the nodes of a workflow are: their ports, the types of the ports and what each one accepts.
+
+The operations come from the operation registry (:mod:`databroom.core.registry`), which already says what parameters
+they take and which of them name other datasets: nothing is described twice. A node kind only says which ports a node
+has and whether its ``config`` is right; :mod:`databroom.workflow.graph` checks connections from that, so a new node
+kind or port type needs no change there.
+"""
+
+from dataclasses import asdict, dataclass
+from typing import Any, Callable, Dict, List, Sequence, Tuple
+
+from databroom.core import guides, pipeline_io, registry
+from databroom.workflow.model import PARAMETER_TYPES, WorkflowError
+
+ENGINES = ("pandas", "polars")
+# The operation registry's kind of each node kind that runs one operation
+OPERATION_KINDS = {"operation": registry.TRANSFORM, "combine": registry.INTEGRATION,
+                   "validation": registry.VALIDATION}
+
+
+@dataclass(frozen=True)
+class PortType:
+    """A kind of value that goes through a connection. ``accepts``: the types that can be connected to it."""
+
+    name: str
+    accepts: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Port:
+    """A connection point of a node. A ``variadic`` one takes several connections, at least ``min``, in the order
+    of their ``order``; any other takes one."""
+
+    name: str
+    type: str = "dataset"
+    required: bool = True
+    variadic: bool = False
+    min: int = 1
+
+
+@dataclass(frozen=True)
+class NodeType:
+    """A node kind. ``ports(node)`` gives its ``(inputs, outputs)``, and raises ``WorkflowError`` when the node's
+    ``config`` is wrong, since its ports cannot be told then."""
+
+    kind: str
+    ports: Callable[[Dict[str, Any]], Tuple[List[Port], List[Port]]]
+    effects: Tuple[str, ...] = ()
+
+
+PORT_TYPES: Dict[str, PortType] = {}
+NODE_TYPES: Dict[str, NodeType] = {}
+
+
+def register_port_type(name: str, accepts: Sequence[str] = ()) -> None:
+    PORT_TYPES[name] = PortType(name, (name, *accepts))
+
+
+def register_node_type(node_type: NodeType) -> None:
+    NODE_TYPES[node_type.kind] = node_type
+
+
+def ports_of(node: Dict[str, Any]) -> Tuple[List[Port], List[Port]]:
+    """``(inputs, outputs)`` of a node (``unsupported_node``, ``unknown_operation``, ``invalid_config``...)."""
+    node_type = NODE_TYPES.get(node["kind"])
+    if node_type is None:
+        raise WorkflowError("unsupported_node", f"Node '{node['id']}': '{node['kind']}' nodes are not supported",
+                            node["id"])
+    if node.get("bindings"):
+        raise WorkflowError("unsupported_capability", f"Node '{node['id']}': parameters bound to other values are "
+                                                      "not supported yet", node["id"])
+    return node_type.ports(node)
+
+
+# ---------------------------------------------------------------------------
+# Node kinds
+# ---------------------------------------------------------------------------
+
+RESULT = Port("result")
+
+
+def _wrong(node: Dict[str, Any], message: str, code: str = "invalid_config") -> WorkflowError:
+    return WorkflowError(code, f"Node '{node['id']}': {message}", node["id"])
+
+
+def _named(node: Dict[str, Any], key: str) -> str:
+    value = node["config"].get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise _wrong(node, f"'{key}' must be a non-empty string")
+    return value
+
+
+def _source_ports(node):
+    _named(node, "source")
+    return [], [Port("dataset")]
+
+
+def _output_ports(node):
+    _named(node, "name")
+    return [Port("input")], []
+
+
+def _spec(node: Dict[str, Any], name: str) -> registry.OperationSpec:
+    if not registry.exists(name) or registry.get(name).internal:
+        raise _wrong(node, f"there is no operation '{name}'", "unknown_operation")
+    return registry.get(name)
+
+
+def operation_inputs(spec: registry.OperationSpec) -> List[Port]:
+    """One port per table the operation works on: the datasets it names come from connections."""
+    datasets = spec.dataset_params()
+    if not datasets:
+        return [Port("input")]
+    if any(param.kind == "datasets" for param in datasets):  # the current table and the others, in order
+        return [Port("inputs", variadic=True, min=2)]
+    return [Port("left"), Port("right", required=datasets[0].required)]
+
+
+def _check_values(node: Dict[str, Any], spec: registry.OperationSpec, args: list, kwargs: dict) -> Dict[str, Any]:
+    """Check the parameters as far as it can be done without data, and give them by name."""
+    bound = spec.bind(args, kwargs)
+    for param in spec.params:
+        if param.kind in ("dataset", "datasets"):
+            if param.name in bound:
+                raise _wrong(node, f"'{param.name}' comes from a connection, not from the configuration")
+        elif param.name == "output" and spec.supports_output:
+            if param.name in bound:
+                raise _wrong(node, "'output' is not used here: the result of the node is its 'result' port")
+        elif param.name not in bound:
+            if param.required:
+                raise _wrong(node, f"'{spec.name}' needs '{param.name}'")
+        elif not spec.legacy:  # the original operations take their parameters untouched
+            registry._normalize_value(spec.name, param, bound[param.name], None, None)
+    return bound
+
+
+def _references(node: Dict[str, Any], spec: registry.OperationSpec, params: Dict[str, Any]) -> List[str]:
+    """The datasets named inside the parameters (referential checks)."""
+    if spec.dataset_refs is None:
+        return []
+    try:
+        found = spec.dataset_refs(params)
+    except TypeError:  # values that cannot even be compared
+        found = [None]
+    if not all(registry.valid_alias(alias) for alias in found):
+        raise _wrong(node, "a referential check needs the name of a dataset in 'other' (letters, digits and '_')")
+    return found
+
+
+def _operation_ports(kind: str):
+    def ports(node):
+        config = node["config"]
+        spec = _spec(node, _named(node, "operation"))
+        if spec.kind != OPERATION_KINDS[kind]:
+            right = next(other for other, expected in OPERATION_KINDS.items() if expected == spec.kind)
+            raise _wrong(node, f"'{spec.name}' goes in a '{right}' node, not in a '{kind}' one")
+        args, kwargs = config.get("args", []), config.get("kwargs", {})
+        if not isinstance(args, list) or not isinstance(kwargs, dict):
+            raise _wrong(node, "'args' must be a list and 'kwargs' an object")
+        try:
+            references = _references(node, spec, _check_values(node, spec, args, kwargs))
+        except registry.OperationError as exc:
+            raise _wrong(node, str(exc)) from exc
+        return operation_inputs(spec) + [Port(f"ref:{alias}") for alias in references], [RESULT]
+
+    return ports
+
+
+def _external_datasets(node: Dict[str, Any], document: Dict[str, Any]) -> List[str]:
+    """The datasets the steps of a pipeline read that neither an earlier step makes nor a pinned file holds."""
+    made = {alias for alias, source in document["datasets"].items()
+            if isinstance(source, dict) and source.get("sha256")}
+    needed: Dict[str, None] = {}
+    for step in document["steps"]:
+        name = step["function"]
+        if not registry.exists(name):
+            raise _wrong(node, f"there is no operation '{name}'", "unknown_operation")
+        spec = registry.get(name)
+        try:
+            params = spec.bind(step["args"], step["kwargs"])
+        except registry.OperationError as exc:
+            raise _wrong(node, str(exc)) from exc
+        needed.update(dict.fromkeys(alias for alias in guides.datasets_used(name, params) if alias not in made))
+        if spec.supports_output and params.get("output"):
+            made.add(params["output"])
+    return list(needed)
+
+
+def _subpipeline_ports(node):
+    try:
+        document = pipeline_io.migrate(node["config"].get("pipeline"))
+    except pipeline_io.PipelineFormatError as exc:
+        raise _wrong(node, str(exc)) from exc
+    if not document["steps"]:
+        raise _wrong(node, "the pipeline has no steps")
+    return [Port("input")] + [Port(f"ref:{alias}") for alias in _external_datasets(node, document)], [RESULT]
+
+
+for _name in ("dataset", *PARAMETER_TYPES):
+    # a whole number is a valid decimal one; nothing else is converted
+    register_port_type(_name, ("integer",) if _name == "float" else ())
+
+register_node_type(NodeType("source", _source_ports, ("reads_file",)))
+for _kind in OPERATION_KINDS:
+    register_node_type(NodeType(_kind, _operation_ports(_kind)))
+register_node_type(NodeType("subpipeline", _subpipeline_ports))
+register_node_type(NodeType("output", _output_ports, ("writes_file",)))
+
+
+# ---------------------------------------------------------------------------
+# The catalog, for interfaces
+# ---------------------------------------------------------------------------
+
+def node_ports(node: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
+    """``{"inputs": [...], "outputs": [...]}`` of a configured node: some ports depend on its ``config``."""
+    inputs, outputs = ports_of(node)
+    return {"inputs": [asdict(port) for port in inputs], "outputs": [asdict(port) for port in outputs]}
+
+
+def port_types() -> List[Dict[str, Any]]:
+    """The port types and, for each one, the types that can be connected to it."""
+    return [{"name": item.name, "accepts": list(item.accepts)} for item in PORT_TYPES.values()]
+
+
+def _translations(spec: registry.OperationSpec) -> List[str]:
+    """The languages that have a translation of the operation. Some parameter values may still have none."""
+    from databroom.generators.base import LANGUAGE_LABELS
+    from databroom.generators.emitters import get_emitter, lower, steps_from_history
+
+    # presets and composite operations are translated as the operations they expand to
+    steps = lower(steps_from_history([{"function": spec.name, "kwargs": dict(spec.example or {})}]))
+    found = []
+    for language in LANGUAGE_LABELS:
+        emitter = get_emitter(language).emitter if language != "broom" else None
+        if emitter is None or all(emitter.supports(step.function) and step.function not in emitter.refused
+                                  for step in steps):
+            found.append(language)
+    return found
+
+
+def _operation_entry(spec: registry.OperationSpec) -> Dict[str, Any]:
+    return {"name": spec.name, "inputs": [asdict(port) for port in operation_inputs(spec)],
+            "outputs": [asdict(RESULT)], "engines": list(ENGINES), "deterministic": True, "effects": [],
+            "translations": _translations(spec)}
+
+
+def describe_nodes() -> List[Dict[str, Any]]:
+    """The node kinds. Those that run an operation list their ``operations`` (parameters and texts are in the
+    operation registry); the others give their ports."""
+    found = []
+    for node_type in NODE_TYPES.values():
+        item: Dict[str, Any] = {"kind": node_type.kind, "effects": list(node_type.effects)}
+        kind = OPERATION_KINDS.get(node_type.kind)
+        if kind is not None:
+            item["operations"] = [_operation_entry(spec) for spec in registry.all_operations() if spec.kind == kind]
+        elif node_type.kind == "source":
+            item.update(inputs=[], outputs=[asdict(Port("dataset"))])
+        elif node_type.kind == "output":
+            item.update(inputs=[asdict(Port("input"))], outputs=[])
+        elif node_type.kind == "subpipeline":
+            item.update(inputs=[asdict(Port("input"))], outputs=[asdict(RESULT)])
+        found.append(item)
+    return found

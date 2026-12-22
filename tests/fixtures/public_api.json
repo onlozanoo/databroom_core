@@ -2484,6 +2484,11 @@
     "type": "tuple",
     "value": "('float', 'integer', 'string', 'bool', 'date')"
    },
+   "SCOPES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('all', 'until', 'selection', 'branch')"
+   },
    "WorkflowDefinition": {
     "bases": [],
     "kind": "class",
@@ -2522,9 +2527,25 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, code, message, node_id=None)"
+      "signature": "(self, code, message, node_id=None, edge_id=None)"
      }
     }
+   },
+   "check_graph": {
+    "kind": "function",
+    "signature": "(workflow, node_ids=None)"
+   },
+   "descendants": {
+    "kind": "function",
+    "signature": "(workflow, node_ids)"
+   },
+   "describe_nodes": {
+    "kind": "function",
+    "signature": "()"
+   },
+   "input_edges": {
+    "kind": "function",
+    "signature": "(workflow, node_id)"
    },
    "load_workflow": {
     "kind": "function",
@@ -2534,13 +2555,29 @@
     "kind": "function",
     "signature": "(name)"
    },
+   "node_ports": {
+    "kind": "function",
+    "signature": "(node)"
+   },
    "parse_workflow": {
     "kind": "function",
     "signature": "(document)"
    },
+   "plan_nodes": {
+    "kind": "function",
+    "signature": "(workflow, *, scope='all', targets=())"
+   },
+   "port_types": {
+    "kind": "function",
+    "signature": "()"
+   },
    "save_workflow": {
     "kind": "function",
     "signature": "(workflow, path)"
+   },
+   "validate_graph": {
+    "kind": "function",
+    "signature": "(workflow, node_ids=None)"
    },
    "workflow_schema": {
     "kind": "function",

@@ -573,6 +573,9 @@ def _sort(step, state):
     return Piece([sql], columns, dtypes)
 
 
+emitter.refused.add("edit_cells")
+
+
 @emitter.handles("edit_cells")
 def _edit_cells(step, state):
     raise Unsupported("edit_cells changes cells by row position; T-SQL tables have no stable row order to target")

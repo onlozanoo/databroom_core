@@ -43,13 +43,15 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 class WorkflowError(ValueError):
     """A workflow cannot be read, checked or run. ``code`` says why (``invalid_format``, ``unsupported_version``,
-    ``duplicate_id``, ``incompatible_type``, …) and ``node_id`` which node, when it is about one."""
+    ``duplicate_id``, ``incompatible_type``, ``cycle``, …); ``node_id`` and ``edge_id`` which node and connection,
+    when it is about one."""
 
-    def __init__(self, code: str, message: str, node_id: Optional[str] = None):
+    def __init__(self, code: str, message: str, node_id: Optional[str] = None, edge_id: Optional[str] = None):
         super().__init__(message)
         self.code = code
         self.message = message
         self.node_id = node_id
+        self.edge_id = edge_id
 
 
 class WorkflowDefinition:
