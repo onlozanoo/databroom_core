@@ -98,6 +98,8 @@ workflow.descendants(flow, ["n_filter"])  # what depends on a node
 ```
 
 - A file can be saved while its graph still has problems; it cannot run.
+- The connections of a node whose `config` is still wrong (an operation without its parameters) are checked too,
+  on the ports its operation has whatever they are.
 - `plan_nodes` scopes: `all`; `until` and `selection` (the targets and what they need); `branch` (the targets,
   everything that depends on them and what all of that needs). The order is topological and ties go by node id, so it
   does not depend on how the file lists the nodes.

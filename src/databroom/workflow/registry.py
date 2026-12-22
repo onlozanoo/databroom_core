@@ -7,7 +7,7 @@ kind or port type needs no change there.
 """
 
 from dataclasses import asdict, dataclass
-from typing import Any, Callable, Dict, List, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from databroom.core import guides, pipeline_io, registry
 from databroom.workflow.model import PARAMETER_TYPES, WorkflowError
@@ -70,6 +70,23 @@ def ports_of(node: Dict[str, Any]) -> Tuple[List[Port], List[Port]]:
         raise WorkflowError("unsupported_capability", f"Node '{node['id']}': parameters bound to other values are "
                                                       "not supported yet", node["id"])
     return node_type.ports(node)
+
+
+def fixed_ports(node: Dict[str, Any]) -> Optional[Tuple[List[Port], List[Port]]]:
+    """The ports a node has however it is configured, for one whose ``config`` is wrong (one just placed, without
+    its parameters), so that its connections can still be checked. ``None`` when nothing tells them. The ``ref:``
+    inputs of a referential check are not among them: they are named by its parameters."""
+    kind, config = node["kind"], node["config"]
+    if kind == "source":
+        return [], [Port("dataset")]
+    if kind == "output":
+        return [Port("input")], []
+    name = config.get("operation")
+    if kind in OPERATION_KINDS and isinstance(name, str) and registry.exists(name):
+        spec = registry.get(name)
+        if not spec.internal and spec.kind == OPERATION_KINDS[kind]:
+            return operation_inputs(spec), [RESULT]
+    return None
 
 
 # ---------------------------------------------------------------------------
