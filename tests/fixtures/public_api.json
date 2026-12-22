@@ -2447,6 +2447,105 @@
     "kind": "function",
     "signature": "(text, lang='en', **kwargs)"
    }
+  },
+  "databroom.workflow": {
+   "CACHE_POLICIES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('auto',)"
+   },
+   "ENGINES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('inherit', 'auto', 'pandas', 'polars')"
+   },
+   "ERROR_POLICIES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('fail_fast',)"
+   },
+   "EXECUTION_MODES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('manual', 'hybrid', 'reactive')"
+   },
+   "FORMAT_NAME": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'databroom-workflow'"
+   },
+   "FORMAT_VERSION": {
+    "kind": "constant",
+    "type": "int",
+    "value": "1"
+   },
+   "PARAMETER_TYPES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('float', 'integer', 'string', 'bool', 'date')"
+   },
+   "WorkflowDefinition": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, document)"
+     },
+     "document": {
+      "kind": "property"
+     },
+     "edges": {
+      "kind": "property"
+     },
+     "id": {
+      "kind": "property"
+     },
+     "name": {
+      "kind": "property"
+     },
+     "nodes": {
+      "kind": "property"
+     },
+     "parameters": {
+      "kind": "property"
+     }
+    }
+   },
+   "WorkflowError": {
+    "bases": [
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, code, message, node_id=None)"
+     }
+    }
+   },
+   "load_workflow": {
+    "kind": "function",
+    "signature": "(path)"
+   },
+   "new_workflow": {
+    "kind": "function",
+    "signature": "(name)"
+   },
+   "parse_workflow": {
+    "kind": "function",
+    "signature": "(document)"
+   },
+   "save_workflow": {
+    "kind": "function",
+    "signature": "(workflow, path)"
+   },
+   "workflow_schema": {
+    "kind": "function",
+    "signature": "()"
+   }
   }
  },
  "operation_aliases": {},

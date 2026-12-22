@@ -12,6 +12,7 @@ Besides the Python names, these are public too, with the same promise:
 
 - the **operations**: their ids, parameters and results ([operations.md](operations.md));
 - the **pipeline file** (format v2) and the migration of older files ([pipelines.md](pipelines.md));
+- the **workflow file** (format v1), the graph of operations over several datasets ([workflows.md](workflows.md));
 - the **command line**: `databroom` with its commands and options (`databroom --help`);
 - the **expression language** of `derive`, `filter_rows` and the other operations that take expressions, with its
   functions ([operations.md](operations.md#expression-language));
@@ -28,6 +29,7 @@ and parameters, CLI options and expression functions.
 | Write the code of the steps | `databroom.CodeGenerator`: `load_history(broom.get_history())`, then `export_code(...)` |
 | Read the data files of a folder | `databroom.core.folders`: `scan_folder(...)` lists them, `read_folder(...)` reads them, one `Broom` per file |
 | Run saved steps again | `Broom.run_pipeline(...)` or `databroom run` |
+| Read and write graphs of operations over several datasets | `databroom.workflow` ([workflows.md](workflows.md)) |
 | Build an interface on top of Core | `databroom.core.execution`, `history`, `snapshots`, `file_io`, `folders`, `engine`, `cells`, `registry`, `guides`, `i18n` (what Databroom GUI uses) |
 | Your own operations | `databroom.core.custom`, `databroom.core.macros` and the types in `databroom.custom` ([custom-operations.md](custom-operations.md)) |
 
@@ -41,6 +43,7 @@ Every error of Databroom is a `ValueError`, so `except ValueError` catches them 
 | `DefinitionError`, `CodeNotAllowedError`, `CustomFunctionError` | `custom` | Your own function cannot be read, is not allowed to run yet, or failed (all are `OperationError`) |
 | `MacroError` | `macros` | A macro document is not valid (an `OperationError`) |
 | `StepExecutionError` | `execution` | `run_steps` stopped at a step; it says which one |
+| `WorkflowError` | `workflow` | A workflow file cannot be read or is not valid; it has a `code` |
 | `HistoryError` | `history` | An edit of a step list refers to a step that does not exist or would leave the list invalid |
 | `PipelineFormatError` | `pipeline_io` | A file is not a Databroom pipeline, or it was written by a newer version |
 | `SnapshotError` | `snapshots` | A snapshot is missing or its content is not the one recorded (SHA-256) |
@@ -430,5 +433,30 @@ Code generation from a pipeline history.
 - `LANGUAGE_LABELS` = `{'broom': 'Python (Databroom)', 'pandas': 'Python (pandas)', 'polars': 'Python (polars)', 'r': 'R (tidyverse)', 'tsql': 'SQL Server (T-SQL)'}`
 - `READ_OPTIONS` = `('sep', 'encoding', 'sheet_name')`
 - `resolve_language(language)`: Target id (``broom``, ``pandas``, ``polars``, ``r``, ``tsql``) of a language name or alias (ValueError when unknown).
+
+### `databroom.workflow`
+
+Workflows: graphs of data operations kept in a JSON file (format ``databroom-workflow``).
+
+- `FORMAT_NAME` = `'databroom-workflow'`
+- `FORMAT_VERSION` = `1`
+- `PARAMETER_TYPES` = `('float', 'integer', 'string', 'bool', 'date')`
+- `EXECUTION_MODES` = `('manual', 'hybrid', 'reactive')`
+- `ERROR_POLICIES` = `('fail_fast',)`
+- `ENGINES` = `('inherit', 'auto', 'pandas', 'polars')`
+- `CACHE_POLICIES` = `('auto',)`
+- class `WorkflowDefinition(document)`: A valid workflow document. It keeps its own copy and gives copies, so it cannot be changed from outside.
+  - `WorkflowDefinition.document` (property): The whole document, as :func:`save_workflow` writes it.
+  - `WorkflowDefinition.id` (property): The workflow's stable id.
+  - `WorkflowDefinition.name` (property): The workflow's name.
+  - `WorkflowDefinition.nodes` (property): The nodes of the graph.
+  - `WorkflowDefinition.edges` (property): The connections between the nodes.
+  - `WorkflowDefinition.parameters` (property): The declared parameters.
+- exception `WorkflowError` (ValueError): A workflow cannot be read, checked or run. ``code`` says why (``invalid_format``, ``unsupported_version``, ``duplicate_id``, ``incompatible_type``, …) and ``node_id`` which node, when it is about one.
+- `parse_workflow(document)`: Check a workflow document (a dictionary) and give it as a :class:`WorkflowDefinition`.
+- `load_workflow(path)`: Read a workflow file. A newer format version raises ``unsupported_version``; the file is never changed.
+- `save_workflow(workflow, path)`: Write a workflow file. It is written apart and then moved into place, so a failure leaves the previous one.
+- `new_workflow(name)`: An empty workflow with a new id.
+- `workflow_schema()`: The JSON Schema of the workflow file, for other programs. :func:`parse_workflow` checks more than it can say.
 
 <!-- reference:end -->
