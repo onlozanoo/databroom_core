@@ -1,0 +1,26 @@
+{
+  "format": "databroom-workflow",
+  "version": 1,
+  "id": "wf_minimal",
+  "name": "Monthly consolidation",
+  "definition": {
+    "parameters": [{"id": "min_balance", "type": "float", "default": 1000}],
+    "nodes": [
+      {"id": "n_loans", "kind": "source", "config": {"source": "loans"}},
+      {"id": "n_output", "kind": "output", "config": {"name": "filtered"}}
+    ],
+    "edges": [
+      {"id": "e_1", "from": {"node": "n_loans", "port": "dataset"}, "to": {"node": "n_output", "port": "input"}}
+    ]
+  },
+  "execution": {"mode": "hybrid", "error_policy": "fail_fast", "engine": "auto", "cache_policy": "auto"},
+  "presentation": {
+    "positions": {"n_loans": {"x": 0, "y": 0}, "n_output": {"x": 0, "y": 160}},
+    "groups": [{"id": "g_1", "label": "Load", "nodes": ["n_loans"]}],
+    "annotations": [{"id": "a_1", "type": "note", "text": "Fuente mensual"}],
+    "viewport": {"x": 0, "y": 0, "zoom": 1}
+  },
+  "export_preferences": {"order_mode": "automatic", "preferred_order": []},
+  "metadata": {"description": "Préstamos del mes"},
+  "from_a_later_release": {"kept": true}
+}

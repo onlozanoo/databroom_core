@@ -1,0 +1,290 @@
+"""The workflow file (format ``databroom-workflow`` v1) and its validation.
+
+A workflow is a graph of data operations::
+
+    {"format": "databroom-workflow", "version": 1, "id": "wf_…", "name": "…",
+     "definition": {"parameters": [{"id", "type", "default"?, "nullable"?}],
+                    "nodes": [{"id", "kind", "config", "bindings"?}],
+                    "edges": [{"id", "from": {"node", "port"}, "to": {"node", "port"}, "order"?}]},
+     "execution": {"mode", "error_policy", "engine", "cache_policy"},
+     "presentation": {"positions", "groups", "annotations", "viewport"},
+     "export_preferences": {"order_mode", "preferred_order"},
+     "metadata": {"description"}}
+
+``definition`` is what runs; ``presentation`` only says how it is drawn. Every section but ``definition`` is optional
+and no section is added on the way: a document that is read and written again is the same, unknown keys included. It
+holds no data, credentials, permissions or run state. It is not the linear pipeline file
+(:mod:`databroom.core.pipeline_io`), which stays as it is.
+"""
+
+import datetime
+import json
+import math
+import os
+import re
+import tempfile
+import uuid
+from importlib import resources
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional
+
+FORMAT_NAME = "databroom-workflow"
+FORMAT_VERSION = 1
+PARAMETER_TYPES = ("float", "integer", "string", "bool", "date")
+EXECUTION_MODES = ("manual", "hybrid", "reactive")
+ERROR_POLICIES = ("fail_fast",)
+ENGINES = ("inherit", "auto", "pandas", "polars")
+CACHE_POLICIES = ("auto",)
+_EXECUTION = {"mode": EXECUTION_MODES, "error_policy": ERROR_POLICIES, "engine": ENGINES,
+              "cache_policy": CACHE_POLICIES}
+_SECTIONS = ("execution", "presentation", "export_preferences", "metadata")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+class WorkflowError(ValueError):
+    """A workflow cannot be read, checked or run. ``code`` says why (``invalid_format``, ``unsupported_version``,
+    ``duplicate_id``, ``incompatible_type``, …) and ``node_id`` which node, when it is about one."""
+
+    def __init__(self, code: str, message: str, node_id: Optional[str] = None):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.node_id = node_id
+
+
+class WorkflowDefinition:
+    """A valid workflow document. It keeps its own copy and gives copies, so it cannot be changed from outside."""
+
+    __slots__ = ("_document",)
+
+    def __init__(self, document: Mapping[str, Any]):
+        self._document = _checked(document)
+
+    @property
+    def document(self) -> Dict[str, Any]:
+        """The whole document, as :func:`save_workflow` writes it."""
+        return _copy(self._document)
+
+    @property
+    def id(self) -> str:
+        """The workflow's stable id."""
+        return self._document["id"]
+
+    @property
+    def name(self) -> str:
+        """The workflow's name."""
+        return self._document["name"]
+
+    @property
+    def nodes(self) -> List[Dict[str, Any]]:
+        """The nodes of the graph."""
+        return _copy(self._document["definition"]["nodes"])
+
+    @property
+    def edges(self) -> List[Dict[str, Any]]:
+        """The connections between the nodes."""
+        return _copy(self._document["definition"]["edges"])
+
+    @property
+    def parameters(self) -> List[Dict[str, Any]]:
+        """The declared parameters."""
+        return _copy(self._document["definition"].get("parameters", []))
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, WorkflowDefinition) and self._document == other._document
+
+    def __repr__(self) -> str:
+        return f"WorkflowDefinition({self.id!r}, {self.name!r}, nodes={len(self._document['definition']['nodes'])})"
+
+
+def parse_workflow(document: Mapping[str, Any]) -> WorkflowDefinition:
+    """Check a workflow document (a dictionary) and give it as a :class:`WorkflowDefinition`."""
+    return WorkflowDefinition(document)
+
+
+def load_workflow(path) -> WorkflowDefinition:
+    """Read a workflow file. A newer format version raises ``unsupported_version``; the file is never changed."""
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise WorkflowError("invalid_format", f"Not a workflow file: {exc}") from exc
+    return parse_workflow(document)
+
+
+def save_workflow(workflow: WorkflowDefinition, path) -> None:
+    """Write a workflow file. It is written apart and then moved into place, so a failure leaves the previous one."""
+    target = Path(path)
+    text = json.dumps(workflow.document, indent=2, ensure_ascii=False) + "\n"
+    fd, temporary = tempfile.mkstemp(prefix=".workflow.", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def new_workflow(name: str) -> WorkflowDefinition:
+    """An empty workflow with a new id."""
+    return parse_workflow({
+        "format": FORMAT_NAME, "version": FORMAT_VERSION, "id": f"wf_{uuid.uuid4().hex[:12]}", "name": name,
+        "definition": {"parameters": [], "nodes": [], "edges": []},
+        "execution": {"mode": "hybrid", "error_policy": "fail_fast", "engine": "auto", "cache_policy": "auto"},
+        "presentation": {"positions": {}, "groups": [], "annotations": [], "viewport": {"x": 0, "y": 0, "zoom": 1}},
+        "export_preferences": {"order_mode": "automatic", "preferred_order": []},
+        "metadata": {"description": ""},
+    })
+
+
+def workflow_schema() -> Dict[str, Any]:
+    """The JSON Schema of the workflow file, for other programs. :func:`parse_workflow` checks more than it can say."""
+    text = resources.files("databroom.workflow").joinpath("workflow.schema.json").read_text(encoding="utf-8")
+    return json.loads(text)
+
+
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+
+def _copy(value: Any) -> Any:
+    return json.loads(json.dumps(value))
+
+
+def _invalid(message: str, node_id: Optional[str] = None) -> WorkflowError:
+    return WorkflowError("invalid_format", message, node_id)
+
+
+def _text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _object(value: Any, what: str) -> Dict[str, Any]:
+    if not isinstance(value, dict):
+        raise _invalid(f"{what} must be an object")
+    return value
+
+
+def _list(value: Any, what: str) -> list:
+    if not isinstance(value, list):
+        raise _invalid(f"{what} must be a list")
+    return value
+
+
+def _items(values: list, what: str) -> Dict[str, Dict[str, Any]]:
+    """The objects of ``values`` by their id, which each one must have and no other repeat."""
+    found: Dict[str, Dict[str, Any]] = {}
+    for index, item in enumerate(values):
+        if not isinstance(item, dict) or not _text(item.get("id")):
+            raise _invalid(f"{what} {index + 1} must be an object with an 'id'")
+        if item["id"] in found:
+            raise WorkflowError("duplicate_id", f"Two {what.lower()}s have the id '{item['id']}'")
+        found[item["id"]] = item
+    return found
+
+
+def _checked(document: Any) -> Dict[str, Any]:
+    if not isinstance(document, Mapping) or document.get("format") != FORMAT_NAME:
+        raise _invalid(f"Not a Databroom workflow: missing \"format\": \"{FORMAT_NAME}\"")
+    version = document.get("version")
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise _invalid("'version' must be a positive integer")
+    if version > FORMAT_VERSION:
+        raise WorkflowError("unsupported_version", f"Workflow format version {version} is not supported by this "
+                                                   f"databroom version (max {FORMAT_VERSION}). Upgrade databroom.")
+    try:
+        document = json.loads(json.dumps(dict(document), allow_nan=False))
+    except (TypeError, ValueError) as exc:
+        raise _invalid(f"A workflow holds JSON values only: {exc}") from exc
+    if not _text(document.get("id")):
+        raise _invalid("'id' must be a non-empty string")
+    if not _text(document.get("name")):
+        raise _invalid("'name' must be a non-empty string")
+    _check_definition(_object(document.get("definition"), "'definition'"))
+    for key in _SECTIONS:
+        if key in document:
+            _object(document[key], f"'{key}'")
+    for key, choices in _EXECUTION.items():
+        value = document.get("execution", {}).get(key)
+        if value is not None and value not in choices:
+            raise _invalid(f"'execution.{key}' must be one of {', '.join(choices)}")
+    _check_presentation(document.get("presentation", {}))
+    return document
+
+
+def _check_definition(definition: Dict[str, Any]) -> None:
+    parameters = _list(definition.get("parameters", []), "'parameters'")
+    for parameter in _items(parameters, "Parameter").values():
+        _check_parameter(parameter)
+    for node_id, node in _items(_list(definition.get("nodes"), "'nodes'"), "Node").items():
+        if not _text(node.get("kind")):
+            raise _invalid(f"Node '{node_id}' needs a 'kind'", node_id)
+        if not isinstance(node.get("config"), dict):
+            raise _invalid(f"Node '{node_id}': 'config' must be an object", node_id)
+        if not isinstance(node.get("bindings", {}), dict):
+            raise _invalid(f"Node '{node_id}': 'bindings' must be an object", node_id)
+    for edge_id, edge in _items(_list(definition.get("edges"), "'edges'"), "Edge").items():
+        for end in ("from", "to"):
+            point = edge.get(end)
+            if not isinstance(point, dict) or not _text(point.get("node")) or not _text(point.get("port")):
+                raise _invalid(f"Edge '{edge_id}': '{end}' needs a 'node' and a 'port'")
+        order = edge.get("order", 0)
+        if not isinstance(order, int) or isinstance(order, bool) or order < 0:
+            raise _invalid(f"Edge '{edge_id}': 'order' must be a whole number, 0 or more")
+
+
+def _is_date(value: str) -> bool:
+    if not _DATE.fullmatch(value):
+        return False
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+# A JSON number has no integer / decimal distinction for every writer (JavaScript writes 1000.0 as 1000), so a
+# float parameter takes a whole number; nothing else is converted
+_OF_TYPE = {
+    "float": _number,
+    "integer": lambda value: isinstance(value, int) and not isinstance(value, bool),
+    "string": lambda value: isinstance(value, str),
+    "bool": lambda value: isinstance(value, bool),
+    "date": lambda value: isinstance(value, str) and _is_date(value),
+}
+
+
+def _check_parameter(parameter: Dict[str, Any]) -> None:
+    name, kind = parameter["id"], parameter.get("type")
+    if kind not in PARAMETER_TYPES:
+        raise WorkflowError("incompatible_type",
+                            f"Parameter '{name}': 'type' must be one of {', '.join(PARAMETER_TYPES)}")
+    for key in ("nullable", "required"):
+        if not isinstance(parameter.get(key, False), bool):
+            raise _invalid(f"Parameter '{name}': '{key}' must be true or false")
+    if "default" not in parameter:
+        return
+    value = parameter["default"]
+    if value is None and parameter.get("nullable", False):
+        return
+    if value is None or not _OF_TYPE[kind](value):
+        raise WorkflowError("incompatible_type", f"Parameter '{name}': the default {value!r} is not a {kind}")
+
+
+def _check_presentation(presentation: Dict[str, Any]) -> None:
+    positions = _object(presentation.get("positions", {}), "'positions'")
+    for node_id, position in positions.items():
+        if not isinstance(position, dict) or not all(_number(position.get(axis)) for axis in ("x", "y")):
+            raise _invalid(f"The position of '{node_id}' needs the numbers 'x' and 'y'", node_id)
+    for key in ("groups", "annotations"):
+        _list(presentation.get(key, []), f"'{key}'")
+    if "viewport" in presentation:
+        viewport = _object(presentation["viewport"], "'viewport'")
+        if not all(_number(viewport.get(key)) for key in ("x", "y", "zoom")) or viewport["zoom"] <= 0:
+            raise _invalid("'viewport' needs the numbers 'x', 'y' and a 'zoom' above 0")

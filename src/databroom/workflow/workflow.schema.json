@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/onlozanoo/databroom_core/blob/main/src/databroom/workflow/workflow.schema.json",
+  "title": "Databroom workflow (format databroom-workflow, version 1)",
+  "description": "A graph of data operations. Unknown keys are allowed and kept. databroom.workflow.parse_workflow also checks what a schema cannot say: unique ids and the type of each parameter's default. See docs/workflows.md.",
+  "type": "object",
+  "required": ["format", "version", "id", "name", "definition"],
+  "properties": {
+    "format": {"const": "databroom-workflow"},
+    "version": {"const": 1},
+    "id": {"$ref": "#/$defs/text"},
+    "name": {"$ref": "#/$defs/text"},
+    "definition": {
+      "type": "object",
+      "required": ["nodes", "edges"],
+      "properties": {
+        "parameters": {"type": "array", "items": {"$ref": "#/$defs/parameter"}},
+        "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}}
+      }
+    },
+    "execution": {
+      "type": "object",
+      "properties": {
+        "mode": {"enum": ["manual", "hybrid", "reactive"]},
+        "error_policy": {"enum": ["fail_fast"]},
+        "engine": {"enum": ["inherit", "auto", "pandas", "polars"]},
+        "cache_policy": {"enum": ["auto"]}
+      }
+    },
+    "presentation": {
+      "type": "object",
+      "properties": {
+        "positions": {"type": "object", "additionalProperties": {"$ref": "#/$defs/point"}},
+        "groups": {"type": "array"},
+        "annotations": {"type": "array"},
+        "viewport": {
+          "type": "object",
+          "required": ["x", "y", "zoom"],
+          "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "zoom": {"type": "number", "exclusiveMinimum": 0}}
+        }
+      }
+    },
+    "export_preferences": {"type": "object"},
+    "metadata": {"type": "object"}
+  },
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "point": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {"x": {"type": "number"}, "y": {"type": "number"}}
+    },
+    "parameter": {
+      "type": "object",
+      "required": ["id", "type"],
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "type": {"enum": ["float", "integer", "string", "bool", "date"]},
+        "nullable": {"type": "boolean"},
+        "required": {"type": "boolean"}
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["id", "kind", "config"],
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "kind": {"$ref": "#/$defs/text"},
+        "config": {"type": "object"},
+        "bindings": {"type": "object"}
+      }
+    },
+    "port": {
+      "type": "object",
+      "required": ["node", "port"],
+      "properties": {"node": {"$ref": "#/$defs/text"}, "port": {"$ref": "#/$defs/text"}}
+    },
+    "edge": {
+      "type": "object",
+      "required": ["id", "from", "to"],
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "from": {"$ref": "#/$defs/port"},
+        "to": {"$ref": "#/$defs/port"},
+        "order": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}
