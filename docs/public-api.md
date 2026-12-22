@@ -26,8 +26,9 @@ and parameters, CLI options and expression functions.
 |---|---|
 | Clean a table in Python | `databroom.Broom`: `Broom.from_file(...)`, one method per operation, `get_df()`, `save_pipeline()` |
 | Write the code of the steps | `databroom.CodeGenerator`: `load_history(broom.get_history())`, then `export_code(...)` |
+| Read the data files of a folder | `databroom.core.folders`: `scan_folder(...)` lists them, `read_folder(...)` reads them, one `Broom` per file |
 | Run saved steps again | `Broom.run_pipeline(...)` or `databroom run` |
-| Build an interface on top of Core | `databroom.core.execution`, `history`, `snapshots`, `file_io`, `engine`, `cells`, `registry`, `guides`, `i18n` (what Databroom GUI uses) |
+| Build an interface on top of Core | `databroom.core.execution`, `history`, `snapshots`, `file_io`, `folders`, `engine`, `cells`, `registry`, `guides`, `i18n` (what Databroom GUI uses) |
 | Your own operations | `databroom.core.custom`, `databroom.core.macros` and the types in `databroom.custom` ([custom-operations.md](custom-operations.md)) |
 
 ## Errors
@@ -196,6 +197,17 @@ File reading / writing for both engines, Parquet conversion, and the "Parquet br
 - `to_parquet_bytes(df, compression='zstd')`: Serialize a pandas or polars DataFrame to Parquet bytes (for downloads).
 - `to_csv_bytes(df)`: The table as UTF-8 CSV bytes, without the index (for downloads); dates as :func:`write_file` writes them.
 - `to_clipboard(df, excel=True)`: Copy a DataFrame to the system clipboard (tab separated, ready to paste in Excel).
+
+### `databroom.core.folders`
+
+The data files of a folder: find them, and read them together.
+
+- class `DataFile(path, relative_path, file_type, size_bytes, modified)`: A file of a folder that Databroom can read.
+  - `DataFile.name` (property): The file name, without its folder.
+- class `FolderScan(folder, files=<factory>, truncated=False, unreadable=<factory>)`: What :func:`scan_folder` found.
+- class `FolderLoad(folder, brooms=<factory>, errors=<factory>)`: What :func:`read_folder` read. Both dictionaries go by the relative path of the file.
+- `scan_folder(folder, recursive=False, file_types=None, pattern=None, limit=None, stop=None)`: The files of a folder that Databroom can read, by their extension. No file is opened.
+- `read_folder(folder, files=None, recursive=False, file_types=None, pattern=None, options=None, file_options=None, engine='auto', errors='raise')`: Read the data files of a folder, each one into its own Broom.
 
 ### `databroom.core.registry`
 

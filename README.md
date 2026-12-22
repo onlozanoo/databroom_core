@@ -229,6 +229,18 @@ sample = Broom.from_file("orders.csv", nrows=1000, take="random")     # or "firs
 profile = profile_data(sample)                                        # types, missing, unique, min, max, mean...
 ```
 
+Read every data file of a folder, with one configuration per type and exceptions per file:
+
+```python
+from databroom.core.folders import read_folder, scan_folder
+
+scan_folder("sales", recursive=True).files                            # what can be read, without opening it
+load = read_folder("sales", recursive=True,
+                   options={"csv": {"sep": ";"}, "excel": {"sheet_name": "Data"}},
+                   file_options={"2025/march.csv": {"sep": ","}})
+load.brooms["2025/march.csv"].clean_columns()                         # one Broom per file
+```
+
 ### Visual interfaces
 
 **[Databroom GUI](https://github.com/onlozanoo/databroom_gui)** is the visual workspace of the family: projects, a full

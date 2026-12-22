@@ -188,6 +188,34 @@ run_steps(broom, pasos, datasets={"clientes": info})               # registra lo
   registrados siguen disponibles tras `step_back`, y `check_steps` / `preview_step` los usan.
 - El código generado lee el snapshot como cualquier otra fuente Parquet; no repite la comprobación del hash.
 
+## Leer los archivos de una carpeta (1.0.1)
+
+```python
+from databroom.core.folders import read_folder, scan_folder
+
+encontrados = scan_folder("ventas", recursive=True)          # no abre ningún archivo
+[archivo.relative_path for archivo in encontrados.files]     # ['clientes.xlsx', '2025/enero.csv', '2025/marzo.csv']
+
+carga = read_folder("ventas", recursive=True,
+                    options={"csv": {"sep": ";"}, "excel": {"sheet_name": "Datos"}},    # todos los de cada tipo
+                    file_options={"2025/marzo.csv": {"sep": ",", "encoding": "latin-1"}})   # solo ese archivo
+carga.brooms["2025/marzo.csv"].clean_columns()
+```
+
+- `scan_folder` da los archivos que Databroom sabe leer, por su extensión, con su ruta, tipo, tamaño y fecha.
+  `file_types=["csv", "excel"]` deja solo unos tipos (`csv` es todo el texto delimitado) y `pattern="ventas_*.csv"`
+  solo unos nombres. No incluye los archivos ocultos ni los `~$…` que Excel crea al abrir un libro.
+- En un árbol grande, `limit` y `stop` terminan la búsqueda antes (`truncated`): las carpetas más cercanas a la
+  inicial se miran primero. `unreadable` nombra las subcarpetas que no se pueden listar.
+- `read_folder` lee cada archivo en su propio `Broom`: `brooms` va por la ruta relativa. Con
+  `files=["clientes.xlsx", "2025/enero.csv"]` (o archivos de `scan_folder`) lee solo esos.
+- `options` es la configuración de todos los archivos de un tipo. `file_options` la completa o la cambia para uno.
+  Admiten lo mismo que `Broom.from_file`, también `nrows`, `take`, `seed` y `engine`. Una opción de un tipo que no
+  existe, o de un archivo que no se lee, es un error.
+- Un archivo que no se puede leer detiene la lectura con un error que lo nombra. Con `errors="collect"` se leen los
+  demás y el error queda en `errors`.
+- Los pickle solo se leen con `options={"pickle": {"trust_pickle": True}}`.
+
 ## Trabajar con una parte de las filas (0.9.1)
 
 ```python

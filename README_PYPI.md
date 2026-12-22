@@ -43,6 +43,16 @@ Prefer a visual workspace, with projects, a full table and editable steps?
 [Databroom GUI](https://pypi.org/project/databroom-gui/) is a parallel project built on this package:
 `pip install "databroom[gui]"` (or `pip install databroom-gui`), then `databroom gui`.
 
+## What's new in 1.0.1
+
+Additive: existing code, pipelines and generated scripts do not change.
+
+- **Read a folder**: `databroom.core.folders.scan_folder(folder, recursive=, file_types=, pattern=)` lists the files
+  Databroom can read without opening them, and `read_folder(...)` reads them, or the ones you choose, each into its own
+  `Broom`. `options={"csv": {"sep": ";"}}` configures every file of a type and
+  `file_options={"march.csv": {"sep": ","}}` a single one. With `errors="collect"` a file that fails does not stop the
+  others.
+
 ## What's new in 1.0
 
 The first stable version, with Databroom GUI 1.0. From 1.0 on, the public API, the operations and their parameters,

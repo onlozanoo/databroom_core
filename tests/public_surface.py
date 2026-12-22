@@ -25,6 +25,7 @@ MODULES = [
     "databroom.core",
     "databroom.core.engine",
     "databroom.core.file_io",
+    "databroom.core.folders",
     "databroom.core.registry",
     "databroom.core.execution",
     "databroom.core.pipeline_io",

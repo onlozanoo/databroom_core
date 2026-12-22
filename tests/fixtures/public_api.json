@@ -1552,6 +1552,53 @@
     "signature": "(df, path, compression='zstd')"
    }
   },
+  "databroom.core.folders": {
+   "DataFile": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, path, relative_path, file_type, size_bytes, modified)"
+     },
+     "name": {
+      "kind": "property"
+     }
+    }
+   },
+   "FolderLoad": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, folder, brooms=<factory>, errors=<factory>)"
+     }
+    }
+   },
+   "FolderScan": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, folder, files=<factory>, truncated=False, unreadable=<factory>)"
+     },
+     "truncated": {
+      "kind": "attribute",
+      "value": "False"
+     }
+    }
+   },
+   "read_folder": {
+    "kind": "function",
+    "signature": "(folder, files=None, recursive=False, file_types=None, pattern=None, options=None, file_options=None, engine='auto', errors='raise')"
+   },
+   "scan_folder": {
+    "kind": "function",
+    "signature": "(folder, recursive=False, file_types=None, pattern=None, limit=None, stop=None)"
+   }
+  },
   "databroom.core.guides": {
    "FrameDiff": {
     "bases": [],

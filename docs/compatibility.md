@@ -9,6 +9,9 @@ what a version may change depends on which number goes up.
 | Minor, `1.x` | Additions: operations, optional parameters, public names, CLI options, expression functions, languages of the generated code. Something may be **deprecated**, never removed |
 | Major, `2.0` | Removals and incompatible changes, only of what was deprecated in at least one earlier minor version |
 
+One exception: 1.0.1 adds a public module, `databroom.core.folders`, which Databroom GUI 1.0.1 needs. Nothing that
+1.0.0 had changes.
+
 ## What 1.x keeps
 
 - **Public names** ([public-api.md](public-api.md)): their names, the names, order and defaults of their parameters,
