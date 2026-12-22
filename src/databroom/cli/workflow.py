@@ -1,5 +1,6 @@
 """``databroom workflow``: run a workflow file without an interface."""
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -40,10 +41,13 @@ def run_command(
     scope: str = typer.Option("all", "--scope", help="all, until, selection or branch"),
     target: Optional[List[str]] = typer.Option(None, "--target", help="Node of the scope (repeatable)"),
     overwrite: bool = typer.Option(False, "--overwrite", help="Replace output files that exist"),
+    trust_code: bool = typer.Option(False, "--trust-code",
+                                    help="Run your own functions and macros that the workflow's histories use"),
 ):
     """Run a workflow and write its outputs. It ends with an error code when something fails, and then writes
     nothing."""
     from databroom import workflow as wf
+    from databroom.core import custom
     from databroom.workflow.output import check_targets
 
     inputs, targets = _pairs(input_, "--input"), _pairs(output, "--output")
@@ -54,8 +58,10 @@ def run_command(
             outputs = {node["id"]: node["config"].get("name") for node in flow.nodes
                        if node["kind"] == "output" and node["id"] in plan}
             check_targets(outputs, targets, overwrite=overwrite, protected_paths=[*inputs.values(), workflow_file])
-        result = wf.run_workflow(flow, inputs=inputs, engine=engine, scope=scope, targets=target or (),
-                                 base_dir=workflow_file.parent)
+        _note_histories(flow, inputs)
+        with custom.trusted() if trust_code else nullcontext():
+            result = wf.run_workflow(flow, inputs=inputs, engine=engine, scope=scope, targets=target or (),
+                                     base_dir=workflow_file.parent)
         _report(result)
         if result.status != "success":
             raise typer.Exit(1)
@@ -69,6 +75,19 @@ def run_command(
     except OSError as exc:
         console.print(f"Error: {escape(str(exc))}", style="red", soft_wrap=True)
         raise typer.Exit(1) from exc
+
+
+def _note_histories(flow, inputs: Dict[str, str]) -> None:
+    """Say which of the files given go through a history written in the workflow."""
+    for node in flow.nodes:
+        config = node["config"]
+        definition = config.get("definition")
+        given = node["id"] in inputs or config.get("source") in inputs
+        steps = definition.get("steps") if isinstance(definition, dict) else None
+        if node["kind"] == "source" and given and steps and config.get("state") != "original":
+            count = f"{len(steps)} step{'s' if len(steps) != 1 else ''}"
+            console.print(f"Node '{escape(node['id'])}': its history ({count}) runs on the file given",
+                          style="dim", soft_wrap=True)
 
 
 def _report(result) -> None:

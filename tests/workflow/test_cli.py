@@ -6,7 +6,7 @@ from typer.testing import CliRunner
 
 from databroom import workflow as wf
 from databroom.cli.main import app
-from tests.workflow.graphs import operation
+from tests.workflow.graphs import edge, flow, operation, output, source
 from tests.workflow.runs import chain, files, records, totals
 
 runner = CliRunner()
@@ -71,3 +71,26 @@ def test_part_of_it_can_be_run(tmp_path):
     done = run(path, "--input", f"loans={inputs['loans']}", "--scope", "until", "--target", "positive")
     assert done.exit_code == 0, done.output
     assert "positive" in done.output and "joined" not in done.output
+
+
+def test_a_history_with_your_own_functions_runs_only_when_you_trust_it(tmp_path):
+    files(tmp_path)
+    code = "import pandas as pd\n\n\ndef double(df: pd.DataFrame):\n    return df.assign(balance=df['balance'] * 2)\n"
+    node = source("s", "loans")
+    node["config"]["definition"] = {"path": "loans.csv", "steps": [
+        {"function": "custom_function", "kwargs": {"name": "double", "source": code, "params": {}}}]}
+    path = saved(tmp_path, flow([node, output("out")], [edge("s", "out")]))
+    target = tmp_path / "out.csv"
+    refused = run(path, "--output", f"out={target}")
+    assert refused.exit_code == 1 and not target.exists()
+    assert run(path, "--output", f"out={target}", "--trust-code").exit_code == 0
+    assert list(pd.read_csv(target)["balance"]) == [200, 400, 600]
+
+
+def test_it_says_when_a_history_runs_on_the_file_given(tmp_path):
+    inputs = files(tmp_path)
+    node = source("s", "loans")
+    node["config"]["definition"] = {"path": "loans.csv", "steps": [{"function": "drop_duplicates"}]}
+    path = saved(tmp_path, flow([node, output("out")], [edge("s", "out")]))
+    done = run(path, "--input", f"loans={inputs['loans']}")
+    assert done.exit_code == 0 and "1 step" in done.output
