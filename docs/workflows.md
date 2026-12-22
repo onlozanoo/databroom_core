@@ -139,9 +139,11 @@ starts (`unresolved_source`). Each one is a table (pandas or polars), a file pat
 ```
 
 `steps` is the history the file goes through, as in a [pipeline](pipelines.md), and `datasets` the files those steps
-read. A relative path in the document counts from the folder of the workflow file (`base_dir`). `"state": "original"`
+read. A file, table or snapshot given for a node with a definition goes through that history too, as when you run a
+pipeline on new data; a definition given as input replaces both. A relative path in the document counts from the folder of the workflow file (`base_dir`). `"state": "original"`
 in the node's `config` reads the file without its history. Pickle files are not read from a workflow. A history that
-uses your own functions runs them only when your code [allows it](custom-operations.md).
+uses your own functions runs them only when your code [allows it](custom-operations.md)
+(`databroom workflow run --trust-code`).
 
 ### Preview and full runs
 

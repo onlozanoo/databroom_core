@@ -117,6 +117,7 @@
    "--overwrite",
    "--scope",
    "--target",
+   "--trust-code",
    "-i",
    "-o",
    "<workflow_file>"

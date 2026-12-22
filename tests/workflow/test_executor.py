@@ -258,3 +258,26 @@ def test_a_window_outside_the_data_is_refused(tmp_path, window):
     result = wf.run_workflow(chain(), inputs=loans(tmp_path))
     with pytest.raises(wf.WorkflowError, match="0 or more"):
         result.data("out", **window)
+
+
+def with_history():
+    node = source("s", "loans")
+    node["config"]["definition"] = {"path": "loans.csv",
+                                    "steps": [{"function": "filter_rows", "kwargs": {"where": "balance > 150"}}]}
+    return flow([node, output("out")], [edge("s", "out")])
+
+
+@pytest.mark.parametrize("given", ["file", "table"])
+def test_other_data_for_a_source_goes_through_its_history(tmp_path, given):
+    files(tmp_path)
+    data = pd.DataFrame({"loan_id": [7, 8], "balance": [10, 900]})
+    data.to_csv(tmp_path / "may.csv", index=False)
+    value = str(tmp_path / "may.csv") if given == "file" else data
+    result = wf.run_workflow(with_history(), inputs={"loans": value}, base_dir=tmp_path)
+    assert records(result.data("out"), "loan_id") == [(8,)]
+
+
+def test_a_definition_given_as_input_replaces_the_history_too(tmp_path):
+    files(tmp_path)
+    given = {"path": str(tmp_path / "loans.csv")}
+    assert wf.run_workflow(with_history(), inputs={"loans": given}, base_dir=tmp_path).nodes["out"].rows == 3
