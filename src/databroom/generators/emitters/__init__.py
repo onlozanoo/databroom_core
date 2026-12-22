@@ -17,10 +17,12 @@ default generation fails with :class:`UntranslatableStepError`; with
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from databroom.core import custom, macros, registry
+from databroom.core.pipeline_io import step_comment
 
 
 class Unsupported(Exception):
@@ -58,6 +60,7 @@ class Step:
     resolved: Optional[Dict[str, Any]] = None  # data-dependent details recorded at execution
     label: Optional[str] = None     # how the step is called in comments and messages (own functions, macros)
     summary: Optional[str] = None   # its description, when it is not the operation's
+    comment: Optional[str] = None   # what the user wrote about it (Markdown); see comment_lines
 
     @property
     def shown(self) -> str:
@@ -88,6 +91,29 @@ class Step:
             return None
 
 
+#: Characters that may not be in a script: control characters (a null byte is a syntax error in Python) and halves
+#: of surrogate pairs, which cannot be written as UTF-8. Tabs and line breaks are not among them.
+_NOT_TEXT = re.compile("[\x00-\x08\x0e-\x1b\x1f\x7f\ud800-\udfff]")
+
+
+def comment_text(record: Mapping[str, Any]) -> Optional[str]:
+    """The comment of a history record as it can be written in a script or a notebook (``None``: it has none)."""
+    comment = step_comment(record)
+    lines = _NOT_TEXT.sub("", comment).splitlines() if comment else []
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return "\n".join(lines) or None
+
+
+def comment_lines(step: Step, mark: str = "#") -> List[str]:
+    """The step's comment as comment lines of a script: every line starts with ``mark``, so none of it can run."""
+    if not step.comment:
+        return []
+    return [f"{mark} {line}".rstrip() for line in step.comment.split("\n")]
+
+
 # ---------------------------------------------------------------------------
 # History -> steps
 # ---------------------------------------------------------------------------
@@ -101,9 +127,12 @@ def steps_from_history(history: List[Dict[str, Any]]) -> List[Step]:
             continue
         index += 1
         if name == macros.OPERATION:
-            steps.extend(_macro_steps(record, index))
+            parts = _macro_steps(record, index)
+            parts[0].comment = comment_text(record)
+            steps.extend(parts)
             continue
         step = _step(record, index)
+        step.comment = comment_text(record)
         if name == custom.OPERATION:
             step.label = step.params["name"]
             step.summary = _function_title(step)
@@ -247,6 +276,7 @@ def _lower_step(step: Step, origin: str) -> List[Step]:
             origin=step.origin or origin,
             label=step.label,
             summary=step.summary,
+            comment=step.comment if i == 0 else None,
         )
         lowered.extend(_lower_step(sub, origin))
         columns = None

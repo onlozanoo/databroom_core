@@ -9,8 +9,11 @@ what a version may change depends on which number goes up.
 | Minor, `1.x` | Additions: operations, optional parameters, public names, CLI options, expression functions, languages of the generated code. Something may be **deprecated**, never removed |
 | Major, `2.0` | Removals and incompatible changes, only of what was deprecated in at least one earlier minor version |
 
-One exception: 1.0.1 adds a public module, `databroom.core.folders`, which Databroom GUI 1.0.1 needs. Nothing that
-1.0.0 had changes.
+One exception: 1.0.1 adds what Databroom GUI 1.0.1 needs. They are a public module (`databroom.core.folders`), an
+operation (`remove_rows`) and an optional key of pipeline steps (`comment`). Nothing that 1.0.0 had changes, except one
+fix: `check_steps` and `preview_step`, which try steps on the first rows, no longer report as an error a position of
+`edit_cells` beyond those rows. Databroom 1.0.0 reads a pipeline with comments, without them; one with `remove_rows`
+needs 1.0.1.
 
 ## What 1.x keeps
 
@@ -25,7 +28,7 @@ One exception: 1.0.1 adds a public module, `databroom.core.folders`, which Datab
   version since 0.5.0 with the results it gave, and `tests/core/test_old_pipelines.py` runs them
   (`tools/pipeline_fixtures.py` writes them; each release adds its tag). A file written by a newer format version is refused with a clear message
   (`PipelineFormatError`), never misread. Keys a version does not know are left alone in the document; a step keeps
-  its `function`, `args` and `kwargs`.
+  its `function`, `args`, `kwargs` and, since 1.0.1, its `comment`.
 - **Command line**: the commands of `databroom` and their options, and exit code 0 on success and non-zero on failure.
   The text printed may change: do not parse it.
 - **Expression language**: its syntax, operators and functions.

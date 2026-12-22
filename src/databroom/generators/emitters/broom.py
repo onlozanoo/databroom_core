@@ -4,7 +4,7 @@
 from typing import Any, Dict, List, Tuple
 
 from databroom.core import custom
-from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, own
+from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, comment_lines, own
 
 TEMPLATE = "python_pipeline.py.j2"
 
@@ -35,13 +35,20 @@ def non_default(step: Step) -> Step:
 
 
 def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
-    """One chained statement with a method per line: ``df = df.a() \\``, then ``    .b()``."""
+    """One chained statement with a method per line: ``df = df.a() \\``, then ``    .b()``. A step with a comment
+    is a statement of its own, below the comment."""
     code = ""
+    alone = True  # the next step starts a statement
     for step, piece in pieces:
         if isinstance(piece, Unsupported):  # pragma: no cover - never raised for Broom
             code += f"\nraise NotImplementedError({piece.reason!r})"
             break
-        code = f"df = df{piece}" if not code else code + " \\\n    " + piece
+        comment = "".join(line + "\n" for line in comment_lines(step))
+        if alone or comment:
+            code += ("\n\n" if code else "") + comment + f"df = df{piece}"
+        else:
+            code += " \\\n    " + piece
+        alone = bool(comment)
     return own.resolve(code, state)
 
 

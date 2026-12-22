@@ -23,6 +23,7 @@ the same code as a Jupyter notebook (one cell per step).
 
 import copy
 import json
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -405,7 +406,8 @@ class CodeGenerator:
         The script of :meth:`render_script` as a Jupyter notebook (nbformat 4 JSON text).
 
         Cells: a title, the setup (imports, helpers and reading the data), a
-        markdown and a code cell for each step, and the summary at the end.
+        markdown and a code cell for each step, and the summary at the end. The
+        comment of a step is a markdown cell between those two.
         Running the cells in order does what the script does. Python targets
         use the ``python3`` kernel and R the ``ir`` kernel; SQL Server
         scripts have no notebook.
@@ -429,6 +431,9 @@ class CodeGenerator:
                 name = step.shown
                 summary = step.summary or (registry.get(name).summary if registry.exists(name) else "")
                 cells.append(_markdown_cell(f"## Step {index}: `{name}`" + (f"\n\n{summary}" if summary else "")))
+                if step.comment:  # in a cell of its own, and not again in the code
+                    cells.append(_markdown_cell(step.comment))
+                    group = [(replace(step, comment=None), group[0][1]), *group[1:]]
                 code = _without_step_title(self._assemble(group))
                 if code.strip():
                     cells.append(_code_cell(code))

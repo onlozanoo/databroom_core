@@ -24,6 +24,8 @@ se vuelve a ejecutar sobre los mismos datos u otros, y sirve de base para genera
 
 - `steps`: cada paso conserva la estructura de la versión 1 (`function`, `args`, `kwargs`). Los
   parámetros son JSON: condiciones y fórmulas como texto o DSL, y otros conjuntos de datos por alias.
+- `comment` (opcional, desde 1.0.1): descripción del paso en Markdown. Ver
+  [Comentarios de los pasos](#comentarios-de-los-pasos-101).
 - `datasets`: origen de los conjuntos usados por alias (cruces, concatenaciones, conciliaciones,
   integridad referencial). Las rutas relativas se resuelven desde la carpeta del archivo de pipeline.
   Los datasets producidos por los pasos (`output=...`) no se guardan: se recrean al ejecutar.
@@ -154,6 +156,40 @@ ofrece `cell_value(df, fila, columna)`, que devuelve el valor exacto de una celd
 columna (texto vacío = vacío; números con punto decimal; `true/false`, `sí/no`, `1/0`; fechas ISO) o lanza un
 error con un mensaje para el usuario. `cell_parser(df, columna)` devuelve esa conversión para muchos valores de
 una columna (lee el tipo una sola vez; su atributo `category` es el tipo de la columna).
+
+## Filas eliminadas a mano (`remove_rows`, 1.0.1)
+
+`remove_rows` elimina las filas que indiques por su posición, desde 0, en los datos que recibe el paso. Cada elemento de
+`rows` es una posición o un rango `[primera, última]`, con ambas incluidas:
+
+```json
+{"function": "remove_rows", "args": [], "kwargs": {"rows": [3, [10, 19]]}}
+```
+
+- Las posiciones se guardan ordenadas y unidas: `[5, 3, 4]` queda como `[[3, 5]]`.
+- Solo se guardan las posiciones. Si cambia un paso anterior o el archivo, se eliminan las filas que estén en ellas,
+  aunque sean otras. Cuando una condición describe las filas, `filter_rows` es más seguro.
+- Una posición que no existe detiene el paso, también en el código generado.
+- Se exporta a Broom, pandas, polars, R y T-SQL. En T-SQL la posición depende del `ORDER BY` de la carga: indica la
+  columna que da el orden original, como avisa el propio script.
+- `check_steps` y `preview_step` prueban los pasos con las primeras filas: de `remove_rows` y `edit_cells` solo prueban
+  las posiciones que están entre ellas.
+
+## Comentarios de los pasos (1.0.1)
+
+Un paso puede llevar un `comment`: por qué está ahí, en Markdown.
+
+```json
+{"function": "filter_rows", "args": [], "kwargs": {"where": "importe > 0"},
+ "comment": "Los importes negativos son **devoluciones**: se tratan aparte."}
+```
+
+- No cambia lo que hace el paso ni obliga a ejecutarlo de nuevo (`databroom.core.history` no lo tiene en cuenta).
+  `run_steps`, `run_pipeline` y `save_pipeline` lo conservan. Uno en blanco no se guarda.
+- El código generado lo escribe encima del código del paso, como líneas de comentario del lenguaje: nada de su texto
+  puede ejecutarse. En Broom y en R, donde los pasos van encadenados, un paso con comentario es una sentencia aparte.
+- En los notebooks (`render_notebook`) es una celda Markdown propia, entre el título del paso y su código.
+- Las versiones anteriores leen el pipeline y lo ignoran.
 
 ## Snapshots de entradas secundarias (0.8)
 

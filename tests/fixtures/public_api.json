@@ -407,6 +407,10 @@
       "kind": "method",
       "signature": "(self, n, last=False)"
      },
+     "remove_rows": {
+      "kind": "method",
+      "signature": "(self, rows)"
+     },
      "rename_column": {
       "kind": "method",
       "signature": "(self, old, new)"
@@ -814,6 +818,10 @@
      "remove_n_rows": {
       "kind": "method",
       "signature": "(self, n, last=False)"
+     },
+     "remove_rows": {
+      "kind": "method",
+      "signature": "(self, rows)"
      },
      "rename_column": {
       "kind": "method",
@@ -1872,7 +1880,7 @@
    "PROBLEMS": {
     "kind": "constant",
     "type": "dict",
-    "value": "{'cells': 'it changes cells by their position, which only makes sense in the data where they were edited', 'datasets': 'it uses another dataset', 'output': 'it stores its result as another dataset', 'own': \"it is a user's own operation\", 'unknown': 'the operation is not available'}"
+    "value": "{'cells': 'it changes cells or rows by their position, which only makes sense in the data where they were chosen', 'datasets': 'it uses another dataset', 'output': 'it stores its result as another dataset', 'own': \"it is a user's own operation\", 'unknown': 'the operation is not available'}"
    },
    "prepare_step": {
     "kind": "function",
@@ -2023,7 +2031,7 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, name, func, impl, category, params, kind='transform', summary='', legacy=False, order_sensitive=False, expand=None, supports_output=False, example=None, resolve=None, dataset_refs=None, row_local=False, internal=False, prepare=None, recorded=None, row_local_for=None)"
+      "signature": "(self, name, func, impl, category, params, kind='transform', summary='', legacy=False, order_sensitive=False, expand=None, supports_output=False, example=None, resolve=None, dataset_refs=None, row_local=False, internal=False, prepare=None, recorded=None, row_local_for=None, on_sample=None)"
      },
      "bind": {
       "kind": "method",
@@ -2079,6 +2087,10 @@
      "normalize": {
       "kind": "method",
       "signature": "(self, df, args=(), kwargs=None, datasets=None)"
+     },
+     "on_sample": {
+      "kind": "attribute",
+      "value": "None"
      },
      "order_sensitive": {
       "kind": "attribute",
@@ -3494,6 +3506,17 @@
      "default": "False",
      "kind": "bool",
      "name": "last"
+    }
+   ]
+  },
+  "remove_rows": {
+   "category": "cleaning",
+   "kind": "transform",
+   "params": [
+    {
+     "default": "<required>",
+     "kind": "list",
+     "name": "rows"
     }
    ]
   },

@@ -1,6 +1,7 @@
 # databroom/generators/emitters/pandas.py
 """Plain pandas code (no databroom dependency)."""
 
+import textwrap
 from typing import Any, Dict, List, Tuple
 
 from databroom.core.backends import pandas_ops
@@ -9,7 +10,7 @@ from databroom.core.backends.pandas import table as T
 from databroom.core.expr import pandas_funcs
 from databroom.core.expr.parser import parse_condition, parse_expression
 from databroom.core.expr.printers import PandasPrinter, helper_sources
-from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, own
+from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, comment_lines, own
 from databroom.generators.emitters.inline import collect
 
 TEMPLATE = "pandas_pipeline.py.j2"
@@ -268,6 +269,21 @@ def _edit_cells(step, state):
     return [f"{DST} = edit_cells({SRC}, {edits_literal(step.params['edits'])})"]
 
 
+def rows_literal(rows) -> str:
+    """Python literal of the rows of remove_rows, in several lines when they are many."""
+    text = repr(list(rows))
+    if len(text) <= 90:
+        return text
+    lines = textwrap.wrap(", ".join(repr(item) for item in rows), 100, break_long_words=False)
+    return "[\n" + "".join(f"    {line}\n" for line in lines) + "]"
+
+
+@emitter.handles("remove_rows")
+def _remove_rows(step, state):
+    _inline(state, T.remove_rows)
+    return [f"{DST} = remove_rows({SRC}, {rows_literal(step.params['rows'])})"]
+
+
 # ---------------------------------------------------------------------------
 # Assembly
 # ---------------------------------------------------------------------------
@@ -279,7 +295,7 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
 def assemble_steps(pieces: List[Tuple[Step, Any]]) -> str:
     blocks = []
     for step, piece in pieces:
-        title = f"# Step {step.index}: {step.heading}"
+        title = "\n".join([f"# Step {step.index}: {step.heading}", *comment_lines(step)])
         if isinstance(piece, Unsupported):
             blocks.append(f"{title}\nraise "
                           f"NotImplementedError({f'databroom: {step.shown} cannot be exported: {piece.reason}'!r})")

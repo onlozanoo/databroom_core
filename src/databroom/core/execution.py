@@ -26,7 +26,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 from databroom.core import engine as eng
 from databroom.core import registry
 from databroom.core.broom import Broom
-from databroom.core.pipeline_io import clean_step
+from databroom.core.pipeline_io import clean_step, step_comment
 
 DEFAULT_SAMPLE_ROWS = 1000
 
@@ -61,9 +61,27 @@ def _is_disabled(step: Any) -> bool:
 def _run_one(broom: Broom, index: int, step: Mapping[str, Any]) -> None:
     function, args, kwargs = _step_parts(index, step)
     try:
+        comment = step_comment(step)
         broom.apply(function, *args, **kwargs)
     except Exception as exc:  # validation (OperationError, TypeError) or engine errors
         raise StepExecutionError(index, function, str(exc)) from exc
+    broom.pipeline.comment_last(comment)
+
+
+def _on_sample(broom: Broom, index: int, step: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+    """``step`` as it can run on ``broom``, which holds only the first rows of the data: without the row positions
+    that are not there (``None`` when it names no other row, so it changes nothing here)."""
+    function, args, kwargs = _step_parts(index, step)
+    spec = registry.get(function)
+    if spec.on_sample is None:
+        return step
+    df = broom.get_df()
+    try:
+        params = spec.normalize(df, args, kwargs, datasets=broom.pipeline.datasets)
+    except Exception as exc:
+        raise StepExecutionError(index, function, str(exc)) from exc
+    params = spec.on_sample(params, eng.shape(df)[0])
+    return None if params is None else {"function": function, "args": [], "kwargs": params}
 
 
 def register_datasets(broom: Broom, datasets: Optional[Mapping[str, Any]]) -> Broom:
@@ -217,7 +235,8 @@ def check_steps(data, steps: Sequence[Mapping[str, Any]], start: int = 0,
             reported.
         sample_rows: number of leading rows to use (>= 1), or ``None`` to use
             every row. On a sample a step that depends on the values may
-            behave differently on the full data (see :attr:`StepsCheck.sampled`).
+            behave differently on the full data (see :attr:`StepsCheck.sampled`),
+            and one that names rows by position is checked on those the sample has.
     """
     if sample_rows is not None and sample_rows < 1:
         raise ValueError("sample_rows must be >= 1 or None")
@@ -235,6 +254,7 @@ def check_steps(data, steps: Sequence[Mapping[str, Any]], start: int = 0,
 
     checks: List[StepCheck] = []
     failed = False
+    sampled = eng.shape(sample)[0] < total_rows
     steps = list(steps)
     for index in range(start, len(steps)):
         step = steps[index]
@@ -245,7 +265,9 @@ def check_steps(data, steps: Sequence[Mapping[str, Any]], start: int = 0,
             checks.append(StepCheck(index, function, DISABLED, columns=_schema(work.get_df())))
         else:
             try:
-                _run_one(work, index, step)
+                tried = _on_sample(work, index, step) if sampled else step
+                if tried is not None:
+                    _run_one(work, index, tried)
             except StepExecutionError as exc:
                 failed = True
                 checks.append(StepCheck(index, exc.function if exc.function != "?" else function,
@@ -316,9 +338,18 @@ def preview_step(data, function: str, args: Iterable[Any] = (), kwargs: Optional
     if isinstance(data, Broom):
         for alias, entry in _source_datasets(data):
             preview.pipeline.datasets.add(alias, entry.df, source=entry.source)
-    preview.apply(function, *list(args), **dict(kwargs or {}))
-
-    record = preview.get_history()[-1]
+    if spec.on_sample is not None and eng.shape(sample)[0] < total_rows:
+        # its row positions are those of the whole data: only the ones of the sample can be shown
+        params = spec.normalize(df, list(args), dict(kwargs or {}), datasets=preview.pipeline.datasets)
+        if spec.on_sample(params, total_rows) != params:
+            raise registry.OperationError(f"{function}: some of the rows do not exist (the data has {total_rows} rows)")
+        shown = spec.on_sample(params, eng.shape(sample)[0])
+        if shown is not None:
+            preview.apply(function, **shown)
+        record: Dict[str, Any] = {"function": spec.name, "args": [], "kwargs": params}
+    else:
+        preview.apply(function, *list(args), **dict(kwargs or {}))
+        record = preview.get_history()[-1]
     output = (record.get("kwargs") or {}).get("output")
     result = preview.get_dataset(output) if output else preview.get_df()
     return StepPreview(

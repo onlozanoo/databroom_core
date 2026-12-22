@@ -379,3 +379,15 @@ def edit_cells(df: pd.DataFrame, edits: List[Dict[str, Any]]) -> pd.DataFrame:
         s.iloc[[e["row"] for e in items]] = news
         out[column] = s
     return out
+
+
+def remove_rows(df: pd.DataFrame, rows: List[Any]) -> pd.DataFrame:
+    """Drop rows by position (from 0): each item is a position or a [first, last] range, both included."""
+    n = len(df)
+    keep = np.ones(n, dtype=bool)
+    for item in rows:
+        first, last = item if isinstance(item, (list, tuple)) else (item, item)
+        if last >= n:
+            raise ValueError(f"remove_rows: row {last} does not exist (the data has {n} rows)")
+        keep[first:last + 1] = False
+    return df[keep].reset_index(drop=True)

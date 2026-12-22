@@ -11,7 +11,7 @@ from databroom.core.expr.parser import parse_condition, parse_expression
 from databroom.core.expr.printers import PolarsPrinter, helper_sources
 from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, own
 from databroom.generators.emitters.inline import collect
-from databroom.generators.emitters.pandas import _cols, edits_literal
+from databroom.generators.emitters.pandas import _cols, edits_literal, rows_literal
 
 TEMPLATE = "polars_pipeline.py.j2"
 SRC, DST = "$SRC", "$DST"
@@ -253,6 +253,12 @@ def _edit_cells(step, state):
     return [f"{DST} = edit_cells({SRC}, {edits_literal(step.params['edits'])})"]
 
 
+@emitter.handles("remove_rows")
+def _remove_rows(step, state):
+    _inline(state, T.remove_rows)
+    return [f"{DST} = remove_rows({SRC}, {rows_literal(step.params['rows'])})"]
+
+
 # ---------------------------------------------------------------------------
 # Assembly
 # ---------------------------------------------------------------------------
@@ -267,8 +273,8 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
 # only select, filter, sort, rename or reorder rows and columns, or add a row number.
 KEEPS_TYPES = frozenset({
     "add_row_index", "drop_columns", "drop_duplicates", "filter_rows", "keep_columns", "normalize_column_names",
-    "remove_empty_cols", "remove_empty_rows", "remove_n_rows", "rename_column", "rename_columns", "reorder_columns",
-    "select_columns", "sort_rows", "standardize_column_names",
+    "remove_empty_cols", "remove_empty_rows", "remove_n_rows", "remove_rows", "rename_column", "rename_columns",
+    "reorder_columns", "select_columns", "sort_rows", "standardize_column_names",
 })
 
 

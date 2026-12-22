@@ -4,9 +4,10 @@
 import json
 import math
 import re
+import textwrap
 from typing import Any, List, Tuple
 
-from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, own
+from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, comment_lines, own
 
 TEMPLATE = "R_pipeline.R.j2"
 
@@ -238,6 +239,16 @@ R_OP_HELPERS["db_edit_cells"] = (
     "}"
 )
 
+R_OP_HELPERS["db_remove_rows"] = (
+    "db_remove_rows <- function(df, rows) {\n"
+    "  if (max(rows) > nrow(df)) {\n"
+    "    stop(sprintf(\"remove_rows: row %d does not exist (the data has %d rows)\", as.integer(max(rows)) - 1L, "
+    "nrow(df)))\n"
+    "  }\n"
+    "  df[-rows, , drop = FALSE]\n"
+    "}"
+)
+
 _OP_HELPER_DEPS = {"db_to_number": ["db_strip"], "db_parse_iso": ["db_strip"], "db_edit_cells": []}
 
 
@@ -453,6 +464,17 @@ def _edit_cells(step, state):
             new = _edit_vector([e["new"] for e in items])
         pieces.append(f"db_edit_cells({string(column)}, {rows}, {old}, {new})")
     return pieces
+
+
+@emitter.handles("remove_rows")
+def _remove_rows(step, state):
+    _helper(state, "db_remove_rows")
+    items = [f"{item[0] + 1}:{item[1] + 1}" if isinstance(item, list) else f"{item + 1}L"
+             for item in step.params["rows"]]
+    text = f"c({', '.join(items)})"
+    if len(text) > 90:
+        text = "c(\n" + "\n".join(f"    {line}" for line in textwrap.wrap(", ".join(items), 100)) + "\n  )"
+    return f"db_remove_rows({text})"
 
 
 def _edit_strings(values) -> str:
@@ -965,9 +987,11 @@ def context(state: EmitState):
 # ---------------------------------------------------------------------------
 
 def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
-    """Sequential statements; consecutive verbs on df are chained with %>%."""
+    """Sequential statements; consecutive verbs on df are chained with %>%. The verbs of a step with a comment are
+    chained apart, below the comment."""
     lines: List[str] = []
     chain: List[str] = []
+    commented = None  # index of the step whose comment was written last
 
     def flush():
         if chain:
@@ -975,6 +999,12 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
             chain.clear()
 
     for step, piece in pieces:
+        if step.comment or (commented is not None and step.index != commented):
+            flush()
+            commented = None
+        if step.comment:
+            lines.append(_Comment("\n".join(comment_lines(step))))
+            commented = step.index
         if isinstance(piece, Unsupported):
             flush()
             reason = f"databroom: step {step.index} ({step.shown}) has no faithful R translation: {piece.reason}"
@@ -1012,7 +1042,14 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
             continue
         chain.append(piece)
     flush()
-    return "\n\n".join(lines)
+    code = ""
+    for before, line in zip([None, *lines], lines):
+        code += ("" if before is None else "\n" if isinstance(before, _Comment) else "\n\n") + line
+    return code
+
+
+class _Comment(str):
+    """The comment of a step: what it describes goes on the next line."""
 
 
 emitter.handles("custom_function")(own.unavailable("R"))

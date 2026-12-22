@@ -52,6 +52,14 @@ Additive: existing code, pipelines and generated scripts do not change.
   `Broom`. `options={"csv": {"sep": ";"}}` configures every file of a type and
   `file_options={"march.csv": {"sep": ","}}` a single one. With `errors="collect"` a file that fails does not stop the
   others.
+- **Remove rows by hand**: `broom.remove_rows([3, [10, 19]])` removes the rows at those positions (from 0; a pair is a
+  range with both ends), as a step that can be run again and is translated to every language. Only the positions are
+  recorded: when a condition describes the rows, `filter_rows` is safer.
+- **Comments on steps**: a pipeline step may have a `comment` in Markdown. It is kept when the pipeline runs and is
+  saved again, written above the step's code in every language, and in notebooks it is a Markdown cell between the
+  step's title and its code.
+- **Fix**: `check_steps` and `preview_step`, which try steps on the first rows, reported an `edit_cells` step that
+  changes a later row as an error.
 
 ## What's new in 1.0
 

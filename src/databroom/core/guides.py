@@ -309,6 +309,20 @@ GUIDES_LIST: List[Guide] = [
               "the check on the old value stops the step.",
               "Prefer a rule (replace_values, handle_missing) when the same correction applies to many rows.",
           ]),
+    Guide("remove_rows", "Remove rows by hand",
+          "Removes the rows at the positions you give, one by one or in ranges. Positions count from 0 in the data the "
+          "step receives.",
+          "For rows no rule describes: a total at the end of the table, a test record, a repeated heading.",
+          "loans", [
+              S("One row and a range", {"rows": [1, [3, 4]]},
+                "Removes the row at position 1 and those from 3 to 4, both included."),
+              S("A row that does not exist", {"rows": [500]},
+                "The table has fewer rows: the step stops and removes nothing.", fails=True),
+          ], LOANS_BASIC, tips=[
+              "Only the positions are recorded: if an earlier step or the file changes, other rows may be at those "
+              "positions. Check them after changing something before this step.",
+              "Prefer filter_rows when a condition describes the rows: it keeps working when the data changes.",
+          ]),
     # ------------------------------------------------------------------ standardization
     Guide("cast_types", "Convert data types",
           "Converts columns to integer, decimal, text, boolean, date, datetime or category.",

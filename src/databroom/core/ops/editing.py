@@ -1,6 +1,6 @@
 # databroom/core/ops/editing.py
 """
-Editing: manual changes to individual cells.
+Editing: manual changes to individual cells and rows.
 
 ``edit_cells`` records each change as ``{row, column, old, new}``. The row is a
 position (0-based) in the data the step receives, and ``old`` is the value the
@@ -12,6 +12,10 @@ Values are JSON scalars and keep the column type: numbers for numeric
 columns, true / false for boolean columns, ISO text for date columns and text
 for text columns. ``None`` empties the cell.
 
+``remove_rows`` drops rows chosen by hand. It records only their positions
+(0-based, in the data the step receives), as numbers and ``[first, last]``
+ranges, so the step removes the rows at those positions whatever they hold.
+
 Interfaces use two helpers: :func:`cell_value` reads the exact value of a cell
 (to record ``old``) and :func:`parse_cell_text` turns what the user typed or
 pasted into a value of the column type (:func:`cell_parser` does the same for
@@ -20,7 +24,7 @@ many values of one column; its ``category`` attribute is the column type).
 
 import datetime as _dt
 import math
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 from databroom.core import engine as _engine
 from databroom.core.backends.common import parse_bool_text
@@ -177,6 +181,12 @@ def _scalar(value: Any, what: str) -> Any:
     raise ValueError(f"{what} must be a number, text, true/false or null, got {value!r}")
 
 
+def _edits_on_sample(params: Dict[str, Any], rows: int) -> Optional[Dict[str, Any]]:
+    """The edits of the first ``rows`` rows (``None``: there are none)."""
+    edits = [e for e in params["edits"] if e["row"] < rows]
+    return {**params, "edits": edits} if edits else None
+
+
 def _normalize_edits(value: List[Any]) -> List[Dict[str, Any]]:
     if not value:
         raise ValueError("edits cannot be empty")
@@ -245,6 +255,7 @@ def _check_value(df, column: str, category: str, value: Any, what: str) -> Any:
               ui={"item_fields": ["row", "column", "old", "new"]}),
     ],
     order_sensitive=True,
+    on_sample=_edits_on_sample,
     example={"edits": [{"row": 2, "column": "balance", "old": None, "new": 1800.0}]},
 )
 def edit_cells(df, edits):
@@ -268,3 +279,67 @@ def edit_cells(df, edits):
             "new": _check_value(df, column, categories[column], e["new"], where),
         })
     return backend(df, "table").edit_cells(df, normalized)
+
+
+# ---------------------------------------------------------------------------
+# remove_rows
+# ---------------------------------------------------------------------------
+
+def _position(value: Any, what: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"{what} must be a position >= 0, got {value!r}")
+    return value
+
+
+def _normalize_rows(value: List[Any]) -> List[Any]:
+    """Positions and ``[first, last]`` ranges sorted and joined: the same rows are always recorded the same way."""
+    if not value:
+        raise ValueError("rows cannot be empty")
+    ranges = []
+    for i, item in enumerate(value):
+        if isinstance(item, (list, tuple)):
+            if len(item) != 2:
+                raise ValueError(f"item {i} must be a position or a [first, last] range, got {item!r}")
+            first, last = (_position(edge, f"item {i}: each end of the range") for edge in item)
+            if last < first:
+                raise ValueError(f"item {i}: the range {list(item)!r} ends before it starts")
+        else:
+            first = last = _position(item, f"item {i}")
+        ranges.append((first, last))
+    joined: List[List[int]] = []
+    for first, last in sorted(ranges):
+        if joined and first <= joined[-1][1] + 1:
+            joined[-1][1] = max(joined[-1][1], last)
+        else:
+            joined.append([first, last])
+    return [first if first == last else [first, last] for first, last in joined]
+
+
+def _rows_on_sample(params: Dict[str, Any], rows: int) -> Optional[Dict[str, Any]]:
+    """The positions of the first ``rows`` rows (``None``: there are none)."""
+    kept: List[Any] = []
+    for item in params["rows"]:
+        first, last = item if isinstance(item, list) else (item, item)
+        if first < rows:
+            kept.append([first, min(last, rows - 1)])
+    return {**params, "rows": _normalize_rows(kept)} if kept else None
+
+
+@operation(
+    category="cleaning",
+    params=[
+        Param("rows", "list", validator=_normalize_rows,
+              help="Rows to remove: 0-based positions and [first, last] ranges (both included) in the data the step "
+                   "receives"),
+    ],
+    order_sensitive=True,
+    on_sample=_rows_on_sample,
+    example={"rows": [1, [3, 4]]},
+)
+def remove_rows(df, rows):
+    """Remove rows chosen by hand, by their position."""
+    total = _engine.shape(df)[0]
+    last = rows[-1][1] if isinstance(rows[-1], list) else rows[-1]
+    if last >= total:
+        raise OperationError(f"remove_rows: row {last} does not exist (the data has {total} rows)")
+    return backend(df, "table").remove_rows(df, rows)

@@ -258,6 +258,12 @@ class CleaningPipeline:
         debug_log(f"After {spec.name} - shape {self.df.shape}, history {len(self.history_list)}", "PIPELINE")
         return self.df
 
+    def comment_last(self, comment):
+        """Keep ``comment`` (Markdown text, or ``None``) with the last step of the history: it is saved in
+        pipeline files and written in the generated code."""
+        if comment is not None:
+            self.history_list[-1]["comment"] = comment
+
     # ------------------------------------------------------------------
     # Datasets
     # ------------------------------------------------------------------
@@ -339,4 +345,5 @@ class CleaningPipeline:
         with custom.trusted() if own and trust_code else nullcontext():
             for record in steps:
                 self.execute_operation(record["function"], *record.get("args", []), **record.get("kwargs", {}))
+                self.comment_last(record.get("comment"))
         debug_log(f"Pipeline reconstructed - shape: {self.df.shape}", "PIPELINE")

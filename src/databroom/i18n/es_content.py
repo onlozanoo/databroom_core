@@ -1437,4 +1437,25 @@ MESSAGES = {
         "Las filas son posiciones en los datos que recibe el paso: si un paso anterior elimina u ordena filas, la comprobación del valor anterior detiene el paso.",
     "Prefer a rule (replace_values, handle_missing) when the same correction applies to many rows.":
         "Prefiere una regla (replace_values, handle_missing) cuando la misma corrección se aplica a muchas filas.",
+    # remove_rows
+    "Rows to remove: 0-based positions and [first, last] ranges (both included) in the data the step receives":
+        "Filas que se eliminan: posiciones desde 0 y rangos [primera, última] (ambas incluidas) en los datos que recibe el paso",
+    "Remove rows by hand":
+        "Eliminar filas a mano",
+    "Removes the rows at the positions you give, one by one or in ranges. Positions count from 0 in the data the step receives.":
+        "Elimina las filas de las posiciones que indiques, una a una o en rangos. Las posiciones se cuentan desde 0 en los datos que recibe el paso.",
+    "For rows no rule describes: a total at the end of the table, a test record, a repeated heading.":
+        "Para filas que ninguna regla describe: un total al final de la tabla, un registro de prueba, un encabezado repetido.",
+    "One row and a range":
+        "Una fila y un rango",
+    "Removes the row at position 1 and those from 3 to 4, both included.":
+        "Elimina la fila de la posición 1 y las que van de la 3 a la 4, ambas incluidas.",
+    "A row that does not exist":
+        "Una fila que no existe",
+    "The table has fewer rows: the step stops and removes nothing.":
+        "La tabla tiene menos filas: el paso se detiene y no elimina nada.",
+    "Only the positions are recorded: if an earlier step or the file changes, other rows may be at those positions. Check them after changing something before this step.":
+        "Solo se guardan las posiciones: si cambia un paso anterior o el archivo, en esas posiciones puede haber otras filas. Compruébalas después de cambiar algo antes de este paso.",
+    "Prefer filter_rows when a condition describes the rows: it keeps working when the data changes.":
+        "Prefiere filter_rows cuando una condición describe las filas: sigue funcionando cuando los datos cambian.",
 }

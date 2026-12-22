@@ -52,7 +52,7 @@ class MacroError(OperationError):
 PROBLEMS = {
     "unknown": "the operation is not available",
     "own": "it is a user's own operation",
-    "cells": "it changes cells by their position, which only makes sense in the data where they were edited",
+    "cells": "it changes cells or rows by their position, which only makes sense in the data where they were chosen",
     "datasets": "it uses another dataset",
     "output": "it stores its result as another dataset",
 }
@@ -66,7 +66,7 @@ def step_problem(step: Mapping[str, Any]) -> Optional[str]:
     spec = registry.get(function)
     if spec.internal:
         return "own"
-    if spec.name == "edit_cells":
+    if spec.name in ("edit_cells", "remove_rows"):
         return "cells"
     try:
         params = spec.bind(list(step.get("args") or []), dict(step.get("kwargs") or {}))

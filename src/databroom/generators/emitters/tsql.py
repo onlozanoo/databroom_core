@@ -18,6 +18,7 @@ Semantics kept identical to the engines:
   that THROW if the data does not produce the same result.
 """
 
+import re
 from typing import Any, Dict, List, Tuple
 
 from databroom.core.backends._text import transform_column_names
@@ -31,7 +32,7 @@ from databroom.core.expr.printers import (
     sql_literal,
     sql_string,
 )
-from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, own
+from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, comment_lines, own
 
 TEMPLATE = "tsql_pipeline.sql.j2"
 ROW = "[_db_row]"
@@ -575,6 +576,27 @@ def _sort(step, state):
 @emitter.handles("edit_cells")
 def _edit_cells(step, state):
     raise Unsupported("edit_cells changes cells by row position; T-SQL tables have no stable row order to target")
+
+
+#: SQL Server cannot plan a condition with many thousands of values or alternatives.
+MAX_ROW_ITEMS = 1000
+
+
+@handles("remove_rows")
+def _remove_rows(step, state):
+    columns, dtypes = _schema(step, state)
+    rows = step.params["rows"]
+    if len(rows) > MAX_ROW_ITEMS:
+        raise Unsupported(f"it removes rows in more than {MAX_ROW_ITEMS} places, too many for one T-SQL condition")
+    single = [str(item + 1) for item in rows if not isinstance(item, list)]
+    tests = [f"[_db_rn] IN ({', '.join(single)})"] if single else []
+    tests += [f"[_db_rn] BETWEEN {item[0] + 1} AND {item[1] + 1}" for item in rows if isinstance(item, list)]
+    last = rows[-1][1] if isinstance(rows[-1], list) else rows[-1]
+    guard = (f"IF (SELECT COUNT_BIG(*) FROM {SRC}) <= {last}\n    "
+             + _throw(f"remove_rows: row {last} does not exist") + "\n")
+    inner = f"SELECT *, ROW_NUMBER() OVER (ORDER BY {ROW}) AS [_db_rn] FROM {SRC}"
+    sql = f"SELECT {_cols_sql(columns)}\nINTO {DST}\nFROM ({inner}) AS t\nWHERE NOT ({' OR '.join(tests)});"
+    return Piece([guard + sql], columns, dtypes)
 
 
 @handles("add_row_index")
@@ -1139,10 +1161,11 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
     current = "#s0"
     counter = 0
     blocks = []
+    tables = ["#s0"]
     final_columns = None
     for step, piece in pieces:
         label = step.shown
-        title = f"-- Step {step.index}: {step.heading}"
+        title = "\n".join([f"-- Step {step.index}: {step.heading}", *comment_lines(step, "--")])
         if isinstance(piece, Unsupported):
             blocks.append(f"{title}\n" + _throw(f"{label} cannot be exported to SQL Server: {piece.reason}"))
             break
@@ -1153,16 +1176,16 @@ def assemble(pieces: List[Tuple[Step, Any]], state: EmitState) -> str:
             counter += 1
             dst = f"#s{counter}"
         statements = [s.replace(SRC, current).replace(DST, dst) for s in piece.statements]
+        for statement in statements:
+            tables += re.findall(r"INTO (#\w+)", statement)
         blocks.append(f"{title}\nDROP TABLE IF EXISTS {dst};\n" + "\n".join(statements))
         if not step.output:
             current = dst
             final_columns = piece.columns
     st["final"] = current
     st["final_columns"] = final_columns
-    script = "\n\n".join(blocks)
-    import re as _re
-    st["temp_tables"] = ["#s0"] + list(dict.fromkeys(_re.findall(r"INTO (#\w+)", script)))
-    return script
+    st["temp_tables"] = list(dict.fromkeys(tables))
+    return "\n\n".join(blocks)
 
 
 def source_options(filename, options) -> Dict[str, Any]:

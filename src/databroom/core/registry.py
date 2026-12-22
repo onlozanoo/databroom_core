@@ -180,6 +180,9 @@ class OperationSpec:
     recorded: Optional[Callable[..., Tuple[Any, Dict[str, Any]]]] = None
     # When being row-local depends on the parameters: row_local_for(params) -> bool
     row_local_for: Optional[Callable[[Dict[str, Any]], bool]] = None
+    # Operations that name rows by position: on_sample(params, rows) -> the parameters for the first ``rows``
+    # rows only, or None when they name none of them. Used to try the operation on a sample
+    on_sample: Optional[Callable[[Dict[str, Any], int], Optional[Dict[str, Any]]]] = None
 
     def is_row_local(self, params: Optional[Dict[str, Any]] = None) -> bool:
         """``row_local`` of the operation with these (already checked) parameters."""
@@ -571,7 +574,8 @@ def operation(name: Optional[str] = None, *, category: str, params: Sequence[Par
               kind: str = TRANSFORM, summary: Optional[str] = None,
               order_sensitive: bool = False, supports_output: bool = False,
               expand=None, example: Optional[Dict[str, Any]] = None, resolve=None, dataset_refs=None,
-              row_local: bool = False, internal: bool = False, prepare=None, recorded=None, row_local_for=None):
+              row_local: bool = False, internal: bool = False, prepare=None, recorded=None, row_local_for=None,
+              on_sample=None):
     """
     Register a new operation.
 
@@ -626,6 +630,7 @@ def operation(name: Optional[str] = None, *, category: str, params: Sequence[Par
             prepare=prepare,
             recorded=recorded,
             row_local_for=row_local_for,
+            on_sample=on_sample,
         )
         register(spec)
         return public

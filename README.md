@@ -306,7 +306,7 @@ says where each of its features is now. Its **🎓 Learn** tab lives on in the t
 
 Databroom covers a catalog of 44 data preparation and validation operations (selection, cleaning,
 standardization, structure, integration, aggregation, time series, transformation and validation)
-through 52 operations (`databroom list`). Every operation runs on pandas and polars, is stored in
+through 53 operations (`databroom list`). Every operation runs on pandas and polars, is stored in
 JSON pipelines and is exported to the code targets that can express it faithfully.
 
 - Reference with parameters and examples: [docs/operations.md](docs/operations.md)

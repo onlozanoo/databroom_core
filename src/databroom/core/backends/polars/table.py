@@ -376,3 +376,18 @@ def edit_cells(df: pl.DataFrame, edits: List[Dict[str, Any]]) -> pl.DataFrame:
             values[e["row"]] = _edit_value(s.dtype, e["new"])
         replaced.append(pl.Series(column, values, dtype=s.dtype))
     return df.with_columns(replaced)
+
+
+def remove_rows(df: pl.DataFrame, rows: List[Any]) -> pl.DataFrame:
+    """Drop rows by position (from 0): each item is a position or a [first, last] range, both included."""
+    n = df.height
+    ranges = sorted(tuple(item) if isinstance(item, (list, tuple)) else (item, item) for item in rows)
+    parts, start = [], 0
+    for first, last in ranges:
+        if last >= n:
+            raise ValueError(f"remove_rows: row {last} does not exist (the data has {n} rows)")
+        parts.append(pl.repeat(True, max(first - start, 0), dtype=pl.Boolean, eager=True))
+        parts.append(pl.repeat(False, max(last + 1 - max(first, start), 0), dtype=pl.Boolean, eager=True))
+        start = max(start, last + 1)
+    parts.append(pl.repeat(True, n - start, dtype=pl.Boolean, eager=True))
+    return df.filter(pl.concat(parts))

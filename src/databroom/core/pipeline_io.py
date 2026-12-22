@@ -9,8 +9,13 @@ Format v2 (written by databroom >= 0.5)::
       "version": 2,
       "databroom_version": "0.6.0",
       "datasets": {"clients": {"path": "clients.csv", "file_type": "csv", "read_options": {}}},
-      "steps": [{"function": "remove_empty_cols", "args": [], "kwargs": {"threshold": 0.9}}]
+      "steps": [{"function": "remove_empty_cols", "args": [], "kwargs": {"threshold": 0.9},
+                 "comment": "Columns nobody filled in"}]
     }
+
+``comment`` (since 1.0.1, optional) is a description of the step in Markdown.
+It changes nothing of what the step does; the generated code and notebooks
+include it. Earlier versions ignore it.
 
 Format v1 (databroom <= 0.4) is a bare list of steps with the same
 ``{"function", "args", "kwargs"}`` structure (plus volatile metadata such as
@@ -19,7 +24,7 @@ in memory with :func:`migrate`.
 """
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 import numpy as np
 
@@ -53,12 +58,23 @@ def normalize_record(rec):
     return convert(rec)
 
 
+def step_comment(step: Mapping[str, Any]) -> Optional[str]:
+    """The Markdown comment of a step or history record; ``None`` when it has none or it is blank.
+    ``PipelineFormatError`` when it is not text."""
+    comment = step.get("comment")
+    if comment is not None and not isinstance(comment, str):
+        raise PipelineFormatError(f"The comment of a step must be text, got {type(comment).__name__}")
+    return comment if comment and comment.strip() else None
+
+
 def clean_step(record: Dict[str, Any]) -> Dict[str, Any]:
-    """Keep only the reproducible part of a history record."""
+    """Keep only the reproducible part of a history record, and its comment."""
     step = {key: record[key] for key in STEP_KEYS if key in record}
     step.setdefault("args", [])
     step.setdefault("kwargs", {})
-    return normalize_record(step)
+    step = normalize_record(step)
+    comment = step_comment(record)
+    return step if comment is None else {**step, "comment": comment}
 
 
 def build_document(history: List[Dict[str, Any]],
@@ -117,7 +133,12 @@ def migrate(document: Any) -> Dict[str, Any]:
         if not isinstance(args, list) or not isinstance(kwargs, dict):
             raise PipelineFormatError(f"Step {index + 1} ('{step['function']}'): invalid args/kwargs")
         function = LEGACY_ALIASES.get(step["function"], step["function"])
-        steps.append({"function": function, "args": args, "kwargs": kwargs})
+        try:
+            comment = step_comment(step)
+        except PipelineFormatError as exc:
+            raise PipelineFormatError(f"Step {index + 1} ('{step['function']}'): {exc}") from None
+        steps.append({"function": function, "args": args, "kwargs": kwargs,
+                      **({} if comment is None else {"comment": comment})})
     doc["steps"] = steps
     return doc
 

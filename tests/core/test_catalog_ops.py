@@ -88,6 +88,7 @@ CASES = [
         {"row": 2, "column": "name", "old": None, "new": "Eva"},
         {"row": 2, "column": "d", "old": None, "new": "2024-03-01"},
         {"row": 4, "column": "segment", "old": "C", "new": None}]})], {"sql"}),
+    ("remove_rows", [("sort_rows", {"by": ["amount"]}), ("remove_rows", {"rows": [0, [2, 3]]})], set()),
     ("derive", [("derive", {"expressions": {"total": "amount * qty", "share": "total / qty",
                                             "big": "total > 100", "label": "if_else(big, 'B', 'S')"}})], set()),
     ("one_hot", [("one_hot", {"columns": ["segment"], "prefix": "seg"})], set()),

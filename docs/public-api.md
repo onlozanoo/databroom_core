@@ -224,7 +224,7 @@ Operation registry: the single source of truth for every operation databroom can
 - class `Param(name, kind='any', default, help='', choices=(), nullable=False, min=None, max=None, must_exist=True, validator=None, ui=<factory>)`: Schema of one operation parameter.
   - `Param.required` (property): Whether the parameter has no default.
   - `Param.to_dict()`: Serializable description (for the CLI, GUI and documentation).
-- class `OperationSpec(name, func, impl, category, params, kind='transform', summary='', legacy=False, order_sensitive=False, expand=None, supports_output=False, example=None, resolve=None, dataset_refs=None, row_local=False, internal=False, prepare=None, recorded=None, row_local_for=None)`: Description of one operation.
+- class `OperationSpec(name, func, impl, category, params, kind='transform', summary='', legacy=False, order_sensitive=False, expand=None, supports_output=False, example=None, resolve=None, dataset_refs=None, row_local=False, internal=False, prepare=None, recorded=None, row_local_for=None, on_sample=None)`: Description of one operation.
   - `OperationSpec.is_row_local(params=None)`: ``row_local`` of the operation with these (already checked) parameters.
   - `OperationSpec.is_preset` (property): Whether the operation expands into other operations.
   - `OperationSpec.param_names` (property): Names of the parameters, in order.
@@ -276,7 +276,7 @@ Pipeline JSON persistence.
 - `STEP_KEYS` = `('function', 'args', 'kwargs')`
 - exception `PipelineFormatError` (ValueError): The pipeline file is not valid JSON or not a databroom pipeline.
 - `normalize_record(rec)`: Convert numpy scalars / tuples into plain JSON values.
-- `clean_step(record)`: Keep only the reproducible part of a history record.
+- `clean_step(record)`: Keep only the reproducible part of a history record, and its comment.
 - `build_document(history, datasets=None)`: The pipeline document (format v2) of a history: its steps and the datasets they read.
 - `save_pipeline(history=None, path='pipeline.json', datasets=None)`: Save a pipeline (v2 format). Returns True if successful.
 - `migrate(document)`: Return a v2 document from a v1 list or a v2 dict (validating the structure).
@@ -349,7 +349,7 @@ Macros: several steps saved as one operation, without any code.
 - `OPERATION` = `'macro'`
 - `FORMAT_NAME` = `'databroom-macro'`
 - `FORMAT_VERSION` = `1`
-- `PROBLEMS` = `{'cells': 'it changes cells by their position, which only makes sense in the data where they were edited', 'datasets': 'it uses another dataset', 'output': 'it stores its result as another dataset', 'own': "it is a user's own operation", 'unknown': 'the operation is not available'}`
+- `PROBLEMS` = `{'cells': 'it changes cells or rows by their position, which only makes sense in the data where they were chosen', 'datasets': 'it uses another dataset', 'output': 'it stores its result as another dataset', 'own': "it is a user's own operation", 'unknown': 'the operation is not available'}`
 - exception `MacroError` (OperationError): The document is not a usable macro.
 - class `MacroDefinition(name, title, description, steps, params, targets, document=<factory>)`: A macro document, checked.
   - `MacroDefinition.row_local` (property): Whether every step of the macro works row by row (see ``OperationSpec.row_local``).
