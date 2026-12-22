@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures" / "pipelines"
 TAGS = [
     "v0.5.0", "v0.6.0", "databroom-v0.7.0", "databroom-v0.7.1", "databroom-v0.8.0",
-    "databroom-v0.9.0", "databroom-v0.9.1", "databroom-v0.9.2", "databroom-v0.9.3",
+    "databroom-v0.9.0", "databroom-v0.9.1", "databroom-v0.9.2", "databroom-v0.9.3", "databroom-v1.0.0",
 ]
 
 # Runs inside the environment with the old version installed. Only uses what every version since 0.5 has
