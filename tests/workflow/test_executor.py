@@ -251,3 +251,10 @@ def test_a_pickle_is_never_read_from_a_workflow(tmp_path):
     node["config"]["definition"] = {"path": "loans.pkl", "read_options": {"trust_pickle": True}}
     result = wf.run_workflow(flow([node, output("out")], [edge("s", "out")]), base_dir=tmp_path)
     assert result.status == "failed" and "trust" in result.nodes["s"].message
+
+
+@pytest.mark.parametrize("window", [{"offset": -1}, {"limit": -1}])
+def test_a_window_outside_the_data_is_refused(tmp_path, window):
+    result = wf.run_workflow(chain(), inputs=loans(tmp_path))
+    with pytest.raises(wf.WorkflowError, match="0 or more"):
+        result.data("out", **window)

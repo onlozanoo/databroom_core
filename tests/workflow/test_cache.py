@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from databroom import workflow as wf
-from tests.workflow.graphs import operation
+from tests.workflow.graphs import edge, flow, operation, output, source
 from tests.workflow.runs import BIG_CLIENTS, chain, files, records, totals, loans
 
 
@@ -62,9 +62,9 @@ def test_the_digest_follows_what_is_computed():
     base = wf.semantic_digest(chain(operation("n", "filter_rows", where="balance > 1")))
     assert base != wf.semantic_digest(chain(operation("n", "filter_rows", where="balance > 2")))
     swapped = totals().document
-    for edge in swapped["definition"]["edges"]:
-        if edge["to"]["node"] == "joined":
-            edge["to"]["port"] = {"left": "right", "right": "left"}[edge["to"]["port"]]
+    for link in swapped["definition"]["edges"]:
+        if link["to"]["node"] == "joined":
+            link["to"]["port"] = {"left": "right", "right": "left"}[link["to"]["port"]]
     assert wf.semantic_digest(wf.parse_workflow(swapped)) != wf.semantic_digest(totals())
 
 
@@ -104,3 +104,20 @@ def test_a_small_cache_drops_the_least_recently_used():
     assert cache.size_bytes == 2 * one
     cache.clear()
     assert cache._get("a") is None and cache.size_bytes == 0
+
+
+def test_a_source_that_uses_your_own_functions_is_never_kept(tmp_path):
+    from databroom.core import custom
+
+    code = "import pandas as pd\n\n\ndef double(df: pd.DataFrame):\n    return df.assign(balance=df['balance'] * 2)\n"
+    node = source("s", "loans")
+    step = {"function": "custom_function", "kwargs": {"name": "double", "source": code, "params": {}}}
+    node["config"]["definition"] = {"path": "loans.csv", "steps": [step]}
+    workflow = flow([node, output("out")], [edge("s", "out")])
+    files(tmp_path)
+    cache = wf.MemoryCache()
+    with custom.trusted():
+        first = wf.run_workflow(workflow, base_dir=tmp_path, cache=cache)
+    assert list(first.data("out")["balance"]) == [200, 400, 600]
+    again = wf.run_workflow(workflow, base_dir=tmp_path, cache=cache)  # the code is not allowed here
+    assert again.status == "failed" and not again.nodes["s"].cached

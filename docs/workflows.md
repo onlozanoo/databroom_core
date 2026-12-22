@@ -157,7 +157,8 @@ workflow.run_workflow(flow, inputs=inputs, cache=cache)
 ```
 
 A node is identified by its configuration and by everything its inputs are made of, down to the contents of the files:
-after a change, only the nodes that depend on it are computed again. Positions, notes and names change nothing
+after a change, only the nodes that depend on it are computed again. A source whose history runs your own
+functions or macros is computed every time. Positions, notes and names change nothing
 (`semantic_digest(flow)`). A table given in memory has no identity, so nothing made from it is kept. The cache lives
 in memory and drops the least recently used results.
 

@@ -68,6 +68,8 @@ class RunResult:
         """A copy of the rows a node gave, or of ``limit`` of them from ``offset``."""
         if node_id not in self._tables:
             raise WorkflowError("no_data", f"Node '{node_id}' has no data in this run", node_id)
+        if offset < 0 or (limit is not None and limit < 0):
+            raise _request_error("'offset' and 'limit' are 0 or more")
         table = self._tables[node_id]
         if offset or limit is not None:
             table = (table.slice(offset, limit) if eng.is_polars(table)

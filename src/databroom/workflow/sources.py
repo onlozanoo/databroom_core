@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from databroom.core import engine as eng
+from databroom.core import registry
 from databroom.core.broom import Broom
 from databroom.core.execution import _apply_at, register_datasets
 from databroom.core.snapshots import SnapshotInfo, file_sha256, verify_snapshot
@@ -125,9 +126,19 @@ def resolve_sources(workflow: WorkflowDefinition, plan: Sequence[str], inputs: O
     return found
 
 
+def _runs_own_code(steps: Sequence[Any]) -> bool:
+    """Whether a history runs functions or macros of the user (the internal operations of the registry)."""
+    for step in steps:
+        name = step.get("function") if isinstance(step, Mapping) else None
+        if isinstance(name, str) and registry.exists(name) and registry.get(name).internal:
+            return True
+    return False
+
+
 def source_key(source: Source, engine: str, sample_rows: Optional[int]) -> Optional[str]:
-    """What identifies the data of a source, or ``None`` when nothing does (a table in memory)."""
-    if source.data is not None:
+    """What identifies the data of a source, or ``None`` when nothing does: a table in memory, or a history with the
+    user's own code, which may give something else each time and has to be allowed each time."""
+    if source.data is not None or _runs_own_code(source.steps):
         return None
     others = {alias: {**value, "path": Path(value["path"]).suffix, "content": file_sha256(value["path"])}
               for alias, value in source.datasets.items()}
