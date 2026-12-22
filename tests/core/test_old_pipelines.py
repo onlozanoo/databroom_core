@@ -1,4 +1,4 @@
-"""Pipelines saved by every version from 0.5.0 to 1.0.0 still load, migrate to format v2 and give the result those
+"""Pipelines saved by every version from 0.5.0 to 1.0.1 still load, migrate to format v2 and give the result those
 versions gave, with pandas and with polars (docs/compatibility.md).
 
 Each folder of tests/fixtures/pipelines/ was written by that version (tools/pipeline_fixtures.py): the pipelines it
@@ -20,7 +20,8 @@ from databroom.core import pipeline_io
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "pipelines"
 ORDERS = FIXTURES / "data" / "orders.csv"
-VERSIONS = ["0.5.0", "0.6.0", "0.7.0", "0.7.1", "0.8.0", "0.9.0", "0.9.1", "0.9.2", "0.9.3", "1.0.0"]
+VERSIONS = ["0.5.0", "0.6.0", "0.7.0", "0.7.1", "0.8.0", "0.9.0", "0.9.1", "0.9.2", "0.9.3", "1.0.0",
+            "1.0.1"]
 
 
 def _comparable(df):
@@ -62,6 +63,7 @@ def test_every_version_left_its_pipelines():
         report = json.loads((FIXTURES / version / "info.json").read_text(encoding="utf-8"))
         assert report["databroom"] == version
         expected = {"cleaning", "catalog", "integration", "validation"} | ({"own"} if version >= "0.9.2" else set())
+        expected |= {"by_hand"} if version >= "1.0.1" else set()
         assert set(report["pipelines"]) == expected
         for entry in report["pipelines"].values():
             assert entry["left_out"] == [] and entry["engines"] == ["pandas", "polars"]
@@ -85,3 +87,16 @@ def test_an_old_pipeline_gives_the_same_result(folder, name, engine):
         pandas_expected = pd.read_parquet(folder / "expected" / f"{name}.pandas.parquet")
         expected = _with_the_types_of_1_0(expected, result, pandas_expected)
     pd.testing.assert_frame_equal(_comparable(result), _comparable(expected))
+
+
+def test_the_comments_of_a_saved_pipeline_are_kept(tmp_path):
+    """1.0.1 is the first version that writes them: they are there after loading, running and saving again."""
+    saved = json.loads((FIXTURES / "1.0.1" / "by_hand.json").read_text(encoding="utf-8"))
+    comments = [step.get("comment") for step in saved["steps"]]
+    assert comments[0] is None and comments[1].startswith("Checked with the **shop**") and comments[2]
+
+    broom = Broom.from_file(str(ORDERS))
+    broom.run_pipeline(path=str(FIXTURES / "1.0.1" / "by_hand.json"))
+    broom.save_pipeline(str(tmp_path / "again.json"))
+    again = json.loads((tmp_path / "again.json").read_text(encoding="utf-8"))
+    assert again["steps"] == saved["steps"]

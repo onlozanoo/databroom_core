@@ -25,11 +25,12 @@ FIXTURES = ROOT / "tests" / "fixtures" / "pipelines"
 TAGS = [
     "v0.5.0", "v0.6.0", "databroom-v0.7.0", "databroom-v0.7.1", "databroom-v0.8.0",
     "databroom-v0.9.0", "databroom-v0.9.1", "databroom-v0.9.2", "databroom-v0.9.3", "databroom-v1.0.0",
+    "databroom-v1.0.1",
 ]
 
 # Runs inside the environment with the old version installed. Only uses what every version since 0.5 has
-# (Broom.from_file, Broom.apply, add_dataset, save_pipeline, registry.exists), plus apply_function and macros when the
-# version has them.
+# (Broom.from_file, Broom.apply, add_dataset, save_pipeline, registry.exists), plus apply_function, macros, rows removed
+# by hand and comments on steps when the version has them.
 WRITER = r'''
 import json, os, sys
 from importlib.metadata import version
@@ -99,6 +100,15 @@ if OWN:
         ("@function", {"column": "amount", "rate": 0.19}),
         ("macro", {"definition": MACRO, "params": {"column": ["city"]}}),
     ]
+COMMENTS = {}  # the comment of some steps, by pipeline and position
+if registry.exists("remove_rows"):  # 1.0.1, like the comments
+    PIPELINES["by_hand"] = [
+        ("clean_columns", {"remove_empty": False}),
+        ("remove_rows", {"rows": [1, [3, 4]]}),
+        ("filter_rows", {"where": "amount > 0"}),
+    ]
+    COMMENTS["by_hand"] = {1: "Checked with the **shop**:\n\n- the refund\n- the empty row and a repeated one",
+                           2: "Only *paid* amounts"}
 
 
 def run(engine, steps):
@@ -149,6 +159,16 @@ for name, steps in PIPELINES.items():
         frame.reset_index(drop=True).to_parquet(os.path.join("expected", f"{name}.{engine}.parquet"), index=False)
         if engine == "pandas":
             broom.save_pipeline(f"{name}.json")
+            if name in COMMENTS:  # they enter through the pipeline's steps; this version runs and saves them
+                with open(f"{name}.json", encoding="utf-8") as f:
+                    document = json.load(f)
+                for position, text in COMMENTS[name].items():
+                    document["steps"][position]["comment"] = text
+                with open(f"{name}.json", "w", encoding="utf-8") as f:
+                    json.dump(document, f)
+                broom = Broom.from_file(ORDERS, engine=engine)
+                broom.run_pipeline(path=f"{name}.json")
+                broom.save_pipeline(f"{name}.json")
         entry["engines"].append(engine)
 import shutil
 shutil.rmtree("logs", ignore_errors=True)  # early versions always wrote a debug log

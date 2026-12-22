@@ -1,0 +1,50 @@
+{
+ "databroom": "1.0.1",
+ "python": "3.11.1",
+ "pandas": "2.3.3",
+ "pipelines": {
+  "cleaning": {
+   "left_out": [],
+   "engines": [
+    "pandas",
+    "polars"
+   ]
+  },
+  "catalog": {
+   "left_out": [],
+   "engines": [
+    "pandas",
+    "polars"
+   ]
+  },
+  "integration": {
+   "left_out": [],
+   "engines": [
+    "pandas",
+    "polars"
+   ]
+  },
+  "validation": {
+   "left_out": [],
+   "engines": [
+    "pandas",
+    "polars"
+   ]
+  },
+  "own": {
+   "left_out": [],
+   "engines": [
+    "pandas",
+    "polars"
+   ]
+  },
+  "by_hand": {
+   "left_out": [],
+   "engines": [
+    "pandas",
+    "polars"
+   ]
+  }
+ },
+ "polars": "1.37.0"
+}
