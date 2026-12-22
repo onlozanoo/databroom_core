@@ -5,6 +5,7 @@ from typing import Optional
 
 from .console import make_console
 from .commands import clean_command, run_command, convert_command, list_operations, catalog_command, gui_command
+from .workflow import workflow_app
 
 # Create main application
 app = typer.Typer(
@@ -126,6 +127,8 @@ app.command(
     "catalog",
     help="[bold blue]Coverage catalog[/bold blue] of the 44 data preparation and validation operations"
 )(catalog_command)
+
+app.add_typer(workflow_app, name="workflow")
 
 # Register GUI command
 app.command(

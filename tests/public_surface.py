@@ -164,14 +164,21 @@ def cli():
 
     group = typer.main.get_command(app)
     out = {"<options>": sorted(opt for p in group.params for opt in p.opts + p.secondary_opts)}
-    for name, command in sorted(group.commands.items()):
-        items = []
-        for param in command.params:
-            if param.param_type_name == "argument":  # click's own word: typer's classes vary between versions
-                items.append(f"<{param.name}>")
-            else:
-                items += param.opts + param.secondary_opts
-        out[name] = sorted(items)
+
+    def add(prefix, commands):
+        for name, command in sorted(commands.items()):
+            if hasattr(command, "commands"):  # a group of commands: its own are listed as "group name"
+                add(f"{prefix}{name} ", command.commands)
+                continue
+            items = []
+            for param in command.params:
+                if param.param_type_name == "argument":  # click's own word: typer's classes vary between versions
+                    items.append(f"<{param.name}>")
+                else:
+                    items += param.opts + param.secondary_opts
+            out[prefix + name] = sorted(items)
+
+    add("", group.commands)
     return out
 
 

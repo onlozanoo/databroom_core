@@ -104,6 +104,71 @@ workflow.descendants(flow, ["n_filter"])  # what depends on a node
 - `check_graph(flow, node_ids=plan)` checks only what is going to run, so an unfinished branch does not stop another.
 - Columns and values are checked when a node runs, not here.
 
+## Running
+
+```bash
+databroom workflow run monthly.json --input loans=loans.csv --input clients=clients.csv \
+    --output out_totals=totals.parquet
+```
+
+```python
+result = workflow.run_workflow(flow, inputs={"loans": "loans.csv", "clients": clients_dataframe},
+                               base_dir="folder/of/the/file")
+result.status                        # "success", "failed" or "cancelled"
+result.nodes["joined"].rows          # status, rows, columns, engine, seconds, message of every node
+result.data("joined", limit=100)     # a copy of its rows
+workflow.publish_outputs(result, {"out_totals": "totals.parquet"}, overwrite=False)
+```
+
+- Only the catalog's `source`, `operation`, `combine` and `output` nodes run for now; a graph that needs a
+  `validation` or `subpipeline` node is refused (`unsupported_capability`) before anything runs.
+- `scope` and `targets` are those of `plan_nodes`: only what they need is checked, resolved and computed.
+- Nodes run one after another. The first one that fails stops the run: what depends on it is `blocked`, the rest
+  `not_run`. `cancel=` (a function) gives the run up before the next node, or the next step of a source.
+
+### The data of a source
+
+A source takes the input with its node id or, else, with its `config.source` name; without one, its
+`config.definition`. An input no source has is refused, and a source that cannot be found stops the run before it
+starts (`unresolved_source`). Each one is a table (pandas or polars), a file path, a snapshot or a definition:
+
+```json
+{"path": "loans.csv", "read_options": {"sep": ";"}, "sha256": "…",
+ "steps": [{"function": "filter_rows", "kwargs": {"where": "balance > 0"}}],
+ "datasets": {"clients": {"path": "clients.csv"}}}
+```
+
+`steps` is the history the file goes through, as in a [pipeline](pipelines.md), and `datasets` the files those steps
+read. A relative path in the document counts from the folder of the workflow file (`base_dir`). `"state": "original"`
+in the node's `config` reads the file without its history. Pickle files are not read from a workflow. A history that
+uses your own functions runs them only when your code [allows it](custom-operations.md).
+
+### Preview and full runs
+
+`mode="preview"` reads only the first `sample_rows` rows of each source (1000 by default). Every node made from a
+source that has more is marked `sample`: joins, aggregations or rankings on a sample can differ a lot from the real
+ones, and a preview is never published.
+
+### Cache
+
+```python
+cache = workflow.MemoryCache(max_bytes=512 * 1024 * 1024)
+workflow.run_workflow(flow, inputs=inputs, cache=cache)
+```
+
+A node is identified by its configuration and by everything its inputs are made of, down to the contents of the files:
+after a change, only the nodes that depend on it are computed again. Positions, notes and names change nothing
+(`semantic_digest(flow)`). A table given in memory has no identity, so nothing made from it is kept. The cache lives
+in memory and drops the least recently used results.
+
+### Publishing
+
+`publish_outputs` writes outputs of a successful full run as CSV, Excel, JSON or Parquet (the extension decides).
+It never replaces a file the run read, asks for `overwrite` to replace any other, and writes every file apart before
+moving it into place: a failure or a cancellation leaves what was there. Several files are not one transaction:
+`partial_publish` says in `published` which were written. The command line writes them only when the whole run
+succeeds, and ends with an error code when it does not.
+
 ## Errors
 
 `workflow.WorkflowError` is a `ValueError` with a `code` and, when it is about one of them, its `node_id` and
@@ -114,4 +179,5 @@ workflow.descendants(flow, ["n_filter"])  # what depends on a node
 | Reading the file | `invalid_format`, `unsupported_version` (a newer format), `duplicate_id`, `incompatible_type` (a parameter's default) |
 | Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config` |
 | Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
-| Planning | `invalid_request` |
+| Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `no_data`; a node that fails is `execution_failed` in the result |
+| Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish` |
