@@ -1,0 +1,226 @@
+{
+  "format": "databroom-validation-session",
+  "version": 1,
+  "id": "lgd_replication",
+  "name": "Réplica LGD",
+  "bindings": [
+    {
+      "id": "main",
+      "working": {
+        "dataset_id": "lgd_final",
+        "step_id": null,
+        "revision": null,
+        "mode": "current",
+        "x_later": {
+          "extra": [
+            1
+          ]
+        }
+      },
+      "reference": {
+        "dataset_id": "sas_lgd",
+        "step_id": null,
+        "revision": "sha256:aa11",
+        "mode": "pinned",
+        "x_later": {
+          "extra": [
+            1
+          ]
+        }
+      },
+      "profile_id": "lgd",
+      "mapping": {
+        "pairs": [
+          [
+            "LGD",
+            "lgd"
+          ],
+          [
+            "ID",
+            "id"
+          ]
+        ],
+        "x_later": {
+          "extra": [
+            1
+          ]
+        }
+      },
+      "matching": {
+        "strategy": "key",
+        "keys": [
+          [
+            "ID",
+            "id"
+          ],
+          [
+            "DATE",
+            "date2"
+          ]
+        ],
+        "null_policy": "reject",
+        "x_later": {
+          "extra": [
+            1
+          ]
+        }
+      },
+      "primary": true,
+      "x_later": {
+        "extra": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "main_v2",
+      "working": {
+        "dataset_id": "lgd_final",
+        "step_id": null,
+        "revision": null,
+        "mode": "current",
+        "x_later": {
+          "extra": [
+            1
+          ]
+        }
+      },
+      "reference": {
+        "dataset_id": "r_lgd",
+        "step_id": null,
+        "revision": "sha256:bb22",
+        "mode": "pinned",
+        "x_later": {
+          "extra": [
+            1
+          ]
+        }
+      },
+      "profile_id": "strict",
+      "mapping": null,
+      "matching": {
+        "strategy": "none",
+        "keys": [],
+        "null_policy": "reject",
+        "x_later": {
+          "extra": [
+            1
+          ]
+        }
+      },
+      "primary": false,
+      "x_note": {
+        "added_by": "a later version",
+        "weights": [
+          1,
+          2.5
+        ]
+      },
+      "x_later": {
+        "extra": [
+          1
+        ]
+      }
+    }
+  ],
+  "profiles": [
+    {
+      "id": "lgd",
+      "revision": 2,
+      "global_rule": {
+        "atol": 0.01,
+        "x_later": {
+          "extra": [
+            1
+          ]
+        }
+      },
+      "type_overrides": {
+        "float": {
+          "atol": 0.001,
+          "null_equivalence": true,
+          "x_later": {
+            "extra": [
+              1
+            ]
+          }
+        }
+      },
+      "column_overrides": {
+        "LGD": {
+          "atol": 0.0001,
+          "x_later": {
+            "extra": [
+              1
+            ]
+          }
+        }
+      },
+      "acceptance_rules": [
+        {
+          "metric_id": "content.rejected",
+          "operator": "<=",
+          "threshold": 0,
+          "scope": {
+            "level": "column",
+            "layer": "content",
+            "column": "LGD",
+            "x_later": {
+              "extra": [
+                1
+              ]
+            }
+          },
+          "critical": true,
+          "x_later": {
+            "extra": [
+              1
+            ]
+          }
+        },
+        {
+          "metric_id": "matching.extra",
+          "operator": "==",
+          "threshold": 0,
+          "scope": {
+            "level": "global",
+            "layer": null,
+            "column": null
+          },
+          "critical": false
+        }
+      ],
+      "x_later": {
+        "extra": [
+          1
+        ]
+      }
+    }
+  ],
+  "settings": {
+    "execution_mode": "hybrid",
+    "engine": "inherit",
+    "x_later": {
+      "extra": [
+        1
+      ]
+    }
+  },
+  "presentation": {
+    "active_binding": "main",
+    "tab": "overview"
+  },
+  "x_future": {
+    "kept": [
+      null,
+      true,
+      "ñ"
+    ]
+  },
+  "x_later": {
+    "extra": [
+      1
+    ]
+  },
+  "extra": "a key with this name"
+}
