@@ -9,9 +9,10 @@ not in [public-api.md](public-api.md) and can change in any version.
 | Stage | What it adds | State |
 |---|---|---|
 | V01 | Versioned contracts, JSON documents, digests | done |
-| V02 onwards | Reading data, layers, engine, interface, export, code | not started |
+| V02 | Reading datasets; structure, types and profile layers; pairs of columns | done |
+| V03 onwards | Matching, content, engine, interface, export, code | not started |
 
-Nothing here compares data yet.
+Records are not matched and values are not compared yet.
 
 ## Documents
 
@@ -64,8 +65,8 @@ layer has its own `equivalence`, and `excluded`; `Scope`, `SampleConfig`, `Sessi
 - The id of an artifact is unique in its result, whichever layer it is in.
 - Freshness (`fresh`, `stale`, `unavailable`) is not in a result: it is worked out when the result is shown.
 - NaN and infinite metrics, and cells of a page, are written `{"non_finite": "nan" | "inf" | "-inf"}`. Anywhere else
-  they are refused. Other values (dates, decimals, numbers of numpy) are refused too: one shared conversion has to be
-  written with the first layer that needs it.
+  they are refused. Other values (dates, decimals, numbers of numpy) are refused too. Metrics give dates as ISO text, a
+  time with a zone in UTC (`Z`), and decimals as text with the unit `decimal`, so they keep every digit.
 - JSON deeper than 100 levels is refused, and so are numbers that no float can hold where a number is expected.
 - Objects cannot be changed once made, nor through the document they were read from.
 
@@ -80,16 +81,82 @@ unknown key does count: it might matter to whoever wrote it.
 It is not `databroom.workflow.cache.digest`, which tells `1` from `1.0` and turns unknown objects into text; the keys of
 the workflow cache depend on that and stay as they are.
 
+## Reading datasets
+
+`open_dataset(source, *, read_options=None, engine="auto")` opens a table of pandas or polars, a `Broom` or a file, and
+never changes it. `iter_batches` gives `pyarrow.RecordBatch` with the ids of the columns as names; both engines give the
+same Arrow types.
+
+| Source | Engine | `capabilities` | `identity()` |
+|---|---|---|---|
+| Table of pandas or polars, `Broom` | its own | `in_memory` | `None`: nothing tells when it changes |
+| Parquet, with `auto` or `polars` | polars | `streaming`, `identity` | contents and how they are read |
+| Parquet with `pandas`, and every other file | as `read_file` | `in_memory`, `identity` | contents and how they are read |
+
+- A file that changes after it was opened is refused (`missing_state`); so are options that can leave rows out (`nrows`,
+  `filters`, `skipfooter`, a list in `skiprows`, `on_bad_lines="skip"`...), because the result would pass for the whole file.
+  The change is noticed by the time and the size of the file.
+- A Parquet file read in place keeps its types. `read_file` (what the GUI and the rest of Databroom use) gives `Float64` to
+  the integers with missing values, so the same file opened both ways can have different types; so can a `date64` column,
+  which polars loads as a date with time. Compare data that was read the same way.
+- A table keeps its engine: converting it could change what is validated.
+- The id of a column is its name; if another column has it, or it is blank, it is `name#1`, `name#2`...
+- The index of a pandas table counts as data, or not, as in `file_io.index_to_columns`.
+
+### Logical types
+
+`integer`, `float`, `decimal`, `boolean`, `text`, `binary`, `category`, `date`, `datetime`, `time`, `duration`, `null` (nothing
+but missing values), `nested`, `mixed` and `other`. The values of an `object` column of pandas are looked at one by one: with
+more than one type it is `mixed`, also for whole numbers with floats and for dates with times, which Arrow would convert. The
+same goes for what its lists and objects hold and for the categories of a category. Such a column has no size or precision of
+its own, so whole numbers in it are the same type as `Int64` or `Int8`.
+`mixed` and `other` columns (and whole numbers of 128 bits, or decimals of more than 38 digits) say why in
+`metadata["not_evaluable"]`; their missing values are counted, and the rest is not evaluated.
+
+`int64` of pandas and `Int64` of polars are the same type. Another size, precision, unit or zone, a float for an integer, or a
+category for a text are `compatible`: a difference, accepted only with `allow_compatible_dtype`. A time with a zone and one
+without it are different; `+02:00` and `Etc/GMT-2` are the same zone. A category has the type of its values: numbers can be
+compared with a category of numbers.
+
+A float column of numpy has no other way to say "missing" than NaN, so there NaN counts as missing; polars tells them apart.
+The name of a column is its text: the columns `1` and `"1"` of two pandas tables have the same name.
+
+### Layers without a key
+
+- **Structure**: rows, columns, names and order. It is rejected by any difference; only the order of the columns can be
+  tolerated (`order_required=False` in the general rule of the profile).
+- **Types**: only columns that go together. Without any, the layer is `excluded`.
+- **Profile**: each dataset, and both side by side as `.reference`, `.working` and `.delta` (or `.equal`); `.extra` for a
+  working column without a reference. It never says whether the data is the same. Sums, means and deviations are exact before
+  they are rounded once, so the order of the rows does not change them. A sum that no float can hold is infinite and
+  `approximate`. `std` divides by the count less one; percentiles go
+  between the two nearest values.
+- The `frequencies` of a profile and the `categories` of a comparison hold **values of the data**, in `diagnostics`: exports
+  have to treat them as data.
+- A column is read by blocks. Its distinct values are held in memory, up to a quarter of the budget (512 MB when there is no
+  other): beyond that, `distinct`, `duplicates`, `uniqueness` and the percentiles are `not_evaluated` and the layer is
+  `partial`, as it is with a column that cannot be read. The budget is a limit to
+  plan with, not a hard one.
+
+Measured once (5 million rows, 4 columns, Parquet of 41 row groups; Windows, Python 3.11, 12 threads): 4.3 s with a peak of 677 MB of
+memory and every metric; 3.2 s and 275 MB with a budget of 40 MB, where the two columns of distinct values lose those
+metrics. Python alone takes 96 MB of both.
+
+### Pairs of columns
+
+Without a mapping, columns go together by exact name, if each side has it once. `suggest_column_maps` proposes others and
+changes nothing: every candidate needs a person to confirm it, and the ones that tie are `ambiguous`.
+
 ## Where the next parts go
 
 ### Core
 
 | Need | Use | Notes |
 |---|---|---|
-| Read a file | `core/file_io.py::read_file`, `_scan_rows` | Reads whole tables; there is no public reading by batches yet (V02) |
+| Read a file | `core/file_io.py::read_file`, through `validation/adapters.py::open_dataset` | |
 | Engines | `core/engine.py` (`select_engine`, `detect_backend`, `schema`, `shape`, `convert`) | |
-| Logical types | `core/backends/common.py::dtype_category` | Groups decimals with floats and dates with datetimes: too coarse for the types layer (V02) |
-| Profile | `core/profiling.py::profile_data` | |
+| Logical types | `core/backends/common.py::dtype_category` | Groups decimals with floats and dates with datetimes: too coarse, so the module has `validation/semantics.py` |
+| Profile | `core/profiling.py::profile_data` | For the data table. It holds the whole table, turns decimals into floats and counts NaN as missing: `validation/profiling.py` does not |
 | Memory of a table | `core/memory.py::frame_buffers` | |
 | Identity | `core/snapshots.py::file_sha256`, `workflow/sources.py::source_key` | |
 | Results in memory | `workflow/cache.py::MemoryCache` | There is no shared manager of RAM and disk: Pipeline Builder D08 plans it |
@@ -121,7 +188,13 @@ Paths of `databroom_gui` at `2efabbe`. V01 changes nothing there.
 | Pages of rows | At most 1000 rows each, as `MAX_PAGE_ROWS` |
 
 `_full_key` uses the modification time and size of the source, not its contents. A pinned revision needs the contents
-(`file_sha256`); V02 decides when that is computed.
+(`file_sha256`), as the `identity()` of a file does the first time it is asked for.
+
+### To decide in V06
+
+A run is `full` only when all its layers are (V01). A profile that lost a median for lack of memory is `partial`, so with
+data of many millions of distinct values no run could be `exact`, although the content was compared whole. The engine has to
+settle whether a descriptive layer counts for the coverage of the run.
 
 ## Compatibility and publication
 
