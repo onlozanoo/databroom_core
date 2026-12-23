@@ -210,3 +210,66 @@ def test_the_schema_accepts_what_core_writes(document):
 def test_the_schema_refuses_what_core_refuses(document, change):
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(changed(document, change), wf.workflow_schema())
+
+
+# -- groups and annotations of the canvas ----------------------------------------------------------------------
+BOX = {"position": {"x": 0, "y": 0}, "size": {"width": 320, "height": 200}}
+
+
+def test_groups_and_annotations_keep_everything(document):
+    document["presentation"]["groups"] = [
+        {"id": "g_1", "label": "Load", "color": "blue", "collapsed": True, "nodes": ["n_loans"], "annotations": ["a_1"],
+         "later": 1, **BOX}]
+    document["presentation"]["annotations"] = [
+        {"id": "a_1", "type": "note", "text": "Monthly", "color": "amber", **BOX},
+        {"id": "a_2", "type": "markdown", "text": "# Sources", **BOX},
+        {"id": "a_3", "type": "comment", "node": "n_loans", "text": "Check"},
+        {"id": "a_4", "type": "from_a_later_release", "shape": [1]},
+    ]
+    assert wf.parse_workflow(document).document == document
+    jsonschema.validate(document, wf.workflow_schema())
+
+
+@pytest.mark.parametrize("section, item", [
+    ("groups", "g"),
+    ("groups", {"label": "no id"}),
+    ("groups", {"id": "g", "label": 1}),
+    ("groups", {"id": "g", "color": 1}),
+    ("groups", {"id": "g", "collapsed": "yes"}),
+    ("groups", {"id": "g", "nodes": "n_loans"}),
+    ("groups", {"id": "g", "nodes": [1]}),
+    ("groups", {"id": "g", "annotations": [None]}),
+    ("groups", {"id": "g", "position": {"x": 1}}),
+    ("groups", {"id": "g", "size": {"width": 0, "height": 10}}),
+    ("annotations", ["a"]),
+    ("annotations", {"type": "note"}),
+    ("annotations", {"id": "a"}),
+    ("annotations", {"id": "a", "type": "note", "text": 5}),
+    ("annotations", {"id": "a", "type": "note", "position": [0, 0]}),
+    ("annotations", {"id": "a", "type": "note", "size": {"width": 10}}),
+    ("annotations", {"id": "a", "type": "comment", "node": 1}),
+])
+def test_invalid_groups_and_annotations(document, section, item):
+    document["presentation"][section] = [item]
+    with pytest.raises(wf.WorkflowError) as error:
+        wf.parse_workflow(document)
+    assert error.value.code == "invalid_format"
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(document, wf.workflow_schema())
+
+
+@pytest.mark.parametrize("section", ["groups", "annotations"])
+def test_two_groups_or_two_annotations_with_one_id(document, section):
+    document["presentation"][section] = [{"id": "same", "type": "note"}, {"id": "same", "type": "note"}]
+    with pytest.raises(wf.WorkflowError) as error:
+        wf.parse_workflow(document)
+    assert error.value.code == "duplicate_id"
+
+
+def test_groups_and_annotations_compute_nothing(document):
+    before = wf.semantic_digest(wf.parse_workflow(document))
+    document["presentation"]["groups"].append({"id": "g_2", "nodes": ["n_output", "n_loans"], **BOX})
+    document["presentation"]["annotations"].append({"id": "a_9", "type": "comment", "node": "n_loans", "text": "x"})
+    workflow = wf.parse_workflow(document)
+    assert wf.semantic_digest(workflow) == before
+    assert wf.check_graph(workflow) == []
