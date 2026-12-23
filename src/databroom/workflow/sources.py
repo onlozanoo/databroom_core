@@ -9,11 +9,13 @@ A source is a table given in memory, a file, or a *definition*::
 is given to the run (``inputs``) or written in the node (``config.definition``).
 """
 
+import datetime
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from databroom.core import custom
 from databroom.core import engine as eng
 from databroom.core import pipeline_io, registry
 from databroom.core.broom import Broom
@@ -23,6 +25,11 @@ from databroom.workflow.cache import digest
 from databroom.workflow.model import WorkflowDefinition, WorkflowError
 
 _KEYS = {"path", "file_type", "read_options", "sha256", "steps", "datasets", "engine"}
+
+
+def utc(seconds: float) -> str:
+    """A moment (seconds since 1970) as ISO 8601 text."""
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).isoformat(timespec="milliseconds")
 
 
 class RunCancelled(Exception):
@@ -40,6 +47,23 @@ class Source:
     steps: List[Dict[str, Any]] = field(default_factory=list)
     datasets: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     engine: Optional[str] = None           # the one the data is worked in, when its definition says it
+
+    def described(self) -> Dict[str, Any]:
+        """What it reads, for the record of a run: its files as they are now and the steps they go through."""
+        found = []
+        for path in self.files:
+            try:
+                stat = os.stat(path)
+            except OSError:  # it went away: reading it will say so
+                found.append({"path": path, "bytes": None, "modified": None})
+                continue
+            found.append({"path": path, "bytes": stat.st_size, "modified": utc(stat.st_mtime)})
+        return {"files": found, "steps": len(self.steps), "digest": None}
+
+    def runs_functions(self) -> bool:
+        """Whether its history runs a function of the user."""
+        return any(isinstance(step, Mapping) and step.get("function") == custom.OPERATION
+                   and step.get("enabled", True) is not False for step in self.steps)
 
     @property
     def files(self) -> List[str]:

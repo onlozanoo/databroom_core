@@ -23,7 +23,7 @@
       "type": "object",
       "properties": {
         "mode": {"enum": ["manual", "hybrid", "reactive"]},
-        "error_policy": {"enum": ["fail_fast"]},
+        "error_policy": {"enum": ["fail_fast", "fail_branch"]},
         "engine": {"enum": ["inherit", "auto", "pandas", "polars"]},
         "cache_policy": {"enum": ["auto"]}
       }
@@ -100,7 +100,16 @@
         "id": {"$ref": "#/$defs/text"},
         "kind": {"$ref": "#/$defs/text"},
         "config": {"type": "object"},
-        "bindings": {"type": "object"}
+        "bindings": {"type": "object"},
+        "on_error": {
+          "type": "object",
+          "properties": {
+            "retries": {"type": "integer", "minimum": 0, "maximum": 10},
+            "wait_seconds": {"type": "number", "minimum": 0, "maximum": 300},
+            "safe_to_repeat": {"type": "boolean"},
+            "fallback": {"enum": ["input", "connection"]}
+          }
+        }
       }
     },
     "port": {

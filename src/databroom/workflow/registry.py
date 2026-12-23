@@ -72,6 +72,7 @@ def ports_of(node: Dict[str, Any]) -> Tuple[List[Port], List[Port]]:
     if node.get("bindings"):
         raise WorkflowError("unsupported_capability", f"Node '{node['id']}': parameters bound to other values are "
                                                       "not supported yet", node["id"])
+    _check_rule(node)
     if node["kind"] == "output":
         if node["config"].get("engine") not in (None, "inherit"):
             raise WorkflowError("invalid_config", f"Node '{node['id']}': an output gives the table it gets, so it has "
@@ -79,25 +80,68 @@ def ports_of(node: Dict[str, Any]) -> Tuple[List[Port], List[Port]]:
     elif node["config"].get("engine") not in (None, *ENGINE_CHOICES):
         raise WorkflowError("invalid_config", f"Node '{node['id']}': 'engine' is one of {', '.join(ENGINE_CHOICES)}",
                             node["id"])
-    return node_type.ports(node)
+    inputs, outputs = node_type.ports(node)
+    problem = unsafe_retry(node, runs_own_code(node))
+    if problem is not None:
+        raise problem
+    return inputs + _alternative_port(node), outputs
+
+
+FALLBACK = "fallback"
+
+
+def _alternative_port(node: Dict[str, Any]) -> List[Port]:
+    return [Port(FALLBACK)] if (node.get("on_error") or {}).get("fallback") == "connection" else []
+
+
+def own_rule(node: Dict[str, Any]) -> bool:
+    """Whether a node says something of its own about what to do when it fails."""
+    rule = node.get("on_error") or {}
+    return bool(rule.get("retries") or rule.get("fallback"))
+
+
+def runs_own_code(node: Dict[str, Any]) -> bool:
+    """Whether a node runs a function of the user, which may do anything (the history of a source is not here)."""
+    config = node["config"]
+    if node["kind"] == "custom":
+        return config.get("operation") == custom.OPERATION
+    if node["kind"] != "subpipeline":
+        return False
+    return any(step["function"] == custom.OPERATION for step in pipeline_io.migrate(config.get("pipeline"))["steps"])
+
+
+def unsafe_retry(node: Dict[str, Any], own_code: bool) -> Optional[WorkflowError]:
+    """The problem of trying again code that may have done something outside before it failed."""
+    rule = node.get("on_error") or {}
+    if not own_code or not rule.get("retries") or rule.get("safe_to_repeat"):
+        return None
+    return _wrong(node, "it runs your own code, which may have effects outside; to try it again say that it can be "
+                        "repeated ('on_error.safe_to_repeat': true)")
+
+
+def _check_rule(node: Dict[str, Any]) -> None:
+    if node["kind"] == "output" and own_rule(node):
+        raise _wrong(node, "an output gives the table it gets, so it has no 'on_error'")
+    if node["kind"] == "source" and (node.get("on_error") or {}).get("fallback") == "input":
+        raise _wrong(node, "a source has no input to give in its place; use 'fallback': 'connection'")
 
 
 def fixed_ports(node: Dict[str, Any]) -> Optional[Tuple[List[Port], List[Port]]]:
     """The ports a node has however it is configured, for one whose ``config`` is wrong (one just placed, without
     its parameters), so that its connections can still be checked. ``None`` when nothing tells them. The ``ref:``
     inputs of a referential check are not among them: they are named by its parameters."""
-    kind, config = node["kind"], node["config"]
+    kind, config, other = node["kind"], node["config"], _alternative_port(node)
     if kind == "source":
-        return [], [Port("dataset")]
+        return other, [Port("dataset")]
     if kind == "output":
         return [Port("input")], []
     if kind in ("custom", "subpipeline"):
-        return [Port("input")], [RESULT]
+        return [Port("input")] + other, [RESULT]
     name = config.get("operation")
     if kind in OPERATION_KINDS and isinstance(name, str) and registry.exists(name):
         spec = registry.get(name)
         if not spec.internal and spec.kind == OPERATION_KINDS[kind]:
-            return operation_inputs(spec), [RESULT]
+            return operation_inputs(spec) + other, [RESULT]
     return None
 
 

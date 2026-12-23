@@ -4,7 +4,7 @@ A workflow is a graph of data operations::
 
     {"format": "databroom-workflow", "version": 1, "id": "wf_…", "name": "…",
      "definition": {"parameters": [{"id", "type", "default"?, "nullable"?}],
-                    "nodes": [{"id", "kind", "config", "bindings"?}],
+                    "nodes": [{"id", "kind", "config", "bindings"?, "on_error"?}],
                     "edges": [{"id", "from": {"node", "port"}, "to": {"node", "port"}, "order"?}]},
      "execution": {"mode", "error_policy", "engine", "cache_policy"},
      "presentation": {"positions", "groups", "annotations", "viewport"},
@@ -32,7 +32,10 @@ FORMAT_NAME = "databroom-workflow"
 FORMAT_VERSION = 1
 PARAMETER_TYPES = ("float", "integer", "string", "bool", "date")
 EXECUTION_MODES = ("manual", "hybrid", "reactive")
-ERROR_POLICIES = ("fail_fast",)
+ERROR_POLICIES = ("fail_fast", "fail_branch")
+FALLBACKS = ("input", "connection")
+MAX_RETRIES = 10
+MAX_WAIT_SECONDS = 300
 ENGINES = ("inherit", "auto", "pandas", "polars")
 CACHE_POLICIES = ("auto",)
 _EXECUTION = {"mode": EXECUTION_MODES, "error_policy": ERROR_POLICIES, "engine": ENGINES,
@@ -233,6 +236,7 @@ def _check_definition(definition: Dict[str, Any]) -> None:
             raise _invalid(f"Node '{node_id}': 'config' must be an object", node_id)
         if not isinstance(node.get("bindings", {}), dict):
             raise _invalid(f"Node '{node_id}': 'bindings' must be an object", node_id)
+        _check_rule(node_id, node.get("on_error", {}))
     for edge_id, edge in _items(_list(definition.get("edges"), "'edges'"), "Edge").items():
         for end in ("from", "to"):
             point = edge.get(end)
@@ -241,6 +245,21 @@ def _check_definition(definition: Dict[str, Any]) -> None:
         order = edge.get("order", 0)
         if not isinstance(order, int) or isinstance(order, bool) or order < 0:
             raise _invalid(f"Edge '{edge_id}': 'order' must be a whole number, 0 or more")
+
+
+def _check_rule(node_id: str, rule: Any) -> None:
+    """``on_error`` of a node: how many times it is tried again and what is used in its place."""
+    if not isinstance(rule, dict):
+        raise _invalid(f"Node '{node_id}': 'on_error' must be an object", node_id)
+    retries, wait = rule.get("retries", 0), rule.get("wait_seconds", 0)
+    if not isinstance(retries, int) or isinstance(retries, bool) or not 0 <= retries <= MAX_RETRIES:
+        raise _invalid(f"Node '{node_id}': 'on_error.retries' is a whole number from 0 to {MAX_RETRIES}", node_id)
+    if not _number(wait) or not 0 <= wait <= MAX_WAIT_SECONDS:
+        raise _invalid(f"Node '{node_id}': 'on_error.wait_seconds' is a number from 0 to {MAX_WAIT_SECONDS}", node_id)
+    if not isinstance(rule.get("safe_to_repeat", False), bool):
+        raise _invalid(f"Node '{node_id}': 'on_error.safe_to_repeat' must be true or false", node_id)
+    if "fallback" in rule and rule["fallback"] not in FALLBACKS:
+        raise _invalid(f"Node '{node_id}': 'on_error.fallback' is one of {', '.join(FALLBACKS)}", node_id)
 
 
 def _is_date(value: str) -> bool:

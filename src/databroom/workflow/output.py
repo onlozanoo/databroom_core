@@ -1,19 +1,21 @@
 """Writing the results of a run to files.
 
-Only a successful full run is published, never over a file it was made from, and an existing file only with
-``overwrite``. Every file is written apart first and then moved into place: a failure or a cancellation before that
-leaves everything as it was. Several files are not one transaction: when one cannot be moved, the error says which
-were already written.
+Only a successful full run is published (or, when asked, what a partial one did finish), never over a file it was made
+from, and an existing file only with ``overwrite``. Every file is written apart first and then moved into place: a
+failure or a cancellation before that leaves everything as it was. Several files are not one transaction: when one
+cannot be moved, the error says which were already written.
 """
 
 import os
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Mapping, Optional
 
 from databroom.core import file_io
-from databroom.workflow.executor import SUCCESS, RunResult
+from databroom.workflow.executor import PARTIAL, SUCCESS, RunResult
 from databroom.workflow.model import WorkflowError
+from databroom.workflow.sources import utc
 
 OUTPUT_SUFFIXES = (".csv", ".xlsx", ".json", ".parquet", ".pq")
 
@@ -67,17 +69,22 @@ def check_targets(outputs: Mapping[str, str], targets: Mapping[str, Any], *, ove
 
 def publish_outputs(result: RunResult, targets: Mapping[str, Any], *, overwrite: bool = False,
                     protected_paths: Iterable[Any] = (),
-                    cancel: Optional[Callable[[], bool]] = None) -> Dict[str, str]:
+                    cancel: Optional[Callable[[], bool]] = None, allow_partial: bool = False) -> Dict[str, str]:
     """
     Write outputs of a successful full run. ``targets``: output node id (or unique output name) -> file, whose
-    extension gives the format. Returns the keys given and what was written.
+    extension gives the format. ``allow_partial``: also those of a ``"partial"`` run, where something they do not
+    depend on failed. Returns the keys given and what was written, which is also added to ``result.artifacts``.
 
     Raises:
-        WorkflowError: ``not_publishable`` (a preview, or a run that did not succeed), ``unknown_output``,
-            ``invalid_target``, ``protected_path``, ``file_exists``, ``cancelled``, ``write_failed`` (nothing was
+        WorkflowError: ``not_publishable`` (a preview, or a run that did not succeed or did only in part),
+            ``unknown_output``, ``invalid_target``,
+            ``protected_path``, ``file_exists``, ``cancelled``, ``write_failed`` (nothing was
             replaced) or ``partial_publish`` (``published``: what was written).
     """
-    if result.mode != "full" or result.status != SUCCESS:
+    if result.mode == "full" and result.status == PARTIAL and not allow_partial:
+        raise WorkflowError("not_publishable", "Some nodes of the run failed; allow a partial run to write the results "
+                                               "of the others")
+    if result.mode != "full" or result.status not in (SUCCESS, PARTIAL):
         raise WorkflowError("not_publishable", "Only the results of a successful full run are written")
     paths = check_targets(result.outputs, targets, overwrite=overwrite,
                           protected_paths=[*result.source_files, *protected_paths])
@@ -104,6 +111,8 @@ def publish_outputs(result: RunResult, targets: Mapping[str, Any], *, overwrite:
                 error.published = dict(written)
                 raise error from exc
             written[keys[node_id]] = str(path)
+            result.artifacts.append({"node_id": node_id, "name": result.outputs[node_id], "path": str(path),
+                                     "written_at": utc(time.time())})
     finally:
         for temporary in staged.values():
             temporary.unlink(missing_ok=True)

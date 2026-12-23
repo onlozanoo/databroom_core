@@ -1,5 +1,6 @@
 """Running a workflow: the nodes it needs, one after another, each with the operations of the catalog."""
 
+import copy
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -9,25 +10,28 @@ from databroom.core import custom, pipeline_io
 from databroom.core import engine as eng
 from databroom.core import registry
 from databroom.core.broom import Broom
-from databroom.core.execution import DEFAULT_SAMPLE_ROWS, _apply_at, register_datasets
+from databroom.core.execution import DEFAULT_SAMPLE_ROWS, StepExecutionError, _apply_at, register_datasets
 from databroom.core.snapshots import file_sha256
 from databroom.workflow.cache import MemoryCache, digest, semantic_digest
 from databroom.workflow.engines import EngineChoice, resolve_engines, working_engine
-from databroom.workflow.graph import descendants, input_edges, plan_nodes, validate_graph
-from databroom.workflow.model import WorkflowDefinition, WorkflowError
-from databroom.workflow.registry import ports_of
+from databroom.workflow.graph import input_edges, plan_nodes, validate_graph
+from databroom.workflow.model import ERROR_POLICIES, WorkflowDefinition, WorkflowError
+from databroom.workflow.registry import FALLBACK, ports_of, unsafe_retry
 from databroom.workflow.sources import (RunCancelled, Source, load_source, pinned_datasets, resolve_sources,
-                                       source_key)
+                                       source_key, utc)
 
 RUN_MODES = ("full", "preview")
 RUNNABLE_KINDS = ("source", "operation", "combine", "validation", "custom", "subpipeline", "output")
 
 SUCCESS = "success"
+PARTIAL = "partial"      # of a run: something failed, and what did not depend on it got to its end
 FAILED = "failed"
 BLOCKED = "blocked"      # it depends on a node that failed
 NOT_RUN = "not_run"      # left out because the run stopped at another node's failure
 CANCELLED = "cancelled"
 RUNNING = "running"        # only said to ``progress``, while a node runs
+RETRYING = "retrying"      # only said to ``progress``, while it waits to try again
+DEFAULT_WAIT_SECONDS = 1.0
 
 
 @dataclass
@@ -36,7 +40,10 @@ class NodeRun:
     they may not be those of the whole data, because something on the way looks at other rows (a join, an aggregation,
     a ranking, your own code) instead of at each row by itself. ``engine``: the one
     it worked in, and ``conversions`` the inputs that came in the other one, or the table given to a source:
-    ``{"port", "node", "from", "to", "rows"}``."""
+    ``{"port", "node", "from", "to", "rows"}``.
+
+    ``failures``: every time it failed (``{"message", "type", "seconds"}``), also when it worked in the end.
+    ``fallback``: what was used in its place after failing (``{"kind": "input" | "connection", "node"}``)."""
 
     node_id: str
     status: str
@@ -50,19 +57,26 @@ class NodeRun:
     seconds: float = 0.0
     code: Optional[str] = None
     message: Optional[str] = None
-    error: Optional[BaseException] = field(default=None, repr=False)  # what was raised (not part of to_dict)
+    failures: List[Dict[str, Any]] = field(default_factory=list)
+    fallback: Optional[Dict[str, str]] = None
+    error: Optional[BaseException] = field(default=None, repr=False)  # the last thing raised (not in to_dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {"node_id": self.node_id, "status": self.status, "rows": self.rows, "columns": self.columns,
                 "sample": self.sample, "approximate": self.approximate, "cached": self.cached, "engine": self.engine,
                 "conversions": [dict(item) for item in self.conversions], "seconds": self.seconds,
-                "code": self.code, "message": self.message}
+                "code": self.code, "message": self.message, "failures": [dict(item) for item in self.failures],
+                "fallback": None if self.fallback is None else dict(self.fallback)}
 
 
 @dataclass
 class RunResult:
     """One run: ``nodes`` in the order they were planned, ``outputs`` (node id -> name) the results that can be
-    published and ``source_files`` what was read. ``digest`` is :func:`semantic_digest` of what ran."""
+    published and ``source_files`` what was read. ``digest`` is :func:`semantic_digest` of what ran. ``status``:
+    ``success``, ``partial`` (something failed and, with ``error_policy`` ``fail_branch``, what did not depend on it got
+    to its end), ``failed`` or ``cancelled``. ``sources``: for each source node, its ``files`` (path, bytes, when they
+    were modified), how many ``steps`` they went through and the ``digest`` of all that, when it is known (a run with a
+    cache). ``artifacts``: the files :func:`publish_outputs` wrote."""
 
     run_id: str
     workflow_id: str
@@ -75,6 +89,11 @@ class RunResult:
     outputs: Dict[str, str]
     source_files: Tuple[str, ...]
     seconds: float = 0.0
+    started_at: str = ""
+    error_policy: str = ERROR_POLICIES[0]
+    engine: str = eng.AUTO
+    sources: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    artifacts: List[Dict[str, str]] = field(default_factory=list)
     _tables: Dict[str, Any] = field(default_factory=dict, init=False, repr=False)
 
     def data(self, node_id: str, offset: int = 0, limit: Optional[int] = None):
@@ -90,10 +109,12 @@ class RunResult:
         return eng.copy_df(table)
 
     def to_dict(self) -> Dict[str, Any]:
-        """The run as JSON data, without the tables."""
+        """The run as JSON data, without the tables: the record of what was done, with what and how it went."""
         return {"run_id": self.run_id, "workflow_id": self.workflow_id, "digest": self.digest, "mode": self.mode,
                 "scope": self.scope, "targets": list(self.targets), "status": self.status,
-                "seconds": self.seconds, "outputs": dict(self.outputs),
+                "seconds": self.seconds, "outputs": dict(self.outputs), "started_at": self.started_at,
+                "error_policy": self.error_policy, "engine": self.engine,
+                "sources": copy.deepcopy(self.sources), "artifacts": [dict(item) for item in self.artifacts],
                 "nodes": [node.to_dict() for node in self.nodes.values()]}
 
 
@@ -182,11 +203,35 @@ def _looks_at_other_rows(node: Dict[str, Any], source: Optional[Source]) -> bool
     return False
 
 
+def _recoverable(exc: BaseException) -> bool:
+    """Whether trying again may be enough: a file, a disk or a network that did not answer (``OSError``), or an error
+    inside a function of the user, which only gets here when they said it can be repeated. Nothing else is: the same
+    data gives the same error."""
+    cause: Optional[BaseException] = exc
+    own_code = False
+    while cause is not None:
+        if isinstance(cause, (custom.CodeNotAllowedError, custom.DefinitionError)):
+            return False
+        if isinstance(cause, OSError):
+            return True
+        own_code = own_code or isinstance(cause, custom.CustomFunctionError) or (
+            isinstance(cause, StepExecutionError) and cause.function == custom.OPERATION)
+        cause = cause.__cause__
+    return own_code
+
+
+def _root(exc: BaseException) -> BaseException:
+    while exc.__cause__ is not None:
+        exc = exc.__cause__
+    return exc
+
+
 def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, Any]] = None, scope: str = "all",
                  targets: Sequence[str] = (), mode: str = "full", sample_rows: int = DEFAULT_SAMPLE_ROWS,
                  engine: Optional[str] = None, default_engine: Optional[str] = None,
                  cache: Optional[MemoryCache] = None, cancel: Optional[Callable[[], bool]] = None,
-                 base_dir: Any = None, progress: Optional[Callable[[str, str], None]] = None) -> RunResult:
+                 base_dir: Any = None, progress: Optional[Callable[[str, str], None]] = None,
+                 error_policy: Optional[str] = None) -> RunResult:
     """
     Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
 
@@ -200,7 +245,10 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         default_engine: the one used when the workflow sets none (``"inherit"``).
         cache: a :class:`MemoryCache` shared between runs.
         cancel: called before each node (and each step of a source's history): ``True`` gives the run up.
-        progress: called with a node's id and ``"running"`` before it runs, and with its status after.
+        progress: called with a node's id and ``"running"`` before it runs, ``"retrying"`` while it waits to be
+            tried again, and with its status after.
+        error_policy: ``"fail_fast"`` (the first node that fails stops the run) or ``"fail_branch"`` (what does not
+            depend on it goes on), in place of the workflow's.
         base_dir: where relative paths in the workflow's definitions start (the folder of its file).
 
     Raises:
@@ -212,6 +260,10 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         raise _request_error(f"'mode' is one of {', '.join(RUN_MODES)}")
     if mode == "preview" and (not isinstance(sample_rows, int) or isinstance(sample_rows, bool) or sample_rows < 1):
         raise _request_error("'sample_rows' must be a whole number, 1 or more")
+    execution = workflow.document.get("execution", {})
+    policy = error_policy or execution.get("error_policy") or ERROR_POLICIES[0]
+    if policy not in ERROR_POLICIES:
+        raise _request_error(f"'error_policy' is one of {', '.join(ERROR_POLICIES)}")
     resolve_engines(workflow, engine=engine, default_engine=default_engine)  # a wrong one, before anything else
     plan = plan_nodes(workflow, scope=scope, targets=targets)
     validate_graph(workflow, node_ids=plan)
@@ -221,17 +273,26 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
             raise WorkflowError("unsupported_capability",
                                 f"Node '{node_id}': '{nodes[node_id]['kind']}' nodes cannot run yet", node_id)
     sources = resolve_sources(workflow, plan, inputs, base_dir)
+    for node_id, source in sources.items():
+        problem = unsafe_retry(nodes[node_id], source.runs_functions())
+        if problem is not None:
+            raise problem
     pinned = pinned_datasets(workflow, plan, base_dir)
     engines = resolve_engines(workflow, engine=engine, default_engine=default_engine,
                               dataset_engines={node_id: source.engine for node_id, source in sources.items()})
-    run = _Run(workflow, sources, pinned, engines, None if mode == "full" else sample_rows, cache, cancel)
+    run = _Run(workflow, sources, pinned, engines, None if mode == "full" else sample_rows, cache, cancel, progress)
+    started_at = utc(time.time())
+    described = {node_id: source.described() for node_id, source in sources.items()}
 
     results: Dict[str, NodeRun] = {}
     status = SUCCESS
-    left_out: frozenset = frozenset()
     for node_id in plan:
-        if status == FAILED:
-            results[node_id] = NodeRun(node_id, BLOCKED if node_id in left_out else NOT_RUN)
+        # its alternative is not something it depends on until it fails
+        needs = [results[origin].status for _, origin in run.origins(nodes[node_id])]
+        if status != CANCELLED and (FAILED in needs or BLOCKED in needs):
+            results[node_id] = NodeRun(node_id, BLOCKED)
+        elif status == FAILED and policy == "fail_fast":
+            results[node_id] = NodeRun(node_id, NOT_RUN)
         elif status == CANCELLED or run.given_up():
             status = CANCELLED
             results[node_id] = NodeRun(node_id, CANCELLED)
@@ -240,20 +301,27 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
                 progress(node_id, RUNNING)
             results[node_id] = result = run.node(nodes[node_id])
             if result.status == FAILED:
-                status, left_out = FAILED, descendants(workflow, [node_id])
+                status = FAILED
             elif result.status == CANCELLED:
                 status = CANCELLED
         if progress is not None:
             progress(node_id, results[node_id].status)
     if status == SUCCESS and run.given_up():  # given up while the last node ran
         status = CANCELLED
+    fed = {edge["from"]["node"] for edge in workflow.edges if edge["to"]["node"] in results}
+    if status == FAILED and policy == "fail_branch" and any(
+            result.status == SUCCESS and node_id not in fed for node_id, result in results.items()):
+        status = PARTIAL
     outputs = {node_id: nodes[node_id]["config"]["name"] for node_id, result in results.items()
                if nodes[node_id]["kind"] == "output" and result.status == SUCCESS}
     files = tuple(dict.fromkeys([path for source in sources.values() for path in source.files]
                                 + [item["path"] for items in pinned.values() for item in items.values()]))
     result = RunResult(f"run_{uuid.uuid4().hex[:12]}", workflow.id, semantic_digest(workflow), mode, scope,
-                       tuple(targets), status, results, outputs if status == SUCCESS else {}, files,
-                       time.perf_counter() - started)
+                       tuple(targets), status, results, outputs if status in (SUCCESS, PARTIAL) else {}, files,
+                       time.perf_counter() - started, started_at, policy,
+                       next((name for name in (engine, execution.get("engine"), default_engine)
+                             if name not in (None, "inherit")), eng.AUTO),
+                       {node_id: {**item, "digest": run.keys.get(node_id)} for node_id, item in described.items()})
     result._tables = run.tables
     return result
 
@@ -263,7 +331,8 @@ class _Run:
 
     def __init__(self, workflow: WorkflowDefinition, sources: Dict[str, Source],
                  pinned: Dict[str, Dict[str, Dict[str, Any]]], engines: Dict[str, EngineChoice],
-                 sample_rows: Optional[int], cache: Optional[MemoryCache], cancel: Optional[Callable[[], bool]]):
+                 sample_rows: Optional[int], cache: Optional[MemoryCache], cancel: Optional[Callable[[], bool]],
+                 progress: Optional[Callable[[str, str], None]] = None):
         self.workflow = workflow
         self.sources = sources
         self.pinned = pinned
@@ -271,6 +340,7 @@ class _Run:
         self.sample_rows = sample_rows
         self.cache = cache
         self.cancel = cancel
+        self.progress = progress
         self.tables: Dict[str, Any] = {}
         self.samples: Dict[str, bool] = {}
         self.approximate: Dict[str, bool] = {}
@@ -281,24 +351,82 @@ class _Run:
         return self.cancel is not None and bool(self.cancel())
 
     def node(self, node: Dict[str, Any]) -> NodeRun:
-        node_id = node["id"]
+        node_id, rule = node["id"], node.get("on_error") or {}
         started = time.perf_counter()
-        try:
-            table, sample, cached = self._output(node) if node["kind"] == "output" else self._computed(node)
-        except RunCancelled:
-            return NodeRun(node_id, CANCELLED, conversions=self.conversions.get(node_id, []))
-        except Exception as exc:  # engines and operations raise many types: the node failed
+        failures: List[Dict[str, Any]] = []
+        fallback, error = None, None
+        while True:
+            tried = time.perf_counter()
+            try:
+                table, sample, cached = self._output(node) if node["kind"] == "output" else self._computed(node)
+                break
+            except RunCancelled:
+                return NodeRun(node_id, CANCELLED, conversions=self.conversions.get(node_id, []), failures=failures)
+            except Exception as exc:  # engines and operations raise many types: the node failed
+                error = exc
+                failures.append({"message": str(exc), "type": type(_root(exc)).__name__,
+                                 "seconds": time.perf_counter() - tried})
+            again = len(failures) <= rule.get("retries", 0) and _recoverable(error)
+            if (again and not self._waited(node_id, rule.get("wait_seconds", DEFAULT_WAIT_SECONDS))
+                    or rule.get("fallback") and self.given_up()):
+                return NodeRun(node_id, CANCELLED, failures=failures)
+            if again:
+                continue
+            message = str(error)
+            if rule.get("fallback"):
+                try:
+                    (table, sample, cached), fallback = self._instead(node, rule["fallback"])
+                    break
+                except Exception as exc:
+                    message = f"{message}. Its alternative could not be used: {exc}"
             return NodeRun(node_id, FAILED, seconds=time.perf_counter() - started, code="execution_failed",
-                           message=str(exc), error=exc, conversions=self.conversions.get(node_id, []))
+                           message=message, error=error, conversions=self.conversions.get(node_id, []),
+                           failures=failures)
         self.tables[node_id] = table
         self.samples[node_id] = sample
-        self.approximate[node_id] = sample and self._approximate(node)
+        self.approximate[node_id] = (self.approximate[fallback["node"]] if fallback
+                                     else sample and self._approximate(node))
         columns = [{"name": str(name), "dtype": str(dtype)}
                    for name, dtype in zip(eng.columns(table), eng.column_dtypes(table))]
         return NodeRun(node_id, SUCCESS, rows=eng.shape(table)[0], columns=columns, sample=sample,
                        approximate=self.approximate[node_id], cached=cached,
                        engine=eng.detect_backend(table), conversions=self.conversions.get(node_id, []),
-                       seconds=time.perf_counter() - started)
+                       seconds=time.perf_counter() - started, failures=failures, fallback=fallback, error=error)
+
+    def _waited(self, node_id: str, seconds: float) -> bool:
+        """Wait before trying again. ``False``: the run was given up meanwhile."""
+        if self.progress is not None:
+            self.progress(node_id, RETRYING)
+        until = time.monotonic() + seconds
+        while not self.given_up():
+            left = until - time.monotonic()
+            if left <= 0:
+                return True
+            time.sleep(min(left, 0.1))
+        return False
+
+    def _instead(self, node: Dict[str, Any], kind: str) -> Tuple[Tuple[Any, bool, bool], Dict[str, str]]:
+        """What a node that failed gives: its main input or the table connected as its alternative, in the engine it
+        works in. What follows is identified by that table, never by this node."""
+        node_id = node["id"]
+        inputs = self.origins(node)
+        port, origin = inputs[0] if kind == "input" else self._inputs(node, [FALLBACK])[0]
+        if origin not in self.tables:
+            raise ValueError(f"'{origin}' has no result")
+        table, engine = self.tables[origin], self.engines[node_id].engine
+        own = eng.detect_backend(table)
+        if engine == eng.AUTO:
+            engine = eng.detect_backend(self.tables[inputs[0][1]]) if inputs else own
+        if kind == "connection" and engine != own:
+            self.conversions.setdefault(node_id, []).append(
+                {"port": port, "node": origin, "from": own, "to": engine, "rows": eng.shape(table)[0]})
+        key = self.keys.get(origin)
+        self.keys[node_id] = key if key is None or engine == own else digest({"table": key, "engine": engine})
+        return (eng.convert(table, engine), self.samples[origin], False), {"kind": kind, "node": origin}
+
+    def origins(self, node: Dict[str, Any]) -> List[Tuple[str, str]]:
+        """``(port, node it comes from)`` of what a node works on, without its alternative."""
+        return self._inputs(node, [port.name for port in ports_of(node)[0] if port.name != FALLBACK])
 
     def _inputs(self, node: Dict[str, Any], ports: Sequence[str]) -> List[Tuple[str, str]]:
         """``(port, node it comes from)`` of every connection into the node, in the order they are used."""
@@ -313,8 +441,7 @@ class _Run:
 
     def _approximate(self, node: Dict[str, Any]) -> bool:
         """For a node made from a sample."""
-        ports = [port.name for port in ports_of(node)[0]]
-        if any(self.approximate[origin] for _, origin in self._inputs(node, ports)):
+        if any(self.approximate[origin] for _, origin in self.origins(node)):
             return True
         return node["kind"] != "output" and _looks_at_other_rows(node, self.sources.get(node["id"]))
 
@@ -331,7 +458,7 @@ class _Run:
                 self._note(node["id"], [("dataset", None, source.data)], engine)
             key = source_key(source, engine, self.sample_rows) if self.cache is not None else None
         else:
-            origins = self._inputs(node, [port.name for port in ports_of(node)[0]])
+            origins = self.origins(node)
             engine = working_engine(engine, [eng.detect_backend(self.tables[origin]) for _, origin in origins])
             self._note(node["id"], [(port, origin, self.tables[origin]) for port, origin in origins], engine)
             made_from = [[port, self.keys.get(origin)] for port, origin in origins]

@@ -13,7 +13,7 @@ from databroom.core import pipeline_io, registry
 from databroom.workflow.engines import checked_engine
 from databroom.workflow.graph import input_edges, validate_graph
 from databroom.workflow.model import WorkflowDefinition, WorkflowError, parse_workflow
-from databroom.workflow.registry import RESULT, ports_of
+from databroom.workflow.registry import RESULT, own_rule, ports_of
 
 COLLAPSIBLE_KINDS = ("operation", "combine", "validation", "custom", "subpipeline")
 
@@ -185,8 +185,8 @@ def collapse_to_subpipeline(workflow: WorkflowDefinition, node_ids: Sequence[str
     Raises:
         WorkflowError: ``invalid_request`` (no node, or one that is not there), ``not_linear`` (they are not a chain
             of steps whose only result used outside is the last), ``conflicting_datasets``, ``mixed_engines``
-            (some have an engine of their own that is not that of the others), or the problem of a node that could
-            not run.
+            (some have an engine of their own that is not that of the others), ``own_error_rule`` (one has an
+            ``on_error``), or the problem of a node that could not run.
     """
     by_id = {node["id"]: node for node in workflow.nodes}
     wanted = set(node_ids)
@@ -196,6 +196,9 @@ def collapse_to_subpipeline(workflow: WorkflowDefinition, node_ids: Sequence[str
     for node_id, node in members.items():
         if node["kind"] not in COLLAPSIBLE_KINDS:
             raise _not_linear(f"Node '{node_id}': a '{node['kind']}' node stays outside a subpipeline", node_id)
+        if own_rule(node):
+            raise WorkflowError("own_error_rule", f"Node '{node_id}' says what to do when it fails, which a step of a "
+                                                  "subpipeline cannot; remove its 'on_error' first", node_id)
     validate_graph(workflow, node_ids=members)
     order = _chain(workflow, members)
     engines = {checked_engine(node["config"].get("engine")) for node in members.values()}

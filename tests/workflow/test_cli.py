@@ -1,5 +1,7 @@
 """``databroom workflow run``."""
 
+import json
+
 import pandas as pd
 import pytest
 from typer.testing import CliRunner
@@ -104,3 +106,52 @@ def test_the_conversions_between_engines_are_listed(tmp_path):
                  "--engine", "pandas")
     assert result.exit_code == 0
     assert "2 rows of 'unique' converted from pandas to polars" in result.output
+
+
+def branches(tmp_path):
+    """A branch that fails and one that does not, saved with their data."""
+    workflow = flow([source("s", "loans"), operation("bad", "filter_rows", where="nope > 1"), output("out_bad"),
+                     output("out_good")], [edge("s", "bad"), edge("bad", "out_bad"), edge("s", "out_good")])
+    return saved(tmp_path, workflow), f"loans={files(tmp_path)['loans']}"
+
+
+def test_the_branches_that_finished_are_written_only_when_asked(tmp_path):
+    path, given = branches(tmp_path)
+    good, bad = tmp_path / "good.csv", tmp_path / "bad.csv"
+    args = [path, "-i", given, "-o", f"out_good={good}", "-o", f"out_bad={bad}", "--error-policy", "fail_branch"]
+    assert run(*args).exit_code == 1 and not good.exists()
+    done = run(*args, "--allow-partial")
+    assert done.exit_code == 1 and good.exists() and not bad.exists()
+    assert "partial" in done.output and "Not written: 'out_bad' has no result" in done.output
+    assert run(*args[:-1], "ignore").exit_code == 1
+
+
+def test_the_report_is_written_also_when_it_fails(tmp_path):
+    path, given = branches(tmp_path)
+    report = tmp_path / "run.json"
+    assert run(path, "-i", given, "--report", report).exit_code == 1
+    written = json.loads(report.read_text(encoding="utf-8"))
+    assert written["status"] == "failed" and written["artifacts"] == []
+    assert [node["status"] for node in written["nodes"]][:2] == ["success", "failed"]
+    again = run(path, "-i", given, "--report", report)
+    assert again.exit_code == 1 and "file_exists" in again.output
+    done = run(path, "-i", given, "-o", f"out_good={tmp_path / 'good.csv'}", "--scope", "until", "--target", "out_good",
+               "--report", report, "--overwrite")
+    assert done.exit_code == 0, done.output
+    artifact = json.loads(report.read_text(encoding="utf-8"))["artifacts"][0]
+    assert artifact["path"] == str(tmp_path / "good.csv")
+
+
+def test_the_report_never_replaces_a_file_of_the_run(tmp_path):
+    path, given = branches(tmp_path)
+    before = (tmp_path / "loans.csv").read_bytes()
+    for other in (path, tmp_path / "loans.csv"):
+        done = run(path, "-i", given, "--report", other, "--overwrite")
+        assert done.exit_code == 1 and "protected_path" in done.output
+    assert (tmp_path / "loans.csv").read_bytes() == before
+
+
+def test_a_step_passed_over_is_said(tmp_path):
+    workflow = chain({**operation("bad", "filter_rows", where="nope > 1"), "on_error": {"fallback": "input"}})
+    done = run(saved(tmp_path, workflow), "-i", f"loans={files(tmp_path)['loans']}")
+    assert done.exit_code == 0 and "failed 1 time, 's' is used in its place" in " ".join(done.output.split())

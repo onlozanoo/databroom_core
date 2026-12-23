@@ -111,10 +111,13 @@
    "<pipeline_file>"
   ],
   "workflow run": [
+   "--allow-partial",
    "--engine",
+   "--error-policy",
    "--input",
    "--output",
    "--overwrite",
+   "--report",
    "--scope",
    "--target",
    "--trust-code",
@@ -2479,7 +2482,7 @@
    "ERROR_POLICIES": {
     "kind": "constant",
     "type": "tuple",
-    "value": "('fail_fast',)"
+    "value": "('fail_fast', 'fail_branch')"
    },
    "EXECUTION_MODES": {
     "kind": "constant",
@@ -2529,7 +2532,7 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, error=None)"
+      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, failures=<factory>, fallback=None, error=None)"
      },
      "approximate": {
       "kind": "attribute",
@@ -2552,6 +2555,10 @@
       "value": "None"
      },
      "error": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "fallback": {
       "kind": "attribute",
       "value": "None"
      },
@@ -2593,15 +2600,27 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files, seconds=0.0)"
+      "signature": "(self, run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files, seconds=0.0, started_at='', error_policy='fail_fast', engine='auto', sources=<factory>, artifacts=<factory>)"
      },
      "data": {
       "kind": "method",
       "signature": "(self, node_id, offset=0, limit=None)"
      },
+     "engine": {
+      "kind": "attribute",
+      "value": "'auto'"
+     },
+     "error_policy": {
+      "kind": "attribute",
+      "value": "'fail_fast'"
+     },
      "seconds": {
       "kind": "attribute",
       "value": "0.0"
+     },
+     "started_at": {
+      "kind": "attribute",
+      "value": "''"
      },
      "to_dict": {
       "kind": "method",
@@ -2710,7 +2729,7 @@
    },
    "publish_outputs": {
     "kind": "function",
-    "signature": "(result, targets, *, overwrite=False, protected_paths=(), cancel=None)"
+    "signature": "(result, targets, *, overwrite=False, protected_paths=(), cancel=None, allow_partial=False)"
    },
    "resolve_engines": {
     "kind": "function",
@@ -2718,7 +2737,7 @@
    },
    "run_workflow": {
     "kind": "function",
-    "signature": "(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None)"
+    "signature": "(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None, error_policy=None)"
    },
    "save_workflow": {
     "kind": "function",
