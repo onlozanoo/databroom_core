@@ -16,7 +16,7 @@ import pandas as pd  # type: ignore[import-untyped]
 import polars as pl
 import pyarrow as pa
 
-from databroom.validation.contracts import ColumnSpec
+from databroom.validation.contracts import ColumnSpec, ValidationError
 
 LOGICAL_TYPES = ("integer", "float", "decimal", "boolean", "text", "binary", "category", "date", "datetime", "time",
                  "duration", "null", "nested", "mixed", "other")
@@ -274,13 +274,47 @@ def arrow_column(field: pa.Field, name: Dict[str, Any]) -> ColumnSpec:
     if reason is not None:
         return ColumnSpec(**name, physical_dtype=str(field.type), logical_dtype=describe(field.type)[0],
                           nullable=field.nullable, metadata={NOT_EVALUABLE: reason, "nulls": None})
+    if _unknown_zone(field.type):
+        logical, details = describe(field.type)
+        return ColumnSpec(**name, physical_dtype=str(field.type), logical_dtype=logical, nullable=field.nullable,
+                          metadata=details)
     column, _ = polars_column(pl.Series(pl.from_arrow(pa.array([], field.type))), name)
     return replace(column, nullable=field.nullable)
 
 
+def _unknown_zone(kind: pa.DataType) -> bool:
+    """Whether polars refuses the zone of a moment, as it does with ``+05:30``."""
+    if not pa.types.is_timestamp(kind) or kind.tz is None:
+        return False
+    try:
+        pl.from_arrow(pa.array([], kind))
+    except pl.exceptions.PolarsError:
+        return True
+    return False
+
+
 def as_polars(array: pa.Array) -> pa.Array:
     """A block of a file with the Arrow types it has once polars loads it."""
+    if _unknown_zone(array.type):
+        return canonical(array)
     return canonical(pl.Series(pl.from_arrow(array)).to_arrow())
+
+
+def values_of(array: pa.Array) -> pl.Series:
+    """A block as polars values to calculate with: those of a category as they are, and moments in UTC."""
+    if pa.types.is_dictionary(array.type):
+        array = array.dictionary_decode()
+    array = canonical(array)
+    kind = array.type
+    try:
+        if pa.types.is_timestamp(kind):  # polars has no seconds, and does not say when they do not fit
+            unit = "ms" if kind.unit == "s" else kind.unit
+            array = array.cast(pa.timestamp(unit, None if kind.tz is None else "UTC"))
+        elif pa.types.is_duration(kind) and kind.unit == "s":
+            array = array.cast(pa.duration("ms"))
+        return pl.Series("value", pl.from_arrow(array))
+    except (pa.ArrowException, pl.exceptions.PolarsError) as exc:
+        raise ValidationError("unsupported_capability", f"The values cannot be read: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------
