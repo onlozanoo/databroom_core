@@ -29,7 +29,7 @@ workflow.save_workflow(flow, "monthly.json")    # written apart, then moved into
       {"id": "e_1", "from": {"node": "n_loans", "port": "dataset"}, "to": {"node": "n_output", "port": "input"}}
     ]
   },
-  "execution": {"mode": "hybrid", "error_policy": "fail_fast", "engine": "auto", "cache_policy": "auto"},
+  "execution": {"mode": "hybrid", "error_policy": "fail_fast", "engine": "inherit", "cache_policy": "auto"},
   "presentation": {
     "positions": {"n_loans": {"x": 0, "y": 0}, "n_output": {"x": 0, "y": 160}},
     "groups": [],
@@ -124,8 +124,10 @@ flow, node_id = workflow.collapse_to_subpipeline(flow, ["n_filter", "n_join", "n
 
 makes one node of a chain of `operation`, `combine`, `validation`, `custom` and `subpipeline` nodes, each feeding the
 main input of the next (`input`, `left`, or the first of `inputs`), where only the result of the last one is used
-outside. The comments of the nodes become the one of the new node. What the chain read from other connections becomes `ref:<alias>` inputs, named after their sources. Anything
-else is refused: `not_linear`, or `conflicting_datasets` when two different datasets would get the same name.
+outside. The comments of the nodes become the one of the new node. What the chain read from other connections becomes
+`ref:<alias>` inputs, named after their sources. Anything else is refused: `not_linear`, `mixed_engines` when some of
+the nodes have an engine of their own that is not that of the others, or `conflicting_datasets` when two different
+datasets would get the same name.
 
 ## Checking and order
 
@@ -191,6 +193,28 @@ Your own Python functions run under the same rule wherever they are: in a source
 subpipeline. A node that runs one is never taken from the cache, nor is anything made from it, so a permission is asked
 again every time. A macro has no code and needs none.
 
+### Engines
+
+Each node works in the engine set closest to it:
+
+1. the node: `"engine"` in its `config`;
+2. for a source, the dataset it reads: `"engine"` in its definition;
+3. the workflow: `execution.engine`, or the `engine=` of the run (`--engine`), which takes its place;
+4. `default_engine=`: the setting of whoever runs it (in Databroom GUI, the project's and then the general one).
+
+`inherit`, or nothing, means the next one; when nothing sets it, it is `auto`. An output gives the table it gets.
+
+- `pandas`, `polars`: the node works in that engine and its inputs are converted to it.
+- `auto`: a file is opened [as everywhere in Databroom](public-api.md), a table in memory stays as it is, and any other
+  node works in the engine of its first input (`left`, the first of `inputs`, `input`): the others are converted to
+  it. Data never changes engine because of its size or to go faster.
+
+`result.nodes[…].engine` is the engine a node worked in and `conversions` the inputs that were converted for it
+(`{"port", "node", "from", "to", "rows"}`; for a table given to a source, `node` is `None`). The command line lists
+them. The rows are the same in both engines; the types have each engine's names. `resolve_engines(flow)` gives the
+setting of every node and where it comes from without running anything. A step made for one engine inside a node (a
+function of yours) still converts the table before and after itself, and that is not listed.
+
 ### Preview and full runs
 
 `mode="preview"` reads only the first `sample_rows` rows of each source (1000 by default). Every node made from a
@@ -204,7 +228,7 @@ cache = workflow.MemoryCache(max_bytes=512 * 1024 * 1024)
 workflow.run_workflow(flow, inputs=inputs, cache=cache)
 ```
 
-A node is identified by its configuration and by everything its inputs are made of, down to the contents of the files:
+A node is identified by its configuration, the engine it works in and everything its inputs are made of, down to the contents of the files:
 after a change, only the nodes that depend on it are computed again. A source whose history runs your own
 functions or macros, and a node that runs a function, are computed every time. Positions, notes and names change nothing
 (`semantic_digest(flow)`). A table given in memory has no identity, so nothing made from it is kept. The cache lives
@@ -228,6 +252,6 @@ succeeds, and ends with an error code when it does not.
 | Reading the file | `invalid_format`, `unsupported_version` (a newer format), `duplicate_id`, `incompatible_type` (a parameter's default) |
 | Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config` |
 | Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
-| Collapsing into a subpipeline | `not_linear`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
+| Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
 | Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `no_data`; a node that fails is `execution_failed` in the result |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish` |

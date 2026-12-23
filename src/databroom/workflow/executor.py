@@ -12,9 +12,10 @@ from databroom.core.broom import Broom
 from databroom.core.execution import DEFAULT_SAMPLE_ROWS, _apply_at, register_datasets
 from databroom.core.snapshots import file_sha256
 from databroom.workflow.cache import MemoryCache, digest, semantic_digest
+from databroom.workflow.engines import EngineChoice, resolve_engines, working_engine
 from databroom.workflow.graph import descendants, input_edges, plan_nodes, validate_graph
 from databroom.workflow.model import WorkflowDefinition, WorkflowError
-from databroom.workflow.registry import ENGINES, ports_of
+from databroom.workflow.registry import ports_of
 from databroom.workflow.sources import (RunCancelled, Source, load_source, pinned_datasets, resolve_sources,
                                        source_key)
 
@@ -30,7 +31,9 @@ CANCELLED = "cancelled"
 
 @dataclass
 class NodeRun:
-    """What happened to one node. ``sample``: its rows come from only the first rows of a source."""
+    """What happened to one node. ``sample``: its rows come from only the first rows of a source. ``engine``: the one
+    it worked in, and ``conversions`` the inputs that came in the other one, or the table given to a source:
+    ``{"port", "node", "from", "to", "rows"}``."""
 
     node_id: str
     status: str
@@ -39,6 +42,7 @@ class NodeRun:
     sample: bool = False
     cached: bool = False
     engine: Optional[str] = None
+    conversions: List[Dict[str, Any]] = field(default_factory=list)
     seconds: float = 0.0
     code: Optional[str] = None
     message: Optional[str] = None
@@ -46,7 +50,8 @@ class NodeRun:
 
     def to_dict(self) -> Dict[str, Any]:
         return {"node_id": self.node_id, "status": self.status, "rows": self.rows, "columns": self.columns,
-                "sample": self.sample, "cached": self.cached, "engine": self.engine, "seconds": self.seconds,
+                "sample": self.sample, "cached": self.cached, "engine": self.engine,
+                "conversions": [dict(item) for item in self.conversions], "seconds": self.seconds,
                 "code": self.code, "message": self.message}
 
 
@@ -90,26 +95,19 @@ def _request_error(message: str) -> WorkflowError:
     return WorkflowError("invalid_request", message)
 
 
-def _engine_of(workflow: WorkflowDefinition, engine: Optional[str]) -> str:
-    chosen = engine or workflow.document.get("execution", {}).get("engine") or eng.AUTO
-    chosen = eng.AUTO if chosen == "inherit" else chosen
-    if chosen not in (eng.AUTO, *ENGINES):
-        raise _request_error(f"'engine' is one of {', '.join((eng.AUTO, *ENGINES))}")
-    return chosen
-
-
 Inputs = List[Tuple[str, Any, bool]]  # (port, table, is a sample) of each connection, in the order of the ports
 
 
 def _started(inputs: Inputs) -> Tuple[Broom, List[str], bool]:
-    """A Broom on the first input, with the others registered as datasets (a ``ref:<alias>`` port under its alias),
-    the aliases of those that are not ``ref:`` ones and whether any input is a sample."""
+    """A Broom on the first input (all of them are in the same engine), with the others registered as datasets (a
+    ``ref:<alias>`` port under its alias), the aliases of those that are not ``ref:`` ones and whether any input is a
+    sample."""
     broom = Broom(eng.copy_df(inputs[0][1]))
     aliases: List[str] = []
     for port, table, _ in inputs[1:]:
         named = port.startswith("ref:")
         alias = port[len("ref:"):] if named else f"_input{len(aliases) + 1}"
-        broom.pipeline.datasets.add(alias, eng.copy_df(eng.convert(table, broom.engine)))
+        broom.pipeline.datasets.add(alias, eng.copy_df(table))
         if not named:
             aliases.append(alias)
     return broom, aliases, any(sampled for _, _, sampled in inputs)
@@ -160,17 +158,20 @@ def _identity(node: Dict[str, Any], pinned: Dict[str, Dict[str, Any]]) -> Option
 
 def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, Any]] = None, scope: str = "all",
                  targets: Sequence[str] = (), mode: str = "full", sample_rows: int = DEFAULT_SAMPLE_ROWS,
-                 engine: Optional[str] = None, cache: Optional[MemoryCache] = None,
-                 cancel: Optional[Callable[[], bool]] = None, base_dir: Any = None) -> RunResult:
+                 engine: Optional[str] = None, default_engine: Optional[str] = None,
+                 cache: Optional[MemoryCache] = None, cancel: Optional[Callable[[], bool]] = None,
+                 base_dir: Any = None) -> RunResult:
     """
     Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
 
     Args:
         inputs: the data of the source nodes, by node id or by their ``config.source``: a table, a file path, a
             snapshot or a source definition (``{"path", "file_type"?, "read_options"?, "sha256"?, "steps"?,
-            "datasets"?}``). Without one, a source uses its ``config.definition``.
+            "datasets"?, "engine"?}``). Without one, a source uses its ``config.definition``.
         mode: ``"full"`` reads every row; ``"preview"`` only the first ``sample_rows`` of each source.
-        engine: ``"pandas"``, ``"polars"`` or ``"auto"``; ``None``: the workflow's.
+        engine: ``"pandas"``, ``"polars"`` or ``"auto"``, in place of the workflow's; ``None``: the workflow's. The
+            nodes and the source definitions that set their own keep it (see :func:`resolve_engines`).
+        default_engine: the one used when the workflow sets none (``"inherit"``).
         cache: a :class:`MemoryCache` shared between runs.
         cancel: called before each node (and each step of a source's history): ``True`` gives the run up.
         base_dir: where relative paths in the workflow's definitions start (the folder of its file).
@@ -183,7 +184,7 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         raise _request_error(f"'mode' is one of {', '.join(RUN_MODES)}")
     if mode == "preview" and (not isinstance(sample_rows, int) or isinstance(sample_rows, bool) or sample_rows < 1):
         raise _request_error("'sample_rows' must be a whole number, 1 or more")
-    chosen = _engine_of(workflow, engine)
+    resolve_engines(workflow, engine=engine, default_engine=default_engine)  # a wrong one, before anything else
     plan = plan_nodes(workflow, scope=scope, targets=targets)
     validate_graph(workflow, node_ids=plan)
     nodes = {node["id"]: node for node in workflow.nodes}
@@ -193,7 +194,9 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
                                 f"Node '{node_id}': '{nodes[node_id]['kind']}' nodes cannot run yet", node_id)
     sources = resolve_sources(workflow, plan, inputs, base_dir)
     pinned = pinned_datasets(workflow, plan, base_dir)
-    run = _Run(workflow, sources, pinned, chosen, None if mode == "full" else sample_rows, cache, cancel)
+    engines = resolve_engines(workflow, engine=engine, default_engine=default_engine,
+                              dataset_engines={node_id: source.engine for node_id, source in sources.items()})
+    run = _Run(workflow, sources, pinned, engines, None if mode == "full" else sample_rows, cache, cancel)
 
     results: Dict[str, NodeRun] = {}
     status = SUCCESS
@@ -226,18 +229,19 @@ class _Run:
     """The tables and identities of one run, node by node."""
 
     def __init__(self, workflow: WorkflowDefinition, sources: Dict[str, Source],
-                 pinned: Dict[str, Dict[str, Dict[str, Any]]], engine: str, sample_rows: Optional[int],
-                 cache: Optional[MemoryCache], cancel: Optional[Callable[[], bool]]):
+                 pinned: Dict[str, Dict[str, Dict[str, Any]]], engines: Dict[str, EngineChoice],
+                 sample_rows: Optional[int], cache: Optional[MemoryCache], cancel: Optional[Callable[[], bool]]):
         self.workflow = workflow
         self.sources = sources
         self.pinned = pinned
-        self.engine = engine
+        self.engines = engines
         self.sample_rows = sample_rows
         self.cache = cache
         self.cancel = cancel
         self.tables: Dict[str, Any] = {}
         self.samples: Dict[str, bool] = {}
         self.keys: Dict[str, Optional[str]] = {}
+        self.conversions: Dict[str, List[Dict[str, Any]]] = {}
 
     def given_up(self) -> bool:
         return self.cancel is not None and bool(self.cancel())
@@ -248,21 +252,28 @@ class _Run:
         try:
             table, sample, cached = self._output(node) if node["kind"] == "output" else self._computed(node)
         except RunCancelled:
-            return NodeRun(node_id, CANCELLED)
+            return NodeRun(node_id, CANCELLED, conversions=self.conversions.get(node_id, []))
         except Exception as exc:  # engines and operations raise many types: the node failed
             return NodeRun(node_id, FAILED, seconds=time.perf_counter() - started, code="execution_failed",
-                           message=str(exc), error=exc)
+                           message=str(exc), error=exc, conversions=self.conversions.get(node_id, []))
         self.tables[node_id] = table
         self.samples[node_id] = sample
         columns = [{"name": str(name), "dtype": str(dtype)}
                    for name, dtype in zip(eng.columns(table), eng.column_dtypes(table))]
         return NodeRun(node_id, SUCCESS, rows=eng.shape(table)[0], columns=columns, sample=sample, cached=cached,
-                       engine=eng.detect_backend(table), seconds=time.perf_counter() - started)
+                       engine=eng.detect_backend(table), conversions=self.conversions.get(node_id, []),
+                       seconds=time.perf_counter() - started)
 
     def _inputs(self, node: Dict[str, Any], ports: Sequence[str]) -> List[Tuple[str, str]]:
         """``(port, node it comes from)`` of every connection into the node, in the order they are used."""
         edges = input_edges(self.workflow, node["id"])
         return [(port, edge["from"]["node"]) for port in ports for edge in edges.get(port, [])]
+
+    def _note(self, node_id: str, tables: Sequence[Tuple[str, Optional[str], Any]], engine: str) -> None:
+        """Keep which of ``(port, node it comes from, table)`` are in the other engine than ``engine``."""
+        self.conversions[node_id] = [
+            {"port": port, "node": origin, "from": eng.detect_backend(table), "to": engine, "rows": eng.shape(table)[0]}
+            for port, origin, table in tables if eng.detect_backend(table) != engine]
 
     def _output(self, node):
         origin = self._inputs(node, ["input"])[0][1]
@@ -270,25 +281,31 @@ class _Run:
 
     def _computed(self, node):
         """A node that makes a table: from the cache when it was made before from the same things."""
+        engine = self.engines[node["id"]].engine
         if node["kind"] == "source":
             source = self.sources[node["id"]]
-            key = source_key(source, self.engine, self.sample_rows) if self.cache is not None else None
+            if source.data is not None and engine != eng.AUTO:
+                self._note(node["id"], [("dataset", None, source.data)], engine)
+            key = source_key(source, engine, self.sample_rows) if self.cache is not None else None
         else:
             origins = self._inputs(node, [port.name for port in ports_of(node)[0]])
+            engine = working_engine(engine, [eng.detect_backend(self.tables[origin]) for _, origin in origins])
+            self._note(node["id"], [(port, origin, self.tables[origin]) for port, origin in origins], engine)
             made_from = [[port, self.keys.get(origin)] for port, origin in origins]
             key = None
             if self.cache is not None and all(item[1] is not None for item in made_from):
                 identity = _identity(node, self.pinned.get(node["id"], {}))
                 if identity is not None:
-                    key = digest({**identity, "inputs": made_from})
+                    key = digest({**identity, "inputs": made_from, "engine": engine})
         self.keys[node["id"]] = key
         kept = self.cache._get(key) if key is not None else None
         if kept is not None:
             return kept[0], kept[1], True
         if node["kind"] == "source":
-            table, sample = load_source(self.sources[node["id"]], self.engine, self.sample_rows, self.cancel)
+            table, sample = load_source(self.sources[node["id"]], engine, self.sample_rows, self.cancel)
         else:
-            inputs = [(port, self.tables[origin], self.samples[origin]) for port, origin in origins]
+            inputs = [(port, eng.convert(self.tables[origin], engine), self.samples[origin])
+                      for port, origin in origins]
             if node["kind"] == "subpipeline":
                 table, sample = _run_subpipeline(node, inputs, self.pinned.get(node["id"], {}), self.cancel)
             else:

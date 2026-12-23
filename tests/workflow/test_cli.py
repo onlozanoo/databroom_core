@@ -94,3 +94,13 @@ def test_it_says_when_a_history_runs_on_the_file_given(tmp_path):
     path = saved(tmp_path, flow([node, output("out")], [edge("s", "out")]))
     done = run(path, "--input", f"loans={inputs['loans']}")
     assert done.exit_code == 0 and "1 step" in done.output
+
+
+def test_the_conversions_between_engines_are_listed(tmp_path):
+    document = totals().document
+    next(node for node in document["definition"]["nodes"] if node["id"] == "joined")["config"]["engine"] = "polars"
+    path, given = saved(tmp_path, wf.parse_workflow(document)), files(tmp_path)
+    result = run(path, "--input", f"loans={given['loans']}", "--input", f"clients={given['clients']}",
+                 "--engine", "pandas")
+    assert result.exit_code == 0
+    assert "2 rows of 'unique' converted from pandas to polars" in result.output

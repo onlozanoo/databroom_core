@@ -136,7 +136,7 @@ def new_workflow(name: str) -> WorkflowDefinition:
     return parse_workflow({
         "format": FORMAT_NAME, "version": FORMAT_VERSION, "id": f"wf_{uuid.uuid4().hex[:12]}", "name": name,
         "definition": {"parameters": [], "nodes": [], "edges": []},
-        "execution": {"mode": "hybrid", "error_policy": "fail_fast", "engine": "auto", "cache_policy": "auto"},
+        "execution": {"mode": "hybrid", "error_policy": "fail_fast", "engine": "inherit", "cache_policy": "auto"},
         "presentation": {"positions": {}, "groups": [], "annotations": [], "viewport": {"x": 0, "y": 0, "zoom": 1}},
         "export_preferences": {"order_mode": "automatic", "preferred_order": []},
         "metadata": {"description": ""},

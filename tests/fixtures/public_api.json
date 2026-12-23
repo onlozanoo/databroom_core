@@ -2486,6 +2486,16 @@
     "type": "tuple",
     "value": "('manual', 'hybrid', 'reactive')"
    },
+   "EngineChoice": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, engine, level)"
+     }
+    }
+   },
    "FORMAT_NAME": {
     "kind": "constant",
     "type": "str",
@@ -2519,7 +2529,7 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, cached=False, engine=None, seconds=0.0, code=None, message=None, error=None)"
+      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, cached=False, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, error=None)"
      },
      "cached": {
       "kind": "attribute",
@@ -2690,9 +2700,13 @@
     "kind": "function",
     "signature": "(result, targets, *, overwrite=False, protected_paths=(), cancel=None)"
    },
+   "resolve_engines": {
+    "kind": "function",
+    "signature": "(workflow, *, engine=None, default_engine=None, dataset_engines=None)"
+   },
    "run_workflow": {
     "kind": "function",
-    "signature": "(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, cache=None, cancel=None, base_dir=None)"
+    "signature": "(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None)"
    },
    "save_workflow": {
     "kind": "function",
@@ -2709,6 +2723,10 @@
    "workflow_schema": {
     "kind": "function",
     "signature": "()"
+   },
+   "working_engine": {
+    "kind": "function",
+    "signature": "(engine, inputs)"
    }
   }
  },

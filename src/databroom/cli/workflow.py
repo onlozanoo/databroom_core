@@ -37,7 +37,7 @@ def run_command(
     input_: Optional[List[str]] = typer.Option(None, "--input", "-i", help="Data of a source: NAME=PATH (repeatable)"),
     output: Optional[List[str]] = typer.Option(None, "--output", "-o",
                                                help="File of an output: NODE=PATH (repeatable)"),
-    engine: Optional[str] = typer.Option(None, "--engine", help="pandas, polars or auto (default: the workflow's)"),
+    engine: Optional[str] = typer.Option(None, "--engine", help="pandas, polars or auto, in place of the workflow's"),
     scope: str = typer.Option("all", "--scope", help="all, until, selection or branch"),
     target: Optional[List[str]] = typer.Option(None, "--target", help="Node of the scope (repeatable)"),
     overwrite: bool = typer.Option(False, "--overwrite", help="Replace output files that exist"),
@@ -98,6 +98,11 @@ def _report(result) -> None:
         table.add_row(escape(node.node_id), node.status, "" if node.rows is None else str(node.rows),
                       node.engine or "")
     console.print(table)
+    for node in result.nodes.values():
+        for item in node.conversions:
+            console.print(f"Node '{escape(node.node_id)}': {item['rows']} rows of "
+                          f"'{escape(item['node'] or item['port'])}' converted from {item['from']} to {item['to']}",
+                          style="yellow", soft_wrap=True)
     for node in result.nodes.values():
         if node.message:
             console.print(f"Node '{escape(node.node_id)}': {escape(node.message)}", style="red", soft_wrap=True)

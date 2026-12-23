@@ -23,13 +23,14 @@ def digest(value: Any) -> str:
 
 
 def semantic_digest(workflow: WorkflowDefinition) -> str:
-    """Identity of what a workflow computes: its nodes, connections and parameters. Names, positions, notes, groups
-    and export preferences are not part of it."""
+    """Identity of what a workflow computes: its nodes, connections, parameters and engine. Names, positions, notes,
+    groups and export preferences are not part of it."""
     nodes = sorted(([node["id"], node["kind"], node["config"], node.get("bindings") or {}]
                     for node in workflow.nodes), key=lambda item: item[0])
     edges = sorted([edge["from"]["node"], edge["from"]["port"], edge["to"]["node"], edge["to"]["port"],
                     edge.get("order", 0)] for edge in workflow.edges)
-    return digest({"nodes": nodes, "edges": edges, "parameters": workflow.parameters})
+    engine = workflow.document.get("execution", {}).get("engine") or "inherit"
+    return digest({"nodes": nodes, "edges": edges, "parameters": workflow.parameters, "engine": engine})
 
 
 class MemoryCache:
