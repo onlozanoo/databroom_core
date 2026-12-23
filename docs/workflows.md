@@ -239,6 +239,8 @@ A node can also have its own rule, which comes first:
 | `safe_to_repeat` | `true`: your own code can run more than once. A node that runs a function of yours needs it to have `retries` (`invalid_config` without it), because the function may have sent or written something before failing; any error of the function is then tried again |
 | `fallback` | What takes the place of its result when it fails: `"input"`, its main input as it came (the step is passed over; not for a source), or `"connection"`, the table connected to its additional port `fallback` |
 
+- A file that is not there is refused before running (`unresolved_source`), unless its node has a rule or the run goes on
+  with the other branches: then it is that node which fails, and can be tried again or replaced.
 - The node of a `fallback` connection runs before, whether it is needed or not. If it failed too, that only matters
   when it is needed. A fallback is for the node's own failure, not for one before it.
 - A failure is never hidden: `result.nodes[…].failures` lists each one (`message`, `type`, `seconds`), also when the node

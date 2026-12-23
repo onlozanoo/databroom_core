@@ -379,3 +379,36 @@ def test_the_record_of_a_table_given_in_memory(tmp_path):
     import pandas as pd
     result = wf.run_workflow(chain(operation("a")), inputs={"loans": pd.DataFrame({"a": [1]})})
     assert result.to_dict()["sources"] == {"s": {"files": [], "steps": 0, "digest": None}}
+
+
+# -- a file that is not there --------------------------------------------------------------------------------
+
+def test_a_missing_file_is_refused_unless_something_was_said_for_it(tmp_path):
+    given = files(tmp_path)
+    os.remove(given["loans"])
+    for cache in (None, wf.MemoryCache()):
+        with pytest.raises(wf.WorkflowError) as error:
+            wf.run_workflow(chain(), inputs={"loans": given["loans"]}, cache=cache)
+        assert (error.value.code, error.value.node_id) == ("unresolved_source", "s")
+        used = wf.run_workflow(flow([with_rule(source("s", "loans"), fallback="connection"), source("s2", "clients"),
+                                     output("out")], [edge("s2", "s", "fallback"), edge("s", "out")]),
+                               inputs=given, cache=cache)
+        assert used.nodes["s"].fallback["node"] == "s2" and used.nodes["s"].failures[0]["type"] == "FileNotFoundError"
+        assert used.to_dict()["sources"]["s"]["files"] == [{"path": given["loans"], "bytes": None, "modified": None}]
+        others = flow([source("s", "loans"), source("s2", "clients"), output("out"), output("out2")],
+                      [edge("s", "out"), edge("s2", "out2")])
+        partial = wf.run_workflow(others, inputs=given, cache=cache, error_policy="fail_branch")
+        assert (partial.status, partial.outputs) == ("partial", {"out2": "out2"})
+
+
+def test_a_file_that_comes_back_is_read(tmp_path):
+    given = loans(tmp_path)
+    away = given["loans"] + ".away"
+    os.rename(given["loans"], away)
+
+    def progress(node, status):
+        if status == "retrying":
+            os.rename(away, given["loans"])
+    result = wf.run_workflow(reading(retries=1), inputs=given, cache=wf.MemoryCache(), progress=progress)
+    assert result.status == "success" and len(result.nodes["s"].failures) == 1
+    assert result.sources["s"]["files"][0]["bytes"] == os.path.getsize(given["loans"])

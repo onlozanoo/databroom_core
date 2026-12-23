@@ -272,7 +272,7 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         if nodes[node_id]["kind"] not in RUNNABLE_KINDS:
             raise WorkflowError("unsupported_capability",
                                 f"Node '{node_id}': '{nodes[node_id]['kind']}' nodes cannot run yet", node_id)
-    sources = resolve_sources(workflow, plan, inputs, base_dir)
+    sources = resolve_sources(workflow, plan, inputs, base_dir, policy == "fail_branch")
     for node_id, source in sources.items():
         problem = unsafe_retry(nodes[node_id], source.runs_functions())
         if problem is not None:
@@ -282,7 +282,6 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
                               dataset_engines={node_id: source.engine for node_id, source in sources.items()})
     run = _Run(workflow, sources, pinned, engines, None if mode == "full" else sample_rows, cache, cancel, progress)
     started_at = utc(time.time())
-    described = {node_id: source.described() for node_id, source in sources.items()}
 
     results: Dict[str, NodeRun] = {}
     status = SUCCESS
@@ -321,7 +320,8 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
                        time.perf_counter() - started, started_at, policy,
                        next((name for name in (engine, execution.get("engine"), default_engine)
                              if name not in (None, "inherit")), eng.AUTO),
-                       {node_id: {**item, "digest": run.keys.get(node_id)} for node_id, item in described.items()})
+                       {node_id: {**item, "digest": run.keys.get(node_id)}
+                        for node_id, item in run.described.items()})
     result._tables = run.tables
     return result
 
@@ -341,6 +341,7 @@ class _Run:
         self.cache = cache
         self.cancel = cancel
         self.progress = progress
+        self.described = {node_id: source.described() for node_id, source in sources.items()}
         self.tables: Dict[str, Any] = {}
         self.samples: Dict[str, bool] = {}
         self.approximate: Dict[str, bool] = {}
@@ -454,6 +455,8 @@ class _Run:
         engine = self.engines[node["id"]].engine
         if node["kind"] == "source":
             source = self.sources[node["id"]]
+            source.check_files()
+            self.described[node["id"]] = source.described()  # as they are now that they are read
             if source.data is not None and engine != eng.AUTO:
                 self._note(node["id"], [("dataset", None, source.data)], engine)
             key = source_key(source, engine, self.sample_rows) if self.cache is not None else None
