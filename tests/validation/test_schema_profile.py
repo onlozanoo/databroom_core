@@ -647,6 +647,23 @@ def test_a_text_that_cannot_be_read_does_not_stop_the_profile():
     assert metrics(layer, "bad")["profile.count"] == 1 and layer.coverage == "partial"
 
 
+def test_an_offset_that_polars_does_not_know(tmp_path):
+    zone = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    moment = pa.array([dt.datetime(2026, 1, 1)], pa.timestamp("us", "+05:30"))
+    pq.write_table(pa.table({"x": moment}), tmp_path / "z.parquet")
+    table_ = pd.DataFrame({"x": pd.to_datetime(["2026-01-01"], utc=True).tz_convert(zone).as_unit("us")})
+    for source in (table_, tmp_path / "z.parquet"):
+        dataset = v.open_dataset(source)
+        assert dataset.schema()[0].metadata["timezone"] == "+05:30"
+        assert metrics(v.profile_dataset(dataset), "x")["profile.min"] == "2026-01-01T00:00:00Z"
+
+
+def test_seconds_that_do_not_fit_are_not_zero():
+    data = pd.DataFrame({"x": np.array([0, 2 ** 61], "timedelta64[s]")})
+    layer = v.profile_dataset(v.open_dataset(data))
+    assert metrics(layer, "x").get("profile.max") is None and layer.coverage == "partial"
+
+
 # -- suggestions --------------------------------------------------------------
 
 def test_suggestions_need_to_be_confirmed():

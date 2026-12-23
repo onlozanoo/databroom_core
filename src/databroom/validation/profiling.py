@@ -235,7 +235,7 @@ class _Column:
         if self.logical in ("null", "nested"):
             return
         array = semantics.canonical(array.drop_null())
-        values = pl.Series("value", pl.from_arrow(array))
+        values = semantics.values_of(array)
         if self.logical in semantics.NUMERIC:
             values = self._add_numbers(array, values)
         elif self.logical == "boolean":
