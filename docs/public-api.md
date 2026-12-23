@@ -468,11 +468,11 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - `node_ports(node)`: ``{"inputs": [...], "outputs": [...]}`` of a configured node: some ports depend on its ``config``.
 - `port_types()`: The port types and, for each one, the types that can be connected to it.
 - `RUN_MODES` = `('full', 'preview')`
-- `run_workflow(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None)`: Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
-- class `RunResult(run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files)`: One run: ``nodes`` in the order they were planned, ``outputs`` (node id -> name) the results that can be published and ``source_files`` what was read. ``digest`` is :func:`semantic_digest` of what ran.
+- `run_workflow(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None)`: Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
+- class `RunResult(run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files, seconds=0.0)`: One run: ``nodes`` in the order they were planned, ``outputs`` (node id -> name) the results that can be published and ``source_files`` what was read. ``digest`` is :func:`semantic_digest` of what ran.
   - `RunResult.data(node_id, offset=0, limit=None)`: A copy of the rows a node gave, or of ``limit`` of them from ``offset``.
   - `RunResult.to_dict()`: The run as JSON data, without the tables.
-- class `NodeRun(node_id, status, rows=None, columns=None, sample=False, cached=False, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, error=None)`: What happened to one node. ``sample``: its rows come from only the first rows of a source. ``engine``: the one it worked in, and ``conversions`` the inputs that came in the other one, or the table given to a source: ``{"port", "node", "from", "to", "rows"}``.
+- class `NodeRun(node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, error=None)`: What happened to one node. ``sample``: its rows come from only the first rows of a source; ``approximate``: and they may not be those of the whole data, because something on the way looks at other rows (a join, an aggregation, a ranking, your own code) instead of at each row by itself. ``engine``: the one it worked in, and ``conversions`` the inputs that came in the other one, or the table given to a source: ``{"port", "node", "from", "to", "rows"}``.
   - `NodeRun.to_dict()`
 - `publish_outputs(result, targets, *, overwrite=False, protected_paths=(), cancel=None)`: Write outputs of a successful full run. ``targets``: output node id (or unique output name) -> file, whose extension gives the format. Returns the keys given and what was written.
 - `semantic_digest(workflow)`: Identity of what a workflow computes: its nodes, connections, parameters and engine. Names, positions, notes, groups and export preferences are not part of it.
@@ -484,5 +484,6 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - class `EngineChoice(engine, level)`: The engine set for a node (``auto``, ``pandas`` or ``polars``) and where: ``node``, ``dataset``, ``workflow``, ``default``, or ``None`` when nothing sets one.
 - `resolve_engines(workflow, *, engine=None, default_engine=None, dataset_engines=None)`: The engine set for every node that makes a table (an output gives the one it gets), by node id.
 - `working_engine(engine, inputs)`: The engine a node works in, from the one set for it and those of its inputs in the order of its ports.
+- `node_digests(workflow)`: Identity of what each node computes, by node id: its configuration, its engine and the identity of all it depends on. After a change, the nodes with another one (or a new one) are those whose results are old: the changed ones and what depends on them. The contents of the files are not looked at.
 
 <!-- reference:end -->

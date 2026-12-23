@@ -46,7 +46,7 @@ workflow.save_workflow(flow, "monthly.json")    # written apart, then moved into
 | `format`, `version` | `databroom-workflow`, `1` |
 | `id`, `name` | the workflow's stable id and its name, not empty |
 | `definition` | what runs: `nodes` and `edges` (required) and `parameters` |
-| `execution` | `mode` (`manual`, `hybrid`, `reactive`), `error_policy` (`fail_fast`), `engine` (`inherit`, `auto`, `pandas`, `polars`), `cache_policy` (`auto`) |
+| `execution` | `mode` (`manual`, `hybrid`, `reactive`: when an interface runs it while it is edited; `run_workflow` runs it when it is called), `error_policy` (`fail_fast`), `engine` (`inherit`, `auto`, `pandas`, `polars`), `cache_policy` (`auto`) |
 | `presentation` | how it is drawn: the position of each node, [groups and annotations](#groups-and-annotations) and the viewport. It changes no result |
 | `export_preferences` | the order in which code is written for it |
 | `metadata` | a description |
@@ -218,8 +218,11 @@ function of yours) still converts the table before and after itself, and that is
 ### Preview and full runs
 
 `mode="preview"` reads only the first `sample_rows` rows of each source (1000 by default). Every node made from a
-source that has more is marked `sample`: joins, aggregations or rankings on a sample can differ a lot from the real
-ones, and a preview is never published.
+source that has more is marked `sample`. When every operation on the way works on each row by itself, those rows are
+the ones a full run gives; when one looks at other rows (a join, an aggregation, a ranking, duplicates, your own code)
+the node is also marked `approximate`: its result can differ a lot from the real one. A preview is never published.
+
+`progress=` is called with the id of a node and `"running"`, and then its status, to show how a run goes.
 
 ### Cache
 
@@ -231,7 +234,8 @@ workflow.run_workflow(flow, inputs=inputs, cache=cache)
 A node is identified by its configuration, the engine it works in and everything its inputs are made of, down to the contents of the files:
 after a change, only the nodes that depend on it are computed again. A source whose history runs your own
 functions or macros, and a node that runs a function, are computed every time. Positions, notes and names change nothing
-(`semantic_digest(flow)`). A table given in memory has no identity, so nothing made from it is kept. The cache lives
+(`semantic_digest(flow)`). `node_digests(flow)` gives that identity node by node, without the contents of the files:
+after an edit, the nodes whose digest changed are those whose results are old. A table given in memory has no identity, so nothing made from it is kept. The cache lives
 in memory and drops the least recently used results.
 
 ### Publishing

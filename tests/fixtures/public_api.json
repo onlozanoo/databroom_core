@@ -2529,7 +2529,11 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, cached=False, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, error=None)"
+      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, error=None)"
+     },
+     "approximate": {
+      "kind": "attribute",
+      "value": "False"
      },
      "cached": {
       "kind": "attribute",
@@ -2589,11 +2593,15 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files)"
+      "signature": "(self, run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files, seconds=0.0)"
      },
      "data": {
       "kind": "method",
       "signature": "(self, node_id, offset=0, limit=None)"
+     },
+     "seconds": {
+      "kind": "attribute",
+      "value": "0.0"
      },
      "to_dict": {
       "kind": "method",
@@ -2680,6 +2688,10 @@
     "kind": "function",
     "signature": "(name)"
    },
+   "node_digests": {
+    "kind": "function",
+    "signature": "(workflow)"
+   },
    "node_ports": {
     "kind": "function",
     "signature": "(node)"
@@ -2706,7 +2718,7 @@
    },
    "run_workflow": {
     "kind": "function",
-    "signature": "(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None)"
+    "signature": "(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None)"
    },
    "save_workflow": {
     "kind": "function",

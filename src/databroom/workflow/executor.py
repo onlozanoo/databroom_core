@@ -27,11 +27,14 @@ FAILED = "failed"
 BLOCKED = "blocked"      # it depends on a node that failed
 NOT_RUN = "not_run"      # left out because the run stopped at another node's failure
 CANCELLED = "cancelled"
+RUNNING = "running"        # only said to ``progress``, while a node runs
 
 
 @dataclass
 class NodeRun:
-    """What happened to one node. ``sample``: its rows come from only the first rows of a source. ``engine``: the one
+    """What happened to one node. ``sample``: its rows come from only the first rows of a source; ``approximate``: and
+    they may not be those of the whole data, because something on the way looks at other rows (a join, an aggregation,
+    a ranking, your own code) instead of at each row by itself. ``engine``: the one
     it worked in, and ``conversions`` the inputs that came in the other one, or the table given to a source:
     ``{"port", "node", "from", "to", "rows"}``."""
 
@@ -40,6 +43,7 @@ class NodeRun:
     rows: Optional[int] = None
     columns: Optional[List[Dict[str, str]]] = None
     sample: bool = False
+    approximate: bool = False
     cached: bool = False
     engine: Optional[str] = None
     conversions: List[Dict[str, Any]] = field(default_factory=list)
@@ -50,7 +54,7 @@ class NodeRun:
 
     def to_dict(self) -> Dict[str, Any]:
         return {"node_id": self.node_id, "status": self.status, "rows": self.rows, "columns": self.columns,
-                "sample": self.sample, "cached": self.cached, "engine": self.engine,
+                "sample": self.sample, "approximate": self.approximate, "cached": self.cached, "engine": self.engine,
                 "conversions": [dict(item) for item in self.conversions], "seconds": self.seconds,
                 "code": self.code, "message": self.message}
 
@@ -70,6 +74,7 @@ class RunResult:
     nodes: Dict[str, NodeRun]
     outputs: Dict[str, str]
     source_files: Tuple[str, ...]
+    seconds: float = 0.0
     _tables: Dict[str, Any] = field(default_factory=dict, init=False, repr=False)
 
     def data(self, node_id: str, offset: int = 0, limit: Optional[int] = None):
@@ -88,7 +93,8 @@ class RunResult:
         """The run as JSON data, without the tables."""
         return {"run_id": self.run_id, "workflow_id": self.workflow_id, "digest": self.digest, "mode": self.mode,
                 "scope": self.scope, "targets": list(self.targets), "status": self.status,
-                "outputs": dict(self.outputs), "nodes": [node.to_dict() for node in self.nodes.values()]}
+                "seconds": self.seconds, "outputs": dict(self.outputs),
+                "nodes": [node.to_dict() for node in self.nodes.values()]}
 
 
 def _request_error(message: str) -> WorkflowError:
@@ -156,11 +162,31 @@ def _identity(node: Dict[str, Any], pinned: Dict[str, Dict[str, Any]]) -> Option
     return {"operation": config["operation"], "args": config.get("args", []), "kwargs": config.get("kwargs", {})}
 
 
+def _looks_at_other_rows(node: Dict[str, Any], source: Optional[Source]) -> bool:
+    """Whether what a node gives for the first rows may not be what it gives for them within all the rows."""
+    config = node["config"]
+    if node["kind"] == "source":
+        steps = source.steps if source is not None else []
+    elif node["kind"] == "subpipeline":
+        steps = pipeline_io.migrate(config["pipeline"])["steps"]
+    elif node["kind"] == "combine":
+        return True
+    else:
+        steps = [{"function": config["operation"], "args": config.get("args", []), "kwargs": config.get("kwargs", {})}]
+    for step in steps:
+        if step.get("enabled", True) is False:
+            continue
+        spec = registry.get(step["function"])
+        if not spec.is_row_local(spec.bind(step.get("args") or [], step.get("kwargs") or {})):
+            return True
+    return False
+
+
 def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, Any]] = None, scope: str = "all",
                  targets: Sequence[str] = (), mode: str = "full", sample_rows: int = DEFAULT_SAMPLE_ROWS,
                  engine: Optional[str] = None, default_engine: Optional[str] = None,
                  cache: Optional[MemoryCache] = None, cancel: Optional[Callable[[], bool]] = None,
-                 base_dir: Any = None) -> RunResult:
+                 base_dir: Any = None, progress: Optional[Callable[[str, str], None]] = None) -> RunResult:
     """
     Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
 
@@ -174,12 +200,14 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         default_engine: the one used when the workflow sets none (``"inherit"``).
         cache: a :class:`MemoryCache` shared between runs.
         cancel: called before each node (and each step of a source's history): ``True`` gives the run up.
+        progress: called with a node's id and ``"running"`` before it runs, and with its status after.
         base_dir: where relative paths in the workflow's definitions start (the folder of its file).
 
     Raises:
         WorkflowError: nothing ran: the graph cannot run, a node kind is not supported, a source cannot be found
             or the request is wrong. A node that fails while running is reported in the result instead.
     """
+    started = time.perf_counter()
     if mode not in RUN_MODES:
         raise _request_error(f"'mode' is one of {', '.join(RUN_MODES)}")
     if mode == "preview" and (not isinstance(sample_rows, int) or isinstance(sample_rows, bool) or sample_rows < 1):
@@ -208,11 +236,15 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
             status = CANCELLED
             results[node_id] = NodeRun(node_id, CANCELLED)
         else:
+            if progress is not None:
+                progress(node_id, RUNNING)
             results[node_id] = result = run.node(nodes[node_id])
             if result.status == FAILED:
                 status, left_out = FAILED, descendants(workflow, [node_id])
             elif result.status == CANCELLED:
                 status = CANCELLED
+        if progress is not None:
+            progress(node_id, results[node_id].status)
     if status == SUCCESS and run.given_up():  # given up while the last node ran
         status = CANCELLED
     outputs = {node_id: nodes[node_id]["config"]["name"] for node_id, result in results.items()
@@ -220,7 +252,8 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
     files = tuple(dict.fromkeys([path for source in sources.values() for path in source.files]
                                 + [item["path"] for items in pinned.values() for item in items.values()]))
     result = RunResult(f"run_{uuid.uuid4().hex[:12]}", workflow.id, semantic_digest(workflow), mode, scope,
-                       tuple(targets), status, results, outputs if status == SUCCESS else {}, files)
+                       tuple(targets), status, results, outputs if status == SUCCESS else {}, files,
+                       time.perf_counter() - started)
     result._tables = run.tables
     return result
 
@@ -240,6 +273,7 @@ class _Run:
         self.cancel = cancel
         self.tables: Dict[str, Any] = {}
         self.samples: Dict[str, bool] = {}
+        self.approximate: Dict[str, bool] = {}
         self.keys: Dict[str, Optional[str]] = {}
         self.conversions: Dict[str, List[Dict[str, Any]]] = {}
 
@@ -258,9 +292,11 @@ class _Run:
                            message=str(exc), error=exc, conversions=self.conversions.get(node_id, []))
         self.tables[node_id] = table
         self.samples[node_id] = sample
+        self.approximate[node_id] = sample and self._approximate(node)
         columns = [{"name": str(name), "dtype": str(dtype)}
                    for name, dtype in zip(eng.columns(table), eng.column_dtypes(table))]
-        return NodeRun(node_id, SUCCESS, rows=eng.shape(table)[0], columns=columns, sample=sample, cached=cached,
+        return NodeRun(node_id, SUCCESS, rows=eng.shape(table)[0], columns=columns, sample=sample,
+                       approximate=self.approximate[node_id], cached=cached,
                        engine=eng.detect_backend(table), conversions=self.conversions.get(node_id, []),
                        seconds=time.perf_counter() - started)
 
@@ -274,6 +310,13 @@ class _Run:
         self.conversions[node_id] = [
             {"port": port, "node": origin, "from": eng.detect_backend(table), "to": engine, "rows": eng.shape(table)[0]}
             for port, origin, table in tables if eng.detect_backend(table) != engine]
+
+    def _approximate(self, node: Dict[str, Any]) -> bool:
+        """For a node made from a sample."""
+        ports = [port.name for port in ports_of(node)[0]]
+        if any(self.approximate[origin] for _, origin in self._inputs(node, ports)):
+            return True
+        return node["kind"] != "output" and _looks_at_other_rows(node, self.sources.get(node["id"]))
 
     def _output(self, node):
         origin = self._inputs(node, ["input"])[0][1]

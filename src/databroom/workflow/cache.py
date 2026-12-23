@@ -8,7 +8,7 @@ import hashlib
 import json
 import threading
 from collections import OrderedDict
-from typing import Any, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from databroom.core.memory import frame_buffers
 from databroom.workflow.model import WorkflowDefinition
@@ -31,6 +31,35 @@ def semantic_digest(workflow: WorkflowDefinition) -> str:
                     edge.get("order", 0)] for edge in workflow.edges)
     engine = workflow.document.get("execution", {}).get("engine") or "inherit"
     return digest({"nodes": nodes, "edges": edges, "parameters": workflow.parameters, "engine": engine})
+
+
+def node_digests(workflow: WorkflowDefinition) -> Dict[str, str]:
+    """Identity of what each node computes, by node id: its configuration, its engine and the identity of all it
+    depends on. After a change, the nodes with another one (or a new one) are those whose results are old: the changed
+    ones and what depends on them. The contents of the files are not looked at."""
+    nodes = {node["id"]: node for node in workflow.nodes}
+    into: Dict[str, List[Dict[str, Any]]] = {node_id: [] for node_id in nodes}
+    for edge in workflow.edges:
+        if edge["to"]["node"] in into:
+            into[edge["to"]["node"]].append(edge)
+    shared = workflow.document.get("execution", {}).get("engine") or "inherit"
+    found: Dict[str, str] = {}
+    waiting = list(nodes)
+    while waiting:
+        ready = [node_id for node_id in waiting
+                 if all(edge["from"]["node"] in found or edge["from"]["node"] not in nodes for edge in into[node_id])]
+        # the nodes of a cycle, and after one, cannot run: each counts by itself
+        for node_id in ready or waiting:
+            node = nodes[node_id]
+            own = node["config"].get("engine") or "inherit"
+            inputs = sorted([edge["to"]["port"], edge.get("order", 0), edge["id"] if edge.get("order") is None else "",
+                             edge["from"]["port"], found.get(edge["from"]["node"], edge["from"]["node"])]
+                            for edge in into[node_id])
+            found[node_id] = digest({"id": node_id, "kind": node["kind"], "config": node["config"],
+                                     "bindings": node.get("bindings") or {}, "inputs": inputs,
+                                     "engine": shared if own == "inherit" else own})
+        waiting = [node_id for node_id in waiting if node_id not in found]
+    return found
 
 
 class MemoryCache:
