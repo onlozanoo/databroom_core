@@ -1,9 +1,11 @@
 """Compare a dataset with a reference: contracts of sessions, runs and results.
 
 Under construction (docs/validation-mvp-integration.md): it is not part of the public API yet and can change in any
-version. Today it defines and checks the documents; it does not compare data.
+version. Today it reads datasets, compares their structure and their types and puts their profiles side by side. It
+does not match records or compare values yet.
 """
 
+from databroom.validation.adapters import CAPABILITIES, open_dataset
 from databroom.validation.contracts import (ACCEPTANCE, COVERAGE, DESCRIPTIVE_LAYERS, DETAIL_STATES, ENGINES,
                                             EQUIVALENCE, ERROR_CODES, EXACTNESS, EXECUTION, EXECUTION_MODES, FRESHNESS,
                                             KEYED_STRATEGIES, LAYERS, MAX_PAGE_ROWS, NULL_POLICIES, OPERATORS,
@@ -15,11 +17,17 @@ from databroom.validation.contracts import (ACCEPTANCE, COVERAGE, DESCRIPTIVE_LA
                                             SessionSettings, StateRef, ToleranceOverride, ToleranceRule,
                                             ValidationBinding, ValidationError, ValidationProfile, ValidationResult,
                                             ValidationSession, ValidationSpec)
+from databroom.validation.mapping import MappingCandidate, exact_name_mapping, resolve_mapping, suggest_column_maps
+from databroom.validation.profiling import compare_profiles, profile_dataset
 from databroom.validation.schema import (RESULT_FORMAT, RESULT_VERSION, SESSION_FORMAT, SESSION_VERSION, SPEC_FORMAT,
                                          SPEC_VERSION, canonical_digest, dump_result, dump_session, dump_spec,
                                          load_result, load_session, load_spec, result_schema, session_schema)
+from databroom.validation.semantics import LOGICAL_TYPES
+from databroom.validation.structure import compare_structure, compare_types
 
 __all__ = [
+    "open_dataset", "compare_structure", "compare_types", "profile_dataset", "compare_profiles",
+    "exact_name_mapping", "resolve_mapping", "suggest_column_maps", "MappingCandidate", "CAPABILITIES", "LOGICAL_TYPES",
     "SESSION_FORMAT", "SESSION_VERSION", "SPEC_FORMAT", "SPEC_VERSION", "RESULT_FORMAT", "RESULT_VERSION",
     "load_session", "dump_session", "load_spec", "dump_spec", "load_result", "dump_result", "canonical_digest",
     "session_schema", "result_schema",
