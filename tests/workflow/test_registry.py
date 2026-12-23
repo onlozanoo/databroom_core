@@ -133,3 +133,15 @@ def test_positional_parameters_give_the_same_ports():
     node = {"id": "p", "kind": "subpipeline",
             "config": {"pipeline": {"format": "databroom-pipeline", "version": 2, "steps": [step]}}}
     assert names(wf.node_ports(node)["inputs"]) == ["input", "ref:clients"]
+
+
+def test_each_operation_says_which_parameters_its_node_is_configured_with():
+    found = operations()
+    assert found["filter_rows"]["params"] == ["where", "keep"]
+    assert "other" not in found["join"]["params"]  # it comes from a connection
+    assert "how" in found["join"]["params"]
+    assert "output" not in found["aggregate"]["params"]  # the result of a node is its port
+    for name, entry in found.items():
+        spec = registry.get(name)
+        kwargs = {param: None for param in entry["params"]}
+        assert set(kwargs) <= set(spec.param_names), name

@@ -97,10 +97,13 @@ What a canvas draws besides the nodes. It computes nothing: it creates no connec
   be bound.
 
 ```python
-workflow.describe_nodes()          # node kinds; operations with their ports, engines and translations
+workflow.describe_nodes()          # node kinds; operations with their ports, configurable params, engines and translations
 workflow.port_types()              # [{"name": "float", "accepts": ["float", "integer"]}, ...]
 workflow.node_ports(node)          # the ports of a configured node (some depend on its config)
 ```
+
+An operation's `params` are the ones its node is configured with: the parameters that name other datasets come from
+connections, and `output` is the node's `result` port. Their types and texts are in the operation registry.
 
 ## Checking and order
 
