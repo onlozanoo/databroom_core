@@ -1,0 +1,198 @@
+{
+  "format": "databroom-validation-result",
+  "schema_version": 1,
+  "run_id": "run_1",
+  "binding_id": "main",
+  "revisions": {
+    "reference": "sha256:aa11",
+    "working": "sha256:cc33",
+    "x_later": {
+      "extra": [
+        1
+      ]
+    }
+  },
+  "spec_digest": "0f0f",
+  "execution": "completed",
+  "coverage": "full",
+  "equivalence": "rejected",
+  "acceptance": "rejected",
+  "layers": [
+    {
+      "layer_id": "structure",
+      "execution": "completed",
+      "coverage": "full",
+      "metrics": [],
+      "diagnostics": [],
+      "artifacts": [],
+      "equivalence": "exact",
+      "excluded": false,
+      "x_later": {
+        "extra": [
+          1
+        ]
+      }
+    },
+    {
+      "layer_id": "types",
+      "execution": "completed",
+      "coverage": "full",
+      "metrics": [],
+      "diagnostics": [],
+      "artifacts": [],
+      "equivalence": "exact",
+      "excluded": false,
+      "x_later": {
+        "extra": [
+          1
+        ]
+      }
+    },
+    {
+      "layer_id": "profile",
+      "execution": "completed",
+      "coverage": "not_evaluated",
+      "metrics": [],
+      "diagnostics": [
+        {
+          "code": "not_requested",
+          "message": "The profile was not asked for",
+          "severity": "info",
+          "details": {},
+          "x_later": {
+            "extra": [
+              1
+            ]
+          }
+        }
+      ],
+      "artifacts": [],
+      "equivalence": "undetermined",
+      "excluded": true,
+      "x_later": {
+        "extra": [
+          1
+        ]
+      }
+    },
+    {
+      "layer_id": "matching",
+      "execution": "completed",
+      "coverage": "full",
+      "metrics": [],
+      "diagnostics": [],
+      "artifacts": [],
+      "equivalence": "exact",
+      "excluded": false,
+      "x_later": {
+        "extra": [
+          1
+        ]
+      }
+    },
+    {
+      "layer_id": "content",
+      "execution": "completed",
+      "coverage": "full",
+      "metrics": [
+        {
+          "id": "content.compared",
+          "value": 2,
+          "unit": "cells",
+          "denominator": 2,
+          "scope": {
+            "level": "layer",
+            "layer": "content",
+            "column": null,
+            "x_later": {
+              "extra": [
+                1
+              ]
+            }
+          },
+          "exactness": "exact",
+          "x_later": {
+            "extra": [
+              1
+            ]
+          }
+        },
+        {
+          "id": "content.max_delta",
+          "value": {
+            "non_finite": "inf"
+          },
+          "unit": null,
+          "denominator": null,
+          "scope": {
+            "level": "column",
+            "layer": "content",
+            "column": "LGD",
+            "x_later": {
+              "extra": [
+                1
+              ]
+            }
+          },
+          "exactness": "exact",
+          "x_later": {
+            "extra": [
+              1
+            ]
+          }
+        }
+      ],
+      "diagnostics": [
+        {
+          "code": "non_finite",
+          "message": "1 value is infinite",
+          "severity": "warning",
+          "details": {
+            "count": 1
+          },
+          "x_later": {
+            "extra": [
+              1
+            ]
+          }
+        }
+      ],
+      "artifacts": [
+        {
+          "id": "a_1",
+          "kind": "content_differences",
+          "format": "parquet",
+          "row_count": 1,
+          "detail_state": "temporary",
+          "locator": "run_1/content.parquet",
+          "x_later": {
+            "extra": [
+              1
+            ]
+          }
+        }
+      ],
+      "equivalence": "rejected",
+      "excluded": false,
+      "x_later": {
+        "extra": [
+          1
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "databroom": "1.0.1",
+    "engine": {
+      "reference": "polars",
+      "working": "pandas"
+    }
+  },
+  "diagnostics": [],
+  "artifacts": [],
+  "x_later": {
+    "extra": [
+      1
+    ]
+  }
+}
