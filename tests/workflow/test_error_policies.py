@@ -241,6 +241,8 @@ def test_a_failed_alternative_matters_only_when_it_is_needed(tmp_path):
     needed = wf.run_workflow(with_backup(BROKEN, backup=backup), inputs=files(tmp_path), error_policy="fail_branch")
     assert needed.nodes["a"].status == "failed" and "backup" in needed.nodes["a"].message
     assert needed.status == "failed"
+    stopped = wf.run_workflow(with_backup(backup=backup), inputs=files(tmp_path))  # a failure like any other
+    assert stopped.status == "failed" and stopped.nodes["backup"].status == "failed"
 
 
 def test_an_alternative_is_never_kept_as_the_result_of_the_node(tmp_path):
@@ -394,6 +396,8 @@ def test_a_missing_file_is_refused_unless_something_was_said_for_it(tmp_path):
                                      output("out")], [edge("s2", "s", "fallback"), edge("s", "out")]),
                                inputs=given, cache=cache)
         assert used.nodes["s"].fallback["node"] == "s2" and used.nodes["s"].failures[0]["type"] == "FileNotFoundError"
+        assert used.to_dict()["sources"]["s"]["digest"] is None  # that of what it gave is not its own
+        assert (used.to_dict()["sources"]["s2"]["digest"] is None) == (cache is None)
         assert used.to_dict()["sources"]["s"]["files"] == [{"path": given["loans"], "bytes": None, "modified": None}]
         others = flow([source("s", "loans"), source("s2", "clients"), output("out"), output("out2")],
                       [edge("s", "out"), edge("s2", "out2")])

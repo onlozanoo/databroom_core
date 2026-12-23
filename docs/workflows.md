@@ -241,8 +241,9 @@ A node can also have its own rule, which comes first:
 
 - A file that is not there is refused before running (`unresolved_source`), unless its node has a rule or the run goes on
   with the other branches: then it is that node which fails, and can be tried again or replaced.
-- The node of a `fallback` connection runs before, whether it is needed or not. If it failed too, that only matters
-  when it is needed. A fallback is for the node's own failure, not for one before it.
+- The node of a `fallback` connection runs before, whether it is needed or not, and its own failure is one like any
+  other: with `fail_fast` it stops the run; with `fail_branch` the node that has it as its fallback goes on, and only
+  fails if it needed it. A fallback is for the node's own failure, not for one before it.
 - A failure is never hidden: `result.nodes[…].failures` lists each one (`message`, `type`, `seconds`), also when the node
   worked in the end, and `fallback` says what was used (`{"kind", "node"}`). The command line says both.
 - A fallback is never kept in the cache as the result of the node, and changing it makes the node and what follows

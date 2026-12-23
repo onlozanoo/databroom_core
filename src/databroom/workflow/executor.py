@@ -320,7 +320,7 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
                        time.perf_counter() - started, started_at, policy,
                        next((name for name in (engine, execution.get("engine"), default_engine)
                              if name not in (None, "inherit")), eng.AUTO),
-                       {node_id: {**item, "digest": run.keys.get(node_id)}
+                       {node_id: {**item, "digest": run.read_digest(results[node_id])}
                         for node_id, item in run.described.items()})
     result._tables = run.tables
     return result
@@ -393,6 +393,10 @@ class _Run:
                        approximate=self.approximate[node_id], cached=cached,
                        engine=eng.detect_backend(table), conversions=self.conversions.get(node_id, []),
                        seconds=time.perf_counter() - started, failures=failures, fallback=fallback, error=error)
+
+    def read_digest(self, result: NodeRun) -> Optional[str]:
+        """What identifies the data a source gave, when it gave its own."""
+        return self.keys.get(result.node_id) if result.status == SUCCESS and result.fallback is None else None
 
     def _waited(self, node_id: str, seconds: float) -> bool:
         """Wait before trying again. ``False``: the run was given up meanwhile."""
