@@ -2,6 +2,7 @@
 
 from databroom.workflow.cache import DEFAULT_CACHE_BYTES, MemoryCache, semantic_digest
 from databroom.workflow.collapse import collapse_to_subpipeline
+from databroom.workflow.engines import EngineChoice, resolve_engines, working_engine
 from databroom.workflow.executor import RUN_MODES, NodeRun, RunResult, run_workflow
 from databroom.workflow.graph import (SCOPES, check_graph, descendants, input_edges, plan_nodes,
                                       validate_graph)
@@ -17,4 +18,5 @@ __all__ = [
     "new_workflow", "workflow_schema", "SCOPES", "check_graph", "validate_graph", "plan_nodes", "descendants",
     "input_edges", "describe_nodes", "node_ports", "port_types", "RUN_MODES", "run_workflow", "RunResult", "NodeRun",
     "publish_outputs", "semantic_digest", "MemoryCache", "DEFAULT_CACHE_BYTES", "collapse_to_subpipeline",
+    "EngineChoice", "resolve_engines", "working_engine",
 ]

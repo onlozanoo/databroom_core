@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from databroom.core import custom, guides, macros, pipeline_io, registry
+from databroom.workflow.model import ENGINES as ENGINE_CHOICES
 from databroom.workflow.model import PARAMETER_TYPES, WorkflowError
 
 ENGINES = ("pandas", "polars")
@@ -71,6 +72,13 @@ def ports_of(node: Dict[str, Any]) -> Tuple[List[Port], List[Port]]:
     if node.get("bindings"):
         raise WorkflowError("unsupported_capability", f"Node '{node['id']}': parameters bound to other values are "
                                                       "not supported yet", node["id"])
+    if node["kind"] == "output":
+        if node["config"].get("engine") not in (None, "inherit"):
+            raise WorkflowError("invalid_config", f"Node '{node['id']}': an output gives the table it gets, so it has "
+                                                  "no 'engine'", node["id"])
+    elif node["config"].get("engine") not in (None, *ENGINE_CHOICES):
+        raise WorkflowError("invalid_config", f"Node '{node['id']}': 'engine' is one of {', '.join(ENGINE_CHOICES)}",
+                            node["id"])
     return node_type.ports(node)
 
 

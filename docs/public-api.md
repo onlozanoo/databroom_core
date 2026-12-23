@@ -468,18 +468,21 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - `node_ports(node)`: ``{"inputs": [...], "outputs": [...]}`` of a configured node: some ports depend on its ``config``.
 - `port_types()`: The port types and, for each one, the types that can be connected to it.
 - `RUN_MODES` = `('full', 'preview')`
-- `run_workflow(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, cache=None, cancel=None, base_dir=None)`: Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
+- `run_workflow(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None)`: Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
 - class `RunResult(run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files)`: One run: ``nodes`` in the order they were planned, ``outputs`` (node id -> name) the results that can be published and ``source_files`` what was read. ``digest`` is :func:`semantic_digest` of what ran.
   - `RunResult.data(node_id, offset=0, limit=None)`: A copy of the rows a node gave, or of ``limit`` of them from ``offset``.
   - `RunResult.to_dict()`: The run as JSON data, without the tables.
-- class `NodeRun(node_id, status, rows=None, columns=None, sample=False, cached=False, engine=None, seconds=0.0, code=None, message=None, error=None)`: What happened to one node. ``sample``: its rows come from only the first rows of a source.
+- class `NodeRun(node_id, status, rows=None, columns=None, sample=False, cached=False, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, error=None)`: What happened to one node. ``sample``: its rows come from only the first rows of a source. ``engine``: the one it worked in, and ``conversions`` the inputs that came in the other one, or the table given to a source: ``{"port", "node", "from", "to", "rows"}``.
   - `NodeRun.to_dict()`
 - `publish_outputs(result, targets, *, overwrite=False, protected_paths=(), cancel=None)`: Write outputs of a successful full run. ``targets``: output node id (or unique output name) -> file, whose extension gives the format. Returns the keys given and what was written.
-- `semantic_digest(workflow)`: Identity of what a workflow computes: its nodes, connections and parameters. Names, positions, notes, groups and export preferences are not part of it.
+- `semantic_digest(workflow)`: Identity of what a workflow computes: its nodes, connections, parameters and engine. Names, positions, notes, groups and export preferences are not part of it.
 - class `MemoryCache(max_bytes=536870912)`: Results of nodes, up to ``max_bytes`` of tables; the least recently used go first. Pass the same one to several runs: a node whose inputs and configuration did not change is not computed again.
   - `MemoryCache.size_bytes` (property): Memory of the tables it holds (tables that share columns are counted each time).
   - `MemoryCache.clear()`
 - `DEFAULT_CACHE_BYTES` = `536870912`
 - `collapse_to_subpipeline(workflow, node_ids, *, label=None)`: The workflow with the chain of ``node_ids`` as one subpipeline node, and that node's id. ``workflow`` is not changed. Nothing runs.
+- class `EngineChoice(engine, level)`: The engine set for a node (``auto``, ``pandas`` or ``polars``) and where: ``node``, ``dataset``, ``workflow``, ``default``, or ``None`` when nothing sets one.
+- `resolve_engines(workflow, *, engine=None, default_engine=None, dataset_engines=None)`: The engine set for every node that makes a table (an output gives the one it gets), by node id.
+- `working_engine(engine, inputs)`: The engine a node works in, from the one set for it and those of its inputs in the order of its ports.
 
 <!-- reference:end -->

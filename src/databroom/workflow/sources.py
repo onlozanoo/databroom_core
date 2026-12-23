@@ -2,7 +2,7 @@
 
 A source is a table given in memory, a file, or a *definition*::
 
-    {"path": "loans.csv", "file_type": "csv", "read_options": {}, "sha256": "…",
+    {"path": "loans.csv", "file_type": "csv", "read_options": {}, "sha256": "…", "engine": "polars",
      "steps": [...], "datasets": {"clients": {"path": "clients.csv"}}}
 
 ``steps`` is the history the file goes through (pipeline steps) and ``datasets`` the other files those steps read. It
@@ -22,7 +22,7 @@ from databroom.core.snapshots import SnapshotInfo, file_sha256, verify_snapshot
 from databroom.workflow.cache import digest
 from databroom.workflow.model import WorkflowDefinition, WorkflowError
 
-_KEYS = {"path", "file_type", "read_options", "sha256", "steps", "datasets"}
+_KEYS = {"path", "file_type", "read_options", "sha256", "steps", "datasets", "engine"}
 
 
 class RunCancelled(Exception):
@@ -39,6 +39,7 @@ class Source:
     sha256: Optional[str] = None
     steps: List[Dict[str, Any]] = field(default_factory=list)
     datasets: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    engine: Optional[str] = None           # the one the data is worked in, when its definition says it
 
     @property
     def files(self) -> List[str]:
@@ -64,7 +65,7 @@ def _located(node_id: str, path: Any, base: Optional[Path]) -> str:
 
 def _wrong(node_id: str, code: str) -> WorkflowError:
     return WorkflowError(code, f"Node '{node_id}': give a table, a file or {{'path', 'file_type'?, "
-                               "'read_options'?, 'sha256'?, 'steps'?, 'datasets'?}", node_id)
+                               "'read_options'?, 'sha256'?, 'steps'?, 'datasets'?, 'engine'?}", node_id)
 
 
 def _history(node_id: str, value: Mapping[str, Any], base: Optional[Path],
@@ -100,7 +101,7 @@ def _source(node_id: str, value: Any, base: Optional[Path], code: str) -> Source
     steps, datasets = _history(node_id, value, base, code)
     return Source(node_id, path=_located(node_id, value["path"], base), file_type=value.get("file_type"),
                   read_options=_options(value.get("read_options")), sha256=value.get("sha256"), steps=steps,
-                  datasets=datasets)
+                  datasets=datasets, engine=value.get("engine"))
 
 
 def resolve_sources(workflow: WorkflowDefinition, plan: Sequence[str], inputs: Optional[Mapping[str, Any]],
@@ -130,6 +131,7 @@ def resolve_sources(workflow: WorkflowDefinition, plan: Sequence[str], inputs: O
             source = _source(node_id, inputs[key], None, "invalid_request")
             if isinstance(definition, Mapping) and not isinstance(inputs[key], Mapping):
                 source.steps, source.datasets = _history(node_id, definition, base, "invalid_config")
+                source.engine = definition.get("engine")
         elif definition is not None:
             source = _source(node_id, definition, base, "invalid_config")
         else:
