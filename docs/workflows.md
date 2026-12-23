@@ -124,7 +124,7 @@ flow, node_id = workflow.collapse_to_subpipeline(flow, ["n_filter", "n_join", "n
 
 makes one node of a chain of `operation`, `combine`, `validation`, `custom` and `subpipeline` nodes, each feeding the
 main input of the next (`input`, `left`, or the first of `inputs`), where only the result of the last one is used
-outside. What the chain read from other connections becomes `ref:<alias>` inputs, named after their sources. Anything
+outside. The comments of the nodes become the one of the new node. What the chain read from other connections becomes `ref:<alias>` inputs, named after their sources. Anything
 else is refused: `not_linear`, or `conflicting_datasets` when two different datasets would get the same name.
 
 ## Checking and order

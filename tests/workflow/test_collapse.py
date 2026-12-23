@@ -65,12 +65,16 @@ def test_positions_groups_and_comments_follow_the_new_node():
     presentation = {"positions": {"positive": {"x": 5, "y": 100}, "joined": {"x": 5, "y": 200},
                                   "sLoans": {"x": 0, "y": 0}},
                     "groups": [{"id": "g", "nodes": CHAIN}],
-                    "annotations": [{"id": "c", "type": "comment", "node": "joined", "text": "why"}]}
+                    "annotations": [{"id": "c2", "type": "comment", "node": "joined", "text": "why"},
+                                    {"id": "n", "type": "note", "text": "free"},
+                                    {"id": "c1", "type": "comment", "node": "positive", "text": "only debts"}]}
     collapsed, node_id = wf.collapse_to_subpipeline(monthly(presentation=presentation), CHAIN)
     kept = collapsed.document["presentation"]
     assert kept["positions"] == {"sLoans": {"x": 0, "y": 0}, node_id: {"x": 5, "y": 100}}
     assert kept["groups"][0]["nodes"] == [node_id]
-    assert kept["annotations"][0]["node"] == node_id
+    # a node has one comment: it says what all of them said, in the order of the steps
+    assert kept["annotations"] == [{"id": "n", "type": "note", "text": "free"},
+                                   {"id": "c1", "type": "comment", "node": node_id, "text": "only debts\n\nwhy"}]
 
 
 @pytest.mark.parametrize("node_ids", [

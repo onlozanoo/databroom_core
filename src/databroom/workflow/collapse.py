@@ -163,7 +163,14 @@ def _presented(presentation: Dict[str, Any], chain: List[str], node_id: str) -> 
         inside = group.get("nodes")
         if inside and set(inside) & set(chain):
             group["nodes"] = [item for item in inside if item not in chain] + [node_id]
-    for note in presentation.get("annotations", []):
+    notes = presentation.get("annotations", [])
+    comments = sorted((note for note in notes if note.get("type") == "comment" and note.get("node") in chain),
+                      key=lambda note: chain.index(note["node"]))
+    if len(comments) > 1:  # a node has one comment: the first keeps what all of them say
+        comments[0]["text"] = "\n\n".join(note["text"] for note in comments if note.get("text"))
+        dropped = {note["id"] for note in comments[1:]}
+        presentation["annotations"] = notes = [note for note in notes if note["id"] not in dropped]
+    for note in notes:
         if note.get("node") in chain:
             note["node"] = node_id
 
