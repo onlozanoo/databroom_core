@@ -133,16 +133,23 @@ def operation_inputs(spec: registry.OperationSpec) -> List[Port]:
     return [Port("left"), Port("right", required=datasets[0].required)]
 
 
+def _left_out(spec: registry.OperationSpec, param: registry.Param) -> Optional[str]:
+    """Why the configuration of a node does not take ``param``, or ``None`` when it does."""
+    if param.kind in ("dataset", "datasets"):
+        return f"'{param.name}' comes from a connection, not from the configuration"
+    if param.name == "output" and spec.supports_output:
+        return "'output' is not used here: the result of the node is its 'result' port"
+    return None
+
+
 def _check_values(node: Dict[str, Any], spec: registry.OperationSpec, args: list, kwargs: dict) -> Dict[str, Any]:
     """Check the parameters as far as it can be done without data, and give them by name."""
     bound = spec.bind(args, kwargs)
     for param in spec.params:
-        if param.kind in ("dataset", "datasets"):
+        left_out = _left_out(spec, param)
+        if left_out is not None:
             if param.name in bound:
-                raise _wrong(node, f"'{param.name}' comes from a connection, not from the configuration")
-        elif param.name == "output" and spec.supports_output:
-            if param.name in bound:
-                raise _wrong(node, "'output' is not used here: the result of the node is its 'result' port")
+                raise _wrong(node, left_out)
         elif param.name not in bound:
             if param.required:
                 raise _wrong(node, f"'{spec.name}' needs '{param.name}'")
@@ -258,6 +265,7 @@ def _translations(spec: registry.OperationSpec) -> List[str]:
 def _operation_entry(spec: registry.OperationSpec) -> Dict[str, Any]:
     return {"name": spec.name, "inputs": [asdict(port) for port in operation_inputs(spec)],
             "outputs": [asdict(RESULT)], "engines": list(ENGINES), "deterministic": True, "effects": [],
+            "params": [param.name for param in spec.params if _left_out(spec, param) is None],
             "translations": _translations(spec)}
 
 
