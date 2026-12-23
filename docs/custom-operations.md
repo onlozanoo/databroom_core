@@ -119,6 +119,11 @@ broom.apply("macro", definition=macro, params={"date": ["sale_date"]})
 `step_problem`. These steps cannot be part of a macro: users' own functions, other macros, joins and other operations
 with another dataset, results stored as datasets (`output=`) and cells edited by hand.
 
+## In a workflow
+
+A node of kind `custom` carries one of them, with the same definition and the same permission
+(`databroom workflow run --trust-code`): see [workflows](workflows.md).
+
 ## In a pipeline
 
 Both are ordinary steps of the pipeline format v2 and carry their own definition, so the file works anywhere and editing

@@ -82,14 +82,16 @@ What a canvas draws besides the nodes. It computes nothing: it creates no connec
 | `operation` | `operation`, `args`, `kwargs`: a transformation of the catalog | `input` | `result` |
 | `combine` | the same, with `concat` or `join` | `left`, `right` (join); `inputs` (concat) | `result` |
 | `validation` | the same, with `validate` or `reconcile` | `input` and one `ref:<alias>` per referential check; `left`, `right` (reconcile) | `result` |
+| `custom` | `operation` (`custom_function` or `macro`), `kwargs`: one of [your own operations](custom-operations.md), carried whole | `input` | `result` |
 | `subpipeline` | `pipeline`: a [pipeline document](pipelines.md), kept inside the node | `input` and one `ref:<alias>` per dataset it needs | `result` |
 | `output` | `name`: the name of the result | `input` | none |
 
 - An operation is the catalog's, with the parameters it has everywhere else. A parameter that names another dataset is
   not written in `config`: it comes from a connection (`left`, `right`, `inputs`, `ref:<alias>`). `output=` is not used:
-  the result of a node is its port. Own functions and macros are not nodes yet.
-- A subpipeline asks for a `ref:<alias>` for every dataset its steps read, unless an earlier step makes it or the
-  document pins a file for it (a `datasets` entry with `sha256`).
+  the result of a node is its port.
+- A `custom` node carries the whole definition (`kwargs`: `name`, `source`, `params` of a function, or `definition`,
+  `params` of a macro). Checking it reads the code and never runs it.
+- A node can have a `label`; like positions, it is not part of what the workflow computes.
 - Every output can feed several connections. An input takes one, except a variadic one (`concat`), which takes two or
   more, each with its own `order`: the position of the nodes on the canvas means nothing.
 - Port types: `dataset` and the scalar types `float`, `integer`, `string`, `bool`, `date`. An `integer` can go where a
@@ -104,6 +106,26 @@ workflow.node_ports(node)          # the ports of a configured node (some depend
 
 An operation's `params` are the ones its node is configured with: the parameters that name other datasets come from
 connections, and `output` is the node's `result` port. Their types and texts are in the operation registry.
+
+## Subpipelines
+
+A `subpipeline` node holds a copy of a linear pipeline: changing the file it came from changes nothing in the node.
+
+- It asks for a `ref:<alias>` for every dataset its steps read, unless an earlier step makes it or the document pins a
+  snapshot for it (a `datasets` entry with `path` and `sha256`). Other entries of `datasets` are not read: the dataset
+  has to be connected.
+- A pinned snapshot's relative path counts from the folder of the workflow file, and its digest is checked. A missing
+  file stops the run before it starts (`unresolved_source`).
+- Pipelines have no step that runs another pipeline or a workflow, so subpipelines cannot nest or call themselves.
+
+```python
+flow, node_id = workflow.collapse_to_subpipeline(flow, ["n_filter", "n_join", "n_total"], label="Totals")
+```
+
+makes one node of a chain of `operation`, `combine`, `validation`, `custom` and `subpipeline` nodes, each feeding the
+main input of the next (`input`, `left`, or the first of `inputs`), where only the result of the last one is used
+outside. The comments of the nodes become the one of the new node. What the chain read from other connections becomes `ref:<alias>` inputs, named after their sources. Anything
+else is refused: `not_linear`, or `conflicting_datasets` when two different datasets would get the same name.
 
 ## Checking and order
 
@@ -140,8 +162,8 @@ result.data("joined", limit=100)     # a copy of its rows
 workflow.publish_outputs(result, {"out_totals": "totals.parquet"}, overwrite=False)
 ```
 
-- Only the catalog's `source`, `operation`, `combine` and `output` nodes run for now; a graph that needs a
-  `validation` or `subpipeline` node is refused (`unsupported_capability`) before anything runs.
+- A graph that needs a node of a kind this version cannot run is refused (`unsupported_capability`) before anything
+  runs.
 - `scope` and `targets` are those of `plan_nodes`: only what they need is checked, resolved and computed.
 - Nodes run one after another. The first one that fails stops the run: what depends on it is `blocked`, the rest
   `not_run`. `cancel=` (a function) gives the run up before the next node, or the next step of a source.
@@ -165,6 +187,10 @@ in the node's `config` reads the file without its history. Pickle files are not 
 uses your own functions runs them only when your code [allows it](custom-operations.md)
 (`databroom workflow run --trust-code`).
 
+Your own Python functions run under the same rule wherever they are: in a source's history, a `custom` node or a
+subpipeline. A node that runs one is never taken from the cache, nor is anything made from it, so a permission is asked
+again every time. A macro has no code and needs none.
+
 ### Preview and full runs
 
 `mode="preview"` reads only the first `sample_rows` rows of each source (1000 by default). Every node made from a
@@ -180,7 +206,7 @@ workflow.run_workflow(flow, inputs=inputs, cache=cache)
 
 A node is identified by its configuration and by everything its inputs are made of, down to the contents of the files:
 after a change, only the nodes that depend on it are computed again. A source whose history runs your own
-functions or macros is computed every time. Positions, notes and names change nothing
+functions or macros, and a node that runs a function, are computed every time. Positions, notes and names change nothing
 (`semantic_digest(flow)`). A table given in memory has no identity, so nothing made from it is kept. The cache lives
 in memory and drops the least recently used results.
 
@@ -202,5 +228,6 @@ succeeds, and ends with an error code when it does not.
 | Reading the file | `invalid_format`, `unsupported_version` (a newer format), `duplicate_id`, `incompatible_type` (a parameter's default) |
 | Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config` |
 | Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
+| Collapsing into a subpipeline | `not_linear`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
 | Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `no_data`; a node that fails is `execution_failed` in the result |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish` |

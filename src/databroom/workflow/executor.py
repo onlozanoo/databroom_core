@@ -5,18 +5,21 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from databroom.core import custom, pipeline_io
 from databroom.core import engine as eng
 from databroom.core import registry
 from databroom.core.broom import Broom
-from databroom.core.execution import DEFAULT_SAMPLE_ROWS, _apply_at
+from databroom.core.execution import DEFAULT_SAMPLE_ROWS, _apply_at, register_datasets
+from databroom.core.snapshots import file_sha256
 from databroom.workflow.cache import MemoryCache, digest, semantic_digest
 from databroom.workflow.graph import descendants, input_edges, plan_nodes, validate_graph
 from databroom.workflow.model import WorkflowDefinition, WorkflowError
-from databroom.workflow.registry import ENGINES, operation_inputs
-from databroom.workflow.sources import RunCancelled, Source, load_source, resolve_sources, source_key
+from databroom.workflow.registry import ENGINES, ports_of
+from databroom.workflow.sources import (RunCancelled, Source, load_source, pinned_datasets, resolve_sources,
+                                       source_key)
 
 RUN_MODES = ("full", "preview")
-RUNNABLE_KINDS = ("source", "operation", "combine", "output")
+RUNNABLE_KINDS = ("source", "operation", "combine", "validation", "custom", "subpipeline", "output")
 
 SUCCESS = "success"
 FAILED = "failed"
@@ -95,25 +98,64 @@ def _engine_of(workflow: WorkflowDefinition, engine: Optional[str]) -> str:
     return chosen
 
 
-def _run_operation(node: Dict[str, Any], inputs: List[Tuple[Any, bool]]) -> Tuple[Any, bool]:
+Inputs = List[Tuple[str, Any, bool]]  # (port, table, is a sample) of each connection, in the order of the ports
+
+
+def _started(inputs: Inputs) -> Tuple[Broom, List[str], bool]:
+    """A Broom on the first input, with the others registered as datasets (a ``ref:<alias>`` port under its alias),
+    the aliases of those that are not ``ref:`` ones and whether any input is a sample."""
+    broom = Broom(eng.copy_df(inputs[0][1]))
+    aliases: List[str] = []
+    for port, table, _ in inputs[1:]:
+        named = port.startswith("ref:")
+        alias = port[len("ref:"):] if named else f"_input{len(aliases) + 1}"
+        broom.pipeline.datasets.add(alias, eng.copy_df(eng.convert(table, broom.engine)))
+        if not named:
+            aliases.append(alias)
+    return broom, aliases, any(sampled for _, _, sampled in inputs)
+
+
+def _run_operation(node: Dict[str, Any], inputs: Inputs) -> Tuple[Any, bool]:
     """The operation of the node on its inputs: the first is the table it changes, the others the datasets it
     names."""
     config = node["config"]
     spec = registry.get(config["operation"])
     params = dict(spec.bind(config.get("args", []), config.get("kwargs", {})))
-    broom = Broom(eng.copy_df(inputs[0][0]))
-    aliases = []
-    for number, (table, _) in enumerate(inputs[1:], 1):
-        alias = f"_input{number}"
-        broom.pipeline.datasets.add(alias, eng.copy_df(eng.convert(table, broom.engine)))
-        aliases.append(alias)
+    broom, aliases, sample = _started(inputs)
     datasets = spec.dataset_params()
     if datasets and aliases:
         params[datasets[0].name] = aliases if datasets[0].kind == "datasets" else aliases[0]
-    sample = any(sampled for _, sampled in inputs)
     # on a sample, an operation that names rows by position works on those it has
     _apply_at(broom, [{"function": spec.name, "args": [], "kwargs": params}], 0, sample)
     return broom.get_df(), sample
+
+
+def _run_subpipeline(node: Dict[str, Any], inputs: Inputs, pinned: Dict[str, Dict[str, Any]],
+                     cancel: Optional[Callable[[], bool]]) -> Tuple[Any, bool]:
+    """The steps of the node's pipeline on its input, with the connected datasets and the snapshots it carries."""
+    steps = pipeline_io.migrate(node["config"]["pipeline"])["steps"]
+    broom, _, sample = _started(inputs)
+    register_datasets(broom, pinned)
+    for index in range(len(steps)):
+        if cancel is not None and cancel():
+            raise RunCancelled
+        _apply_at(broom, steps, index, sample)
+    return broom.get_df(), sample
+
+
+def _identity(node: Dict[str, Any], pinned: Dict[str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """What a node does, for the cache; ``None`` when it runs a user's own code, which may give something else each
+    time and has to be allowed each time."""
+    config = node["config"]
+    if node["kind"] == "subpipeline":
+        document = pipeline_io.migrate(config["pipeline"])
+        if any(step["function"] == custom.OPERATION for step in document["steps"]):
+            return None
+        return {"steps": document["steps"], "datasets": document["datasets"],
+                "files": {alias: file_sha256(source["path"]) for alias, source in pinned.items()}}
+    if config["operation"] == custom.OPERATION:
+        return None
+    return {"operation": config["operation"], "args": config.get("args", []), "kwargs": config.get("kwargs", {})}
 
 
 def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, Any]] = None, scope: str = "all",
@@ -150,7 +192,8 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
             raise WorkflowError("unsupported_capability",
                                 f"Node '{node_id}': '{nodes[node_id]['kind']}' nodes cannot run yet", node_id)
     sources = resolve_sources(workflow, plan, inputs, base_dir)
-    run = _Run(workflow, sources, chosen, None if mode == "full" else sample_rows, cache, cancel)
+    pinned = pinned_datasets(workflow, plan, base_dir)
+    run = _Run(workflow, sources, pinned, chosen, None if mode == "full" else sample_rows, cache, cancel)
 
     results: Dict[str, NodeRun] = {}
     status = SUCCESS
@@ -171,7 +214,8 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         status = CANCELLED
     outputs = {node_id: nodes[node_id]["config"]["name"] for node_id, result in results.items()
                if nodes[node_id]["kind"] == "output" and result.status == SUCCESS}
-    files = tuple(dict.fromkeys(path for source in sources.values() for path in source.files))
+    files = tuple(dict.fromkeys([path for source in sources.values() for path in source.files]
+                                + [item["path"] for items in pinned.values() for item in items.values()]))
     result = RunResult(f"run_{uuid.uuid4().hex[:12]}", workflow.id, semantic_digest(workflow), mode, scope,
                        tuple(targets), status, results, outputs if status == SUCCESS else {}, files)
     result._tables = run.tables
@@ -181,10 +225,12 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
 class _Run:
     """The tables and identities of one run, node by node."""
 
-    def __init__(self, workflow: WorkflowDefinition, sources: Dict[str, Source], engine: str,
-                 sample_rows: Optional[int], cache: Optional[MemoryCache], cancel: Optional[Callable[[], bool]]):
+    def __init__(self, workflow: WorkflowDefinition, sources: Dict[str, Source],
+                 pinned: Dict[str, Dict[str, Dict[str, Any]]], engine: str, sample_rows: Optional[int],
+                 cache: Optional[MemoryCache], cancel: Optional[Callable[[], bool]]):
         self.workflow = workflow
         self.sources = sources
+        self.pinned = pinned
         self.engine = engine
         self.sample_rows = sample_rows
         self.cache = cache
@@ -223,19 +269,18 @@ class _Run:
         return self.tables[origin], self.samples[origin], False
 
     def _computed(self, node):
-        """A source or an operation: from the cache when it was made before from the same things."""
+        """A node that makes a table: from the cache when it was made before from the same things."""
         if node["kind"] == "source":
             source = self.sources[node["id"]]
             key = source_key(source, self.engine, self.sample_rows) if self.cache is not None else None
         else:
-            spec = registry.get(node["config"]["operation"])
-            origins = self._inputs(node, [port.name for port in operation_inputs(spec)])
+            origins = self._inputs(node, [port.name for port in ports_of(node)[0]])
             made_from = [[port, self.keys.get(origin)] for port, origin in origins]
             key = None
             if self.cache is not None and all(item[1] is not None for item in made_from):
-                config = node["config"]
-                key = digest({"operation": spec.name, "args": config.get("args", []),
-                              "kwargs": config.get("kwargs", {}), "inputs": made_from})
+                identity = _identity(node, self.pinned.get(node["id"], {}))
+                if identity is not None:
+                    key = digest({**identity, "inputs": made_from})
         self.keys[node["id"]] = key
         kept = self.cache._get(key) if key is not None else None
         if kept is not None:
@@ -243,8 +288,11 @@ class _Run:
         if node["kind"] == "source":
             table, sample = load_source(self.sources[node["id"]], self.engine, self.sample_rows, self.cancel)
         else:
-            table, sample = _run_operation(node, [(self.tables[origin], self.samples[origin])
-                                                  for _, origin in origins])
+            inputs = [(port, self.tables[origin], self.samples[origin]) for port, origin in origins]
+            if node["kind"] == "subpipeline":
+                table, sample = _run_subpipeline(node, inputs, self.pinned.get(node["id"], {}), self.cancel)
+            else:
+                table, sample = _run_operation(node, inputs)
         if key is not None:
             self.cache._put(key, table, sample)
         return table, sample, False

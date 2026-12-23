@@ -9,13 +9,15 @@ kind or port type needs no change there.
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from databroom.core import guides, pipeline_io, registry
+from databroom.core import custom, guides, macros, pipeline_io, registry
 from databroom.workflow.model import PARAMETER_TYPES, WorkflowError
 
 ENGINES = ("pandas", "polars")
 # The operation registry's kind of each node kind that runs one operation
 OPERATION_KINDS = {"operation": registry.TRANSFORM, "combine": registry.INTEGRATION,
                    "validation": registry.VALIDATION}
+# What a "custom" node runs: a user's function (its code) or a macro (operations of the catalog)
+CUSTOM_OPERATIONS = (custom.OPERATION, macros.OPERATION)
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,8 @@ def fixed_ports(node: Dict[str, Any]) -> Optional[Tuple[List[Port], List[Port]]]
         return [], [Port("dataset")]
     if kind == "output":
         return [Port("input")], []
+    if kind in ("custom", "subpipeline"):
+        return [Port("input")], [RESULT]
     name = config.get("operation")
     if kind in OPERATION_KINDS and isinstance(name, str) and registry.exists(name):
         spec = registry.get(name)
@@ -190,10 +194,43 @@ def _operation_ports(kind: str):
     return ports
 
 
+def _custom_ports(node):
+    config = node["config"]
+    name = config.get("operation")
+    if name not in CUSTOM_OPERATIONS:
+        raise _wrong(node, f"'operation' is one of {', '.join(CUSTOM_OPERATIONS)}")
+    args, kwargs = config.get("args", []), config.get("kwargs", {})
+    if args != [] or not isinstance(kwargs, dict):
+        raise _wrong(node, "a custom node takes its parameters by name, in 'kwargs'")
+    try:
+        given = registry.get(name).bind([], kwargs)
+        values = given.get("params") or {}
+        if not isinstance(values, dict):
+            raise _wrong(node, "'params' must be an object")
+        if name == custom.OPERATION:
+            if not isinstance(given.get("name"), str) or not isinstance(given.get("source"), str):
+                raise _wrong(node, "a function needs its 'name' and its 'source'")
+            definition = custom.read_definition(given["source"], given["name"])  # read, never run
+        else:
+            definition = macros.read_macro(given.get("definition"))
+        _check_values(node, definition.spec(), [], values)
+    except registry.OperationError as exc:
+        raise _wrong(node, str(exc)) from exc
+    return [Port("input")], [RESULT]
+
+
+def _pinned(node: Dict[str, Any], alias: str, source: Any) -> bool:
+    """Whether a dataset of a subpipeline's pipeline is a snapshot it carries (a file with its digest)."""
+    if not isinstance(source, dict) or not source.get("sha256"):
+        return False
+    if not isinstance(source.get("path"), str) or not source["path"]:
+        raise _wrong(node, f"the snapshot '{alias}' needs a 'path'")
+    return True
+
+
 def _external_datasets(node: Dict[str, Any], document: Dict[str, Any]) -> List[str]:
     """The datasets the steps of a pipeline read that neither an earlier step makes nor a pinned file holds."""
-    made = {alias for alias, source in document["datasets"].items()
-            if isinstance(source, dict) and source.get("sha256")}
+    made = {alias for alias, source in document["datasets"].items() if _pinned(node, alias, source)}
     needed: Dict[str, None] = {}
     for step in document["steps"]:
         name = step["function"]
@@ -227,6 +264,7 @@ for _name in ("dataset", *PARAMETER_TYPES):
 register_node_type(NodeType("source", _source_ports, ("reads_file",)))
 for _kind in OPERATION_KINDS:
     register_node_type(NodeType(_kind, _operation_ports(_kind)))
+register_node_type(NodeType("custom", _custom_ports, ("runs_code",)))
 register_node_type(NodeType("subpipeline", _subpipeline_ports))
 register_node_type(NodeType("output", _output_ports, ("writes_file",)))
 
@@ -282,7 +320,7 @@ def describe_nodes() -> List[Dict[str, Any]]:
             item.update(inputs=[], outputs=[asdict(Port("dataset"))])
         elif node_type.kind == "output":
             item.update(inputs=[asdict(Port("input"))], outputs=[])
-        elif node_type.kind == "subpipeline":
+        elif node_type.kind in ("custom", "subpipeline"):
             item.update(inputs=[asdict(Port("input"))], outputs=[asdict(RESULT)])
         found.append(item)
     return found

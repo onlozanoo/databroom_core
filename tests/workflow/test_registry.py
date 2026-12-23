@@ -8,6 +8,7 @@ from databroom import workflow as wf
 from databroom.core import guides, registry
 from databroom.workflow import registry as nodes
 from tests.workflow.graphs import codes, edge, flow, operation, output, source
+from tests.workflow.graphs_own import DOUBLE, custom, macro, subpipeline
 
 
 def catalog():
@@ -25,7 +26,8 @@ def names(ports):
 
 def test_the_catalog_is_json_and_has_the_node_kinds():
     json.dumps([wf.describe_nodes(), wf.port_types()])
-    assert set(catalog()) == {"source", "operation", "combine", "validation", "subpipeline", "output"}
+    assert set(catalog()) == {"source", "operation", "combine", "validation", "custom",
+                               "subpipeline", "output"}
 
 
 def test_every_catalog_operation_is_in_the_kind_its_registry_kind_says():
@@ -145,3 +147,38 @@ def test_each_operation_says_which_parameters_its_node_is_configured_with():
         spec = registry.get(name)
         kwargs = {param: None for param in entry["params"]}
         assert set(kwargs) <= set(spec.param_names), name
+
+
+@pytest.mark.parametrize("node, problem", [
+    ({"id": "a", "kind": "custom", "config": {}}, "'operation' is one of"),
+    ({"id": "a", "kind": "custom", "config": {"operation": "drop_duplicates"}}, "'operation' is one of"),
+    (custom("a", source="def broken(:"), "syntax error"),
+    (custom("a", name="other"), "no function called 'other'"),
+    (custom("a", factor="many"), "'factor'"),
+    (custom("a", unknown=1), "unknown"),
+    (macro("a", definition={"format": "databroom-macro", "name": "empty", "steps": []}), "no steps"),
+    (macro("a", nothing=1), "nothing"),
+])
+def test_wrong_custom_nodes(node, problem):
+    with pytest.raises(wf.WorkflowError) as caught:
+        wf.node_ports(node)
+    assert caught.value.code == "invalid_config" and problem in caught.value.message
+
+
+def test_reading_a_custom_node_never_runs_its_code():
+    source_code = "raise SystemExit('ran')\n" + DOUBLE
+    assert names(wf.node_ports(custom("a", source=source_code))["inputs"]) == ["input"]
+    assert names(wf.node_ports(macro("m"))["outputs"]) == ["result"]
+
+
+def test_custom_and_subpipeline_nodes_keep_their_ports_while_wrong():
+    broken = {"id": "a", "kind": "custom", "config": {}}
+    workflow = flow([source("s1"), broken, output("o")], [edge("s1", "a"), edge("a", "o")])
+    assert codes(workflow) == [("invalid_config", "a")]
+
+
+def test_a_snapshot_without_a_path_is_refused():
+    node = subpipeline("p", pipeline(("join", {"other": "r", "on": ["k"]}), r={"sha256": "0" * 64}))
+    assert ("invalid_config", "p") in codes(flow([node], []))
+    step = pipeline(("subpipeline", {}))
+    assert ("unknown_operation", "p") in codes(flow([subpipeline("p", step)], []))  # pipelines cannot nest

@@ -42,7 +42,7 @@ def run_command(
     target: Optional[List[str]] = typer.Option(None, "--target", help="Node of the scope (repeatable)"),
     overwrite: bool = typer.Option(False, "--overwrite", help="Replace output files that exist"),
     trust_code: bool = typer.Option(False, "--trust-code",
-                                    help="Run your own functions and macros that the workflow's histories use"),
+                                    help="Run the Python functions the workflow carries, in nodes or in histories"),
 ):
     """Run a workflow and write its outputs. It ends with an error code when something fails, and then writes
     nothing."""

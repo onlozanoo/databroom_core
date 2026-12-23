@@ -480,5 +480,6 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
   - `MemoryCache.size_bytes` (property): Memory of the tables it holds (tables that share columns are counted each time).
   - `MemoryCache.clear()`
 - `DEFAULT_CACHE_BYTES` = `536870912`
+- `collapse_to_subpipeline(workflow, node_ids, *, label=None)`: The workflow with the chain of ``node_ids`` as one subpipeline node, and that node's id. ``workflow`` is not changed. Nothing runs.
 
 <!-- reference:end -->

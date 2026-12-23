@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from databroom.core import engine as eng
-from databroom.core import registry
+from databroom.core import pipeline_io, registry
 from databroom.core.broom import Broom
 from databroom.core.execution import _apply_at, register_datasets
 from databroom.core.snapshots import SnapshotInfo, file_sha256, verify_snapshot
@@ -138,6 +138,23 @@ def resolve_sources(workflow: WorkflowDefinition, plan: Sequence[str], inputs: O
         if config.get("state") == "original":
             source.steps = []
         found[node_id] = source
+    return found
+
+
+def pinned_datasets(workflow: WorkflowDefinition, plan: Sequence[str],
+                    base_dir: Any = None) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """The snapshots each subpipeline node in ``plan`` carries (node id -> alias -> source), before anything runs.
+    Their relative paths are counted from ``base_dir``."""
+    base = None if base_dir is None else Path(base_dir)
+    found: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for node in workflow.nodes:
+        if node["kind"] != "subpipeline" or node["id"] not in plan:
+            continue
+        datasets = pipeline_io.migrate(node["config"]["pipeline"])["datasets"]
+        found[node["id"]] = {
+            alias: {**source, "path": _located(node["id"], source["path"], base),
+                    "read_options": _options(source.get("read_options"))}
+            for alias, source in datasets.items() if isinstance(source, dict) and source.get("sha256")}
     return found
 
 
