@@ -433,6 +433,23 @@ databroom list reconcile       # parameters and example of one operation
 databroom catalog --check      # the 44-item coverage matrix, verified live
 ```
 
+### **Several files, branches and results**
+
+A *workflow* (1.0.2) is a graph: several files, each cleaned on its own, joined or concatenated, and as many results as
+needed. It is a JSON file, drawn in Databroom GUI's Pipeline Builder or written by hand, and it runs without the GUI:
+
+```bash
+databroom workflow run monthly.json -i loans=loans.csv -i clients=clients.csv -o totals=totals.csv
+```
+
+```python
+from databroom import workflow
+
+result = workflow.run_workflow(workflow.load_workflow("monthly.json"), inputs={"loans": "loans.csv", "clients": "clients.csv"})
+```
+
+See [docs/workflows.md](docs/workflows.md).
+
 ### **Batch Processing Setup**
 ```bash
 # Process multiple files with consistent operations

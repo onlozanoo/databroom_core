@@ -82,3 +82,20 @@ def test_the_tables(bench):
     assert "| 1,000 | 0 KB | failed | skipped | - | - |" in text
     assert "| 9,000 | - | 2.35 s | - | 10 MB | - |" in text
     assert "Reading a Parquet file" not in text
+
+
+def test_the_workflows_are_measured_with_both_engines(tmp_path):
+    """benchmarks/workflows.py: what each case computes is what the cache leaves to compute."""
+    spec = importlib.util.spec_from_file_location("benchmarks_workflows", RUN.with_name("workflows.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    results = [item for engine in ("pandas", "polars") for item in module.benchmark(2000, engine, 1, tmp_path)]
+    for engine in ("pandas", "polars"):
+        computed = {item["case"]: set(item["computed"]) for item in results if item["engine"] == engine}
+        after = {"joined", "by_segment", "checked"}
+        steps = {name: nodes - {"out_totals", "out_checked"} for name, nodes in computed.items()}
+        assert steps["branches, nothing changed"] == set()
+        assert steps["branches, the last step changed"] == {"by_segment"}
+        assert steps["branches, a step of the loans changed"] == {"large"} | after  # not the clients
+        assert steps["branches, full"] == {"loans", "clients", "unique", "known", "large"} | after
+    assert "| 2,000 | linear, full |" in module.table(results)
