@@ -1021,7 +1021,8 @@ class ResolvedState:
 @dataclass(frozen=True)
 class MatchingResult:
     """How the rows of both datasets were put together: counts, and ``handles`` to read the rows themselves
-    (``pairs``, ``missing``, ``extra``, ``ambiguous``, ``groups``)."""
+    (``pairs``, ``missing``, ``extra``, ``ambiguous``, ``groups``). ``keys`` are the columns it was done by, and
+    ``compared`` the other ones that ``multiset`` and ``group`` looked at."""
 
     strategy: str
     coverage: str
@@ -1034,6 +1035,8 @@ class MatchingResult:
     metrics: Tuple[Metric, ...] = ()
     diagnostics: Tuple[Diagnostic, ...] = ()
     handles: Mapping[str, DatasetHandle] = field(default_factory=dict)
+    keys: Tuple[Tuple[str, str], ...] = ()
+    compared: Tuple[Tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         _choice(self.strategy, STRATEGIES, "strategy")
@@ -1052,6 +1055,8 @@ class MatchingResult:
         for name, handle in self.handles.items():
             _is(handle, DatasetHandle, f"handles.{name}")
         _set(self, "handles", JsonObject(self.handles))
+        _set(self, "keys", _pairs(self.keys, "keys", "invalid_key"))
+        _set(self, "compared", _pairs(self.compared, "compared", "invalid_mapping"))
 
 
 class CancelToken:
