@@ -14,7 +14,7 @@ from databroom.workflow import executor
 from tests.workflow.graphs import concat, edge, flow, operation, output, source
 from tests.workflow.graphs_own import custom as custom_node
 from tests.workflow.graphs_own import pipeline, subpipeline
-from tests.workflow.runs import chain, files, loans, records, statuses, totals
+from tests.workflow.runs import chain, files, loans, statuses, totals
 
 SECONDS = 20  # more than anything here takes: a test that waits this long has failed
 
@@ -81,6 +81,30 @@ def test_a_chain_stays_in_the_thread_that_asked_for_it(tmp_path):
     with watched() as seen:
         wf.run_workflow(chain(operation("one"), operation("two")), inputs=loans(tmp_path), limits={"parallel": 4})
     assert set(seen["threads"].values()) == {threading.current_thread()}
+
+
+@pytest.mark.parametrize("room", [0, 2**20])
+def test_the_same_step_in_two_branches_is_computed_once(tmp_path, room):
+    with watched(lambda name: time.sleep(0.05)) as seen:
+        result = wf.run_workflow(fan(4), inputs=loans(tmp_path), limits={"parallel": 4},
+                                 cache=wf.MemoryCache(max_bytes=room))
+    assert result.status == "success" and len(seen["order"]) == 1
+    assert sorted(result.nodes[f"n{n}"].cached for n in range(4)) == [False, True, True, True]
+    assert all(len(result.data(f"out_n{n}")) == 3 for n in range(4))
+
+
+def test_when_the_first_of_two_equal_steps_fails_the_other_tries(tmp_path):
+    tries = []
+
+    def during(name):
+        time.sleep(0.05)
+        tries.append(name)
+        if len(tries) == 1:
+            raise OSError("only this once")
+
+    with watched(during):
+        result = wf.run_workflow(fan(2), inputs=loans(tmp_path), cache=wf.MemoryCache(), error_policy="fail_branch")
+    assert len(tries) == 2 and sorted(statuses(result)[name] for name in ("n0", "n1")) == ["failed", "success"]
 
 
 def test_with_little_free_memory_one_waits_for_the_other(tmp_path, monkeypatch):

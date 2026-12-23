@@ -47,7 +47,8 @@ PANDAS = {
     "empty text": {"t": pd.Series([None, None], dtype=object), "n": pd.Series([np.nan, np.nan], dtype=object)},
     "text of this pandas": {"t": ["a", "b"]},
     "dates": {"d": pd.Series(DAYS).astype("datetime64[ns]"), "u": pd.Series(DAYS).astype("datetime64[us]"),
-              "z": pd.Series(DAYS).dt.tz_localize("America/Bogota"), "t": pd.Series(pd.to_timedelta([1, None], unit="s"))},
+              "z": pd.Series(DAYS).dt.tz_localize("America/Bogota"),
+              "t": pd.Series(pd.to_timedelta([1, None], unit="s"))},
     "categories": {"c": pd.Series(pd.Categorical(["b", None], categories=["z", "b"], ordered=True))},
 }
 NOT_KEPT = {

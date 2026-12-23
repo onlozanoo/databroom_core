@@ -69,7 +69,8 @@ class _NotTheSame(Exception):
 
 def _missing_kind(values: np.ndarray) -> Optional[str]:
     """How a column of text says that a value is missing: ``nan``, ``none`` or ``None`` when it has none."""
-    kinds = {"none" if value is None else "nan" if type(value) is float else "other" for value in values[pd.isna(values)]}
+    kinds = {"none" if value is None else "nan" if type(value) is float else "other"
+             for value in values[pd.isna(values)]}
     if len(kinds) > 1 or "other" in kinds:
         raise _NotTheSame
     return kinds.pop() if kinds else None
@@ -163,7 +164,8 @@ class DiskCache:
     def usage(self) -> Dict[str, int]:
         """``results`` (tables on disk) and ``bytes`` (all its files)."""
         found = self._listed()
-        return {"results": sum(1 for item in found.values() if item[2]), "bytes": sum(item[1] for item in found.values())}
+        return {"results": sum(1 for item in found.values() if item[2]),
+                "bytes": sum(item[1] for item in found.values())}
 
     def clear(self) -> None:
         """Delete its files, and only them."""
@@ -308,7 +310,8 @@ class DiskCache:
         return self._keep(name, known, table) and table is not None
 
     def _keep(self, name: str, known: Known, table: Optional[Dict[str, Any]]) -> bool:
-        about: Dict[str, Any] = {"format": FORMAT_NAME, "version": FORMAT_VERSION, "known": asdict(known), "table": table}
+        about: Dict[str, Any] = {"format": FORMAT_NAME, "version": FORMAT_VERSION, "known": asdict(known),
+                                 "table": table}
         about["seal"] = self._seal(name, about) if self._secret is not None else None
         temporary = self.folder / f"{name}.{uuid.uuid4().hex[:8]}.tmp"
         try:

@@ -444,7 +444,7 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - `EXECUTION_MODES` = `('manual', 'hybrid', 'reactive')`
 - `ERROR_POLICIES` = `('fail_fast', 'fail_branch')`
 - `ENGINES` = `('inherit', 'auto', 'pandas', 'polars')`
-- `CACHE_POLICIES` = `('auto',)`
+- `CACHE_POLICIES` = `('auto', 'memory', 'disk', 'off')`
 - class `WorkflowDefinition(document)`: A valid workflow document. It keeps its own copy and gives copies, so it cannot be changed from outside.
   - `WorkflowDefinition.document` (property): The whole document, as :func:`save_workflow` writes it.
   - `WorkflowDefinition.id` (property): The workflow's stable id.
@@ -468,22 +468,32 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - `node_ports(node)`: ``{"inputs": [...], "outputs": [...]}`` of a configured node: some ports depend on its ``config``.
 - `port_types()`: The port types and, for each one, the types that can be connected to it.
 - `RUN_MODES` = `('full', 'preview')`
-- `run_workflow(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None, error_policy=None)`: Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
+- `run_workflow(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None, error_policy=None, limits=None, default_limits=None, keep='all', interrupt=None)`: Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
 - class `RunResult(run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files, seconds=0.0, started_at='', error_policy='fail_fast', engine='auto', sources=<factory>, artifacts=<factory>)`: One run: ``nodes`` in the order they were planned, ``outputs`` (node id -> name) the results that can be published and ``source_files`` what was read. ``digest`` is :func:`semantic_digest` of what ran. ``status``: ``success``, ``partial`` (something failed and, with ``error_policy`` ``fail_branch``, what did not depend on it got to its end), ``failed`` or ``cancelled``. ``sources``: for each source node, its ``files`` (path, bytes, when they were modified), how many ``steps`` they went through and the ``digest`` of all that, when it is known (a run with a cache). ``artifacts``: the files :func:`publish_outputs` wrote.
-  - `RunResult.data(node_id, offset=0, limit=None)`: A copy of the rows a node gave, or of ``limit`` of them from ``offset``.
+  - `RunResult.kept(node_id)`: Where the rows a node gave are now: ``"result"`` (this run holds them), ``"memory"`` or ``"disk"`` (the cache does, until it needs the room), or ``None``: they have to be computed again.
+  - `RunResult.data(node_id, offset=0, limit=None)`: A copy of the rows a node gave, or of ``limit`` of them from ``offset``. ``WorkflowError``: ``no_data`` (it gave none) or ``not_kept`` (they are nowhere now; run up to that node to have them).
   - `RunResult.to_dict()`: The run as JSON data, without the tables: the record of what was done, with what and how it went.
-- class `NodeRun(node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, failures=<factory>, fallback=None, error=None)`: What happened to one node. ``sample``: its rows come from only the first rows of a source; ``approximate``: and they may not be those of the whole data, because something on the way looks at other rows (a join, an aggregation, a ranking, your own code) instead of at each row by itself. ``engine``: the one it worked in, and ``conversions`` the inputs that came in the other one, or the table given to a source: ``{"port", "node", "from", "to", "rows"}``.
+- class `NodeRun(node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, cached_in=None, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, failures=<factory>, fallback=None, error=None)`: What happened to one node. ``sample``: its rows come from only the first rows of a source; ``approximate``: and they may not be those of the whole data, because something on the way looks at other rows (a join, an aggregation, a ranking, your own code) instead of at each row by itself. ``engine``: the one it worked in, and ``conversions`` the inputs that came in the other one, or the table given to a source: ``{"port", "node", "from", "to", "rows"}``.
   - `NodeRun.to_dict()`
 - `publish_outputs(result, targets, *, overwrite=False, protected_paths=(), cancel=None, allow_partial=False)`: Write outputs of a successful full run. ``targets``: output node id (or unique output name) -> file, whose extension gives the format. ``allow_partial``: also those of a ``"partial"`` run, where something they do not depend on failed. Returns the keys given and what was written, which is also added to ``result.artifacts``.
 - `semantic_digest(workflow)`: Identity of what a workflow computes: its nodes, connections, parameters and engine. Names, positions, notes, groups and export preferences are not part of it.
-- class `MemoryCache(max_bytes=536870912)`: Results of nodes, up to ``max_bytes`` of tables; the least recently used go first. Pass the same one to several runs: a node whose inputs and configuration did not change is not computed again.
-  - `MemoryCache.size_bytes` (property): Memory of the tables it holds (tables that share columns are counted each time).
-  - `MemoryCache.clear()`
+- class `MemoryCache(max_bytes=536870912, disk=None)`: Results of nodes, up to ``max_bytes`` of tables in memory and, with a :class:`DiskCache`, on disk. Pass the same one to several runs: a node whose inputs and configuration did not change is not computed again. When there is no room, or the computer runs short of memory, the results that go first are those that take the least time to have again for the memory they use and how much they are used.
+  - `MemoryCache.size_bytes` (property): Memory of the tables it holds (columns that several tables share are counted once).
+  - `MemoryCache.clear()`: Forget what is in memory. What is on disk stays (``disk.clear()``).
 - `DEFAULT_CACHE_BYTES` = `536870912`
-- `collapse_to_subpipeline(workflow, node_ids, *, label=None)`: The workflow with the chain of ``node_ids`` as one subpipeline node, and that node's id. ``workflow`` is not changed. Nothing runs.
+- `collapse_to_subpipeline(workflow, node_ids, *, label=None)`: The workflow with the chain of ``node_ids`` as one subpipeline node, and that node's id. ``workflow`` is not changed. Nothing runs. Of where their results may be kept (``cache``), the new node takes the strictest.
 - class `EngineChoice(engine, level)`: The engine set for a node (``auto``, ``pandas`` or ``polars``) and where: ``node``, ``dataset``, ``workflow``, ``default``, or ``None`` when nothing sets one.
 - `resolve_engines(workflow, *, engine=None, default_engine=None, dataset_engines=None)`: The engine set for every node that makes a table (an output gives the one it gets), by node id.
 - `working_engine(engine, inputs)`: The engine a node works in, from the one set for it and those of its inputs in the order of its ports.
 - `node_digests(workflow)`: Identity of what each node computes, by node id: its configuration, its engine and the identity of all it depends on. After a change, the nodes with another one (or a new one) are those whose results are old: the changed ones and what depends on them. The contents of the files are not looked at.
+- class `DiskCache(folder, max_bytes=2147483648, secret=None)`: Results kept as files in ``folder``, up to ``max_bytes``; the least recently used go first. Give it to a :class:`MemoryCache`. ``secret``: signs what it writes, and then only what it signed is used.
+  - `DiskCache.usage()`: ``results`` (tables on disk) and ``bytes`` (all its files).
+  - `DiskCache.clear()`: Delete its files, and only them.
+  - `DiskCache.shrink()`: Delete the least recently used results until they are within ``max_bytes``.
+- `DEFAULT_DISK_BYTES` = `2147483648`
+- class `RunLimits(memory_mb=None, disk_mb=None, parallel=2)`: What a run may use. ``memory_mb`` and ``disk_mb`` are ``None`` when nothing sets them: the size its cache was made with.
+- `DEFAULT_PARALLEL` = `2`
+- `resolve_limits(workflow, *, limits=None, default_limits=None)`: The limits a run works with. ``limits``: the ones it is asked for, in place of the workflow's; ``default_limits``: what applies where the workflow sets none.
+- `resolve_cache_policies(workflow)`: Where the result of each node may be kept (``auto``, ``memory``, ``disk`` or ``off``), by node id.
 
 <!-- reference:end -->

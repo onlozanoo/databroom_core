@@ -10,7 +10,8 @@ import os
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from concurrent.futures import Future, wait
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from databroom.core import custom, pipeline_io
@@ -78,8 +79,8 @@ class NodeRun:
 
     def to_dict(self) -> Dict[str, Any]:
         return {"node_id": self.node_id, "status": self.status, "rows": self.rows, "columns": self.columns,
-                "sample": self.sample, "approximate": self.approximate, "cached": self.cached, "cached_in": self.cached_in,
-                "engine": self.engine,
+                "sample": self.sample, "approximate": self.approximate, "cached": self.cached,
+                "cached_in": self.cached_in, "engine": self.engine,
                 "conversions": [dict(item) for item in self.conversions], "seconds": self.seconds,
                 "code": self.code, "message": self.message, "failures": [dict(item) for item in self.failures],
                 "fallback": None if self.fallback is None else dict(self.fallback)}
@@ -446,8 +447,10 @@ class _Run:
         self.conversions: Dict[str, List[Dict[str, Any]]] = {}
         self.source_keys: Dict[str, Tuple[Any, Optional[str]]] = {}
         self.working: Set[str] = set()
+        self.making: "Dict[str, Future[_Made]]" = {}  # what is being computed now, by what identifies it
         self.halted = threading.Event()  # a failure stopped the run
-        self._asking, self._telling, self._again = threading.Lock(), threading.RLock(), threading.RLock()
+        self._asking, self._starting = threading.Lock(), threading.Lock()
+        self._telling, self._again = threading.RLock(), threading.RLock()
 
     # -- what the run says and is told -------------------------------------------------------------
     def given_up(self) -> bool:
@@ -712,14 +715,37 @@ class _Run:
             if held is not None or node_id not in self.needed:
                 self.made[node_id] = before
                 return _Made(before[1], held, True, None if held is None else MEMORY)
-        where = self.cache._where(key) if self.cache is not None and key is not None else None
-        found = None if where is None else self.cache._get(key)
-        if found is None:
-            made = self._produced(node, key, engine)
-        else:
-            made = _Made(self.cache._known(key) or Known.of(found[0], found[1]), found[0], True, where)
+        made = self._produced(node, None, engine) if key is None else self._once(node, key, engine)
         self.made[node_id] = key, made.known
         return made
+
+    def _once(self, node: Dict[str, Any], key: str, engine: str) -> _Made:
+        """What ``key`` identifies, from the cache or computed; when another node is computing it now, from that one."""
+        with self._starting:
+            first = self.making.get(key)
+            mine: "Future[_Made]" = Future()
+            if first is None:
+                self.making[key] = mine
+        if first is not None:
+            while not wait([first], timeout=0.1).done:
+                if self.stopped():
+                    raise RunCancelled
+            if first.exception() is None:
+                return replace(first.result(), cached=True, cached_in=MEMORY)
+            return self._produced(node, key, engine)
+        try:
+            where = self.cache._where(key)
+            found = None if where is None else self.cache._get(key)
+            made = (self._produced(node, key, engine) if found is None else
+                    _Made(self.cache._known(key) or Known.of(found[0], found[1]), found[0], True, where))
+            mine.set_result(made)
+            return made
+        except BaseException as exc:
+            mine.set_exception(exc)
+            raise
+        finally:
+            with self._starting:
+                del self.making[key]
 
     def _produced(self, node: Dict[str, Any], key: Optional[str], engine: Optional[str] = None) -> _Made:
         """Run a node, and keep what it gives under ``key``."""
