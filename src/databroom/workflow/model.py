@@ -281,13 +281,39 @@ def _check_parameter(parameter: Dict[str, Any]) -> None:
         raise WorkflowError("incompatible_type", f"Parameter '{name}': the default {value!r} is not a {kind}")
 
 
+def _check_drawn(item: Dict[str, Any], what: str, texts: tuple) -> None:
+    """What a group or an annotation may say about itself; anything else it holds is kept as it is."""
+    for key in texts:
+        if key in item and not isinstance(item[key], str):
+            raise _invalid(f"{what}: '{key}' must be a text")
+    for key, fields, smallest in (("position", ("x", "y"), None), ("size", ("width", "height"), 0)):
+        if key not in item:
+            continue
+        value = item[key]
+        if not isinstance(value, dict) or not all(_number(value.get(field)) for field in fields):
+            raise _invalid(f"{what}: '{key}' needs the numbers {' and '.join(repr(field) for field in fields)}")
+        if smallest is not None and any(value[field] <= smallest for field in fields):
+            raise _invalid(f"{what}: '{key}' must be above {smallest}")
+
+
 def _check_presentation(presentation: Dict[str, Any]) -> None:
     positions = _object(presentation.get("positions", {}), "'positions'")
     for node_id, position in positions.items():
         if not isinstance(position, dict) or not all(_number(position.get(axis)) for axis in ("x", "y")):
             raise _invalid(f"The position of '{node_id}' needs the numbers 'x' and 'y'", node_id)
-    for key in ("groups", "annotations"):
-        _list(presentation.get(key, []), f"'{key}'")
+    for group_id, group in _items(_list(presentation.get("groups", []), "'groups'"), "Group").items():
+        _check_drawn(group, f"Group '{group_id}'", ("label", "color"))
+        if not isinstance(group.get("collapsed", False), bool):
+            raise _invalid(f"Group '{group_id}': 'collapsed' must be true or false")
+        for key in ("nodes", "annotations"):
+            members = _list(group.get(key, []), f"Group '{group_id}': '{key}'")
+            if not all(_text(member) for member in members):
+                raise _invalid(f"Group '{group_id}': '{key}' must list ids")
+    annotations = _list(presentation.get("annotations", []), "'annotations'")
+    for note_id, note in _items(annotations, "Annotation").items():
+        if not _text(note.get("type")):
+            raise _invalid(f"Annotation '{note_id}' needs a 'type'")
+        _check_drawn(note, f"Annotation '{note_id}'", ("text", "color", "node"))
     if "viewport" in presentation:
         viewport = _object(presentation["viewport"], "'viewport'")
         if not all(_number(viewport.get(key)) for key in ("x", "y", "zoom")) or viewport["zoom"] <= 0:

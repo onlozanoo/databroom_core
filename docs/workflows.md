@@ -47,7 +47,7 @@ workflow.save_workflow(flow, "monthly.json")    # written apart, then moved into
 | `id`, `name` | the workflow's stable id and its name, not empty |
 | `definition` | what runs: `nodes` and `edges` (required) and `parameters` |
 | `execution` | `mode` (`manual`, `hybrid`, `reactive`), `error_policy` (`fail_fast`), `engine` (`inherit`, `auto`, `pandas`, `polars`), `cache_policy` (`auto`) |
-| `presentation` | how it is drawn: the position of each node, groups, annotations and the viewport. It changes no result |
+| `presentation` | how it is drawn: the position of each node, [groups and annotations](#groups-and-annotations) and the viewport. It changes no result |
 | `export_preferences` | the order in which code is written for it |
 | `metadata` | a description |
 
@@ -58,6 +58,21 @@ workflow.save_workflow(flow, "monthly.json")    # written apart, then moved into
   kept. The file holds no data, credentials, permissions or run state.
 - The JSON Schema is `databroom.workflow.workflow_schema()`; the checks in Python also cover unique ids and parameter
   types.
+
+## Groups and annotations
+
+What a canvas draws besides the nodes. It computes nothing: it creates no connection and is not part of
+`semantic_digest`.
+
+| In `presentation` | Each item | Keys |
+|---|---|---|
+| `groups` | a frame around nodes and annotations | `id`; `label`, `color`, `collapsed`, `position`, `size`, `nodes`, `annotations` (ids of its members) |
+| `annotations` | a sticky note, a block of Markdown or the comment of a node | `id`, `type` (`note`, `markdown`, `comment`); `text`, `color`, `position`, `size`, `node` (of a comment) |
+
+- Positions are `{"x", "y"}` on the canvas, those of the members of a group too; sizes are `{"width", "height"}`
+  above 0.
+- A color is a name (`gray`, `blue`, `green`, `amber`, `red`, `violet`): each theme draws its own.
+- A member or a commented node that is not in the workflow is ignored. Another `type` of annotation is kept.
 
 ## Nodes and ports
 
