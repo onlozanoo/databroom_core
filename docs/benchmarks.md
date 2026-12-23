@@ -84,6 +84,36 @@ Notes:
 - **pandas reads Excel with openpyxl and polars with fastexcel (calamine).** That is where the difference is largest:
   20 to 25 times, at every size.
 
+## Workflows
+
+`python benchmarks/workflows.py` (about 20 seconds) measures workflows (docs/workflows.md) on made-up loans, one in
+twenty repeated, and a client for every ten of them, read from Parquet. *Linear* removes duplicates, filters and adds
+up by client. *Branches* cleans loans and clients apart, joins them, and from there gives the total by segment and a
+validation. Each time is the best of 3, on 2026-12-23 with the 1.0.2 development code, Python 3.11.1, pandas 2.3.3 and
+Windows, on the machine of the tables above.
+
+| Loans | Case | pandas | polars | Computed | Cache (pandas / polars) |
+|---:|---|---:|---:|---:|---:|
+| 100,000 | linear, preview | 15 ms | 10 ms | 5 of 5 | 0 / 0 MB |
+| 100,000 | linear, full | 48 ms | 21 ms | 5 of 5 | 7 / 7 MB |
+| 100,000 | branches, preview | 39 ms | 23 ms | 10 of 10 | 0 / 0 MB |
+| 100,000 | branches, full | 198 ms | 46 ms | 10 of 10 | 23 / 14 MB |
+| 100,000 | branches, nothing changed | 4 ms | 3 ms | 2 of 10 | 23 / 14 MB |
+| 100,000 | branches, the last step changed | 20 ms | 6 ms | 3 of 10 | 23 / 14 MB |
+| 100,000 | branches, a step of the loans changed | 157 ms | 28 ms | 6 of 10 | 40 / 24 MB |
+| 1,000,000 | linear, preview | 32 ms | 16 ms | 5 of 5 | 0 / 0 MB |
+| 1,000,000 | linear, full | 367 ms | 136 ms | 5 of 5 | 66 / 66 MB |
+| 1,000,000 | branches, preview | 72 ms | 31 ms | 10 of 10 | 0 / 0 MB |
+| 1,000,000 | branches, full | 1,938 ms | 296 ms | 10 of 10 | 229 / 143 MB |
+| 1,000,000 | branches, nothing changed | 6 ms | 6 ms | 2 of 10 | 229 / 143 MB |
+| 1,000,000 | branches, the last step changed | 120 ms | 11 ms | 3 of 10 | 229 / 143 MB |
+| 1,000,000 | branches, a step of the loans changed | 1,674 ms | 171 ms | 6 of 10 | 399 / 237 MB |
+
+*Computed* counts the nodes not taken from the cache; the two outputs always count, and only pass on what they receive.
+When a step of the loans changes, the clients are not read or cleaned again: most of what remains is the join, which is
+also most of the first run. The cache is the size of the tables it holds, and keeps the results of before a change
+until it needs the room.
+
 ## What the automatic engine does
 
 With `engine="auto"` (the default of `Broom.from_file`, `read_file`, the CLI and Databroom GUI):
