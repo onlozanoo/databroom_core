@@ -11,9 +11,10 @@ not in [public-api.md](public-api.md) and can change in any version.
 | V01 | Versioned contracts, JSON documents, digests | done |
 | V02 | Reading datasets; structure, types and profile layers; pairs of columns | done |
 | V03 | Matching records; analysing and suggesting keys | done |
-| V04 onwards | Content, tolerances, engine, interface, export, code | not started |
+| V04 | Comparing values, tolerances by level, acceptance rules | done |
+| V05 onwards | Details on disk, partitions, engine, interface, export, code | not started |
 
-Values are not compared yet.
+Nothing runs the layers together yet, and the values that differ are counted, not listed.
 
 ## Documents
 
@@ -170,7 +171,7 @@ the `matching` layer of a run. Rows are numbered from 0, in the order of each da
 - A repeated key that only one side has is not ambiguous: all its rows are `missing`, or `extra`.
 - `matched + missing + ambiguous.reference` are the rows of the reference, and `matched + extra + ambiguous.working` those of the
   working data.
-- `group` and `multiset` compare the columns that go together by their exact value: tolerances are for the content (V04). With
+- `group` and `multiset` compare the columns that go together by their exact value: tolerances are for the content. With
   100, 200, 300, 300 against 300, 100, 210, 300 three rows match, one is missing and one is extra; nothing says that 200 became
   210. A missing value is the same as another one, and is not NaN. The columns without a pair are told in
   `columns_not_compared`.
@@ -201,6 +202,81 @@ fit; without one there is no limit. Measured once (5 million rows on each side, 
 | `occurrence` | 3.4 s | 1.2 GB |
 | `multiset`, 4 columns | 4.2 s | 2.7 GB |
 | `group`, key and 3 columns | 5.5 s | 2.8 GB |
+
+### Comparing values
+
+`compare_content(reference, working, matching, mapping, profile)` is the `content` layer: the rows that the matching put
+together, in the columns that go together. `compare_value` does the same with two values. Each compared value is counted once:
+
+| Status | When |
+|---|---|
+| `exact` | It is the same value, whatever the type of each side |
+| `accepted` | It is not, and the rule of its column allows the difference |
+| `rejected` | Neither |
+
+A column that cannot be compared (a text with a number, a column of several types) is `not_comparable`, with its reason. Its
+cells are counted apart and the layer is `partial`: `rejected` if something else is, and `undetermined` otherwise.
+
+- Rows without a pair are in the matching only: `content.*` never counts them. The columns of the key are not counted either,
+  because they are the same by definition (`key_columns`). Rows matched by `multiset` or `group` are the same in every column,
+  so they are counted as exact and tolerances do nothing there (`tolerances_not_used`).
+- With the key `id` = `code` and no mapping, an `id` or a `code` that the other side also has goes with it by its name but not
+  by the key. They are not compared (`columns_not_compared`), and the layer is `partial`.
+- The matching has to be of these datasets and of this mapping. One with another number of rows, or by whole rows that did not
+  look at a column, is refused (`invalid_spec`). Other values in as many rows are not noticed: who keeps a matching has to know
+  what it is of.
+- The coverage is that of the matching: with ambiguous rows or a sample the layer is never `exact` nor `accepted`. When no row
+  goes with another the layer is `excluded`.
+- **Types** are for the layer of types: 3 and 3.0 are the same value, and the layer of types still tells the difference.
+- **Numbers** are accepted when `abs(working - reference) <= atol + rtol * abs(reference)`. Whether two are equal is exact:
+  whole numbers and decimals never go through a float. The limit is worked out in floats of 64 bits, as numpy does, so a
+  difference right at the limit can fall on either side. The difference itself is that of the nearest floats when one side is a
+  decimal and the other a float, or when 38 digits cannot hold both. Two numbers that are not the same never have a difference
+  of 0: when rounding hides it, it is told as one step of the float, without its sign (`bias` can be off by
+  as much). With a reference of 0 only `atol` counts. An infinite number is only
+  the same as itself.
+- **A decimal and a float** are the same only when they are the same number (0.5), which 0.45 is not. With
+  `allow_compatible_dtype` they are `accepted` when they are the same once converted to the less precise type; so are floats of
+  32 and 64 bits. A whole number that a float has rounded is never accepted that way.
+- **Missing values**: missing is the same as missing, and NaN as NaN, so that a table is the same as itself. Missing and NaN are
+  different unless `null_equivalence`, which then accepts them. A missing value and any other one are always `rejected`.
+- **Text** is compared letter by letter; with `case_sensitive=False` it is `accepted` when it is the same in lower
+  case (`ß` and `SS` are not). `atol` and `rtol` are for numbers
+  only: dates and durations have to be the same moment, in any unit or zone.
+- **Lists and objects** are the same when all they hold is. Tolerances do nothing inside them. For pandas a NaN is a missing
+  value, inside a list too. What they hold has to be of the same type: `list<int32>` and `list<int64>`, a list that only has
+  empty ones and any other, or objects with their fields in another order are `not_comparable`. pyarrow decides the order of the
+  fields of Python objects, and old versions sort them.
+- A pandas category without categories is of numbers for pandas: against a text it is `not_comparable`, though all is missing.
+
+For each column: `content.status`, `.compared`, `.exact`, `.accepted`, `.rejected`, `.rate.*`, `.missing_in_one`, and for numbers
+`content.error.{max_abs,mean_abs,bias,rmse,max_relative}` over the pairs of finite ones (`bias` is working less reference). Any
+difference from a reference of 0 has an infinite `max_relative`, so a limit rejects it. For the
+layer, the same counts of cells, `content.rows.*` and `content.columns.*`. The order of the rows changes none of them.
+
+One pair of columns is held in memory at a time. V05 adds where the differences are.
+
+### Tolerances and acceptance
+
+`resolve_tolerance(project, profile, logical_type, column_id)` goes from the project to the general rule of the profile, the type
+and the column (types and columns of the reference), field by field. `effective_profile(project, profile)` puts the project into
+the profile, as a specification needs it. `strict` takes nothing from the project.
+
+`evaluate_acceptance(layers, profile, scope=None)` applies the rules to metrics that were already worked out: other rules can be
+tried without comparing again.
+
+- Every rule has to pass. One that fails rejects; one that cannot be decided leaves it `undetermined`, and its `reason` says why.
+  `critical` only puts a rule first for now: all of them count the same. Weighing them is for later.
+- A rule of scope `global` reads the metric of the whole layer (`content.rejected`); one of scope `column`, that of a reference
+  column. `matching.order_equal` tells whether the rows were in the same order, for who needs it: a key does not look at it.
+- On a layer without full coverage no rule passes. One can be rejected only when more data could not mend it: a count that is
+  already over its limit. That is never so for the profile, nor for the rows that a sample does not have.
+- A total of decimals is written as text and compared as a number: `"0.1"` and `"0.10"` are the same.
+- Without rules the comparison is the rule: structure, types, matching and content have to be `exact` or `accepted`.
+
+Measured once (5 million rows on each side, a key and 3 more columns, Parquet; the same machine as above): 4.6 s when all is the same and 4.9 s with a
+column within the tolerance and another rejected, after 1.7 s of matching by a whole number. The peak of memory is that of the
+matching, 1.2 GB.
 
 ## Where the next parts go
 

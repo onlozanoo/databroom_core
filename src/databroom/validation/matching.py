@@ -132,30 +132,40 @@ class _Room:
 
     def __init__(self, context: c.ExecutionContext):
         self._context = context
-        self._used = 0
+        self.used = 0
 
     def take(self, frame: pl.DataFrame) -> None:
+        self.hold(int(frame.estimated_size()), len(frame))
+
+    def hold(self, size: int, rows: int) -> None:
         self._context.cancel_token.check()
         # what putting rows together was seen to take: several times the columns, and what is counted of each row
-        self._used += 4 * int(frame.estimated_size()) + 80 * len(frame)
+        self.used += 4 * size + 80 * rows
         limit = self._context.budget.memory_bytes
-        if limit is not None and self._used > limit:
-            raise c.ValidationError("resource_exhausted", "The columns that put the rows together do not fit in the "
-                                                          "memory of the run")
+        if limit is not None and self.used > limit:
+            raise c.ValidationError("resource_exhausted", "The columns that are needed do not fit in the memory of "
+                                                          "the run")
 
 
-def _load(handle: c.DatasetHandle, ids: Sequence[str], side: str, context: c.ExecutionContext, room: _Room
-          ) -> pl.DataFrame:
-    """The columns, named ``0``, ``1``... in the order of ``ids``."""
-    parts: List[pl.DataFrame] = []
+def _batches(handle: c.DatasetHandle, ids: Sequence[str], side: str, context: c.ExecutionContext, layer: str
+             ) -> Iterator[pa.RecordBatch]:
+    """The columns by blocks, telling how many rows were read."""
     rows = 0
     for batch in handle.iter_batches(ids, BATCH_ROWS):
+        yield batch
+        rows += len(batch)
+        if context.progress is not None:
+            context.progress({"layer": layer, "side": side, "rows": rows, "total": handle.row_count()})
+    context.cancel_token.check()
+
+
+def _load(handle: c.DatasetHandle, ids: Sequence[str], side: str, context: c.ExecutionContext, room: _Room,
+          layer: str = "matching") -> pl.DataFrame:
+    """The columns, named ``0``, ``1``... in the order of ``ids``."""
+    parts: List[pl.DataFrame] = []
+    for batch in _batches(handle, ids, side, context, layer):
         parts.append(pl.DataFrame({str(at): semantics.values_of(batch.column(at)) for at in range(len(ids))}))
         room.take(parts[-1])
-        rows += len(parts[-1])
-        if context.progress is not None:
-            context.progress({"layer": "matching", "side": side, "rows": rows, "total": handle.row_count()})
-    context.cancel_token.check()
     if not parts:
         return pl.DataFrame({str(at): pl.Series([], dtype=pl.Null) for at in range(len(ids))})
     return pl.concat(parts)
@@ -583,7 +593,7 @@ class _Found:
     extra: int = 0
     ambiguous: Tuple[int, int] = (0, 0)
     groups: Optional[int] = None
-    metrics: List[Tuple[str, int, str, Optional[int]]] = field(default_factory=list)
+    metrics: List[Tuple[str, Any, Optional[str], Optional[int]]] = field(default_factory=list)
     diagnostics: List[c.Diagnostic] = field(default_factory=list)
     handles: Dict[str, c.DatasetHandle] = field(default_factory=dict)
 
@@ -617,7 +627,10 @@ def _uncertain(table: _Table, found: _Found, repeated: Sequence[pl.DataFrame]) -
 
 def _put_pairs(found: _Found, pairs: pl.DataFrame) -> None:
     found.matched = len(pairs)
-    found.handles["pairs"] = FrameDataset(pairs.sort("reference_row"))
+    pairs = pairs.sort("reference_row")
+    found.handles["pairs"] = FrameDataset(pairs)
+    ordered = pairs["working_row"].is_sorted() if len(pairs) else None  # told apart: a key does not look at it
+    found.metrics.append(("order_equal", ordered, None, len(pairs)))
 
 
 def _by_key(table: _Table, counts: pl.DataFrame, found: _Found) -> None:
@@ -715,14 +728,15 @@ def match_records(reference: c.DatasetHandle, working: c.DatasetHandle, config: 
     pairs = resolve_mapping(reference, working, mapping)
     ordered = config.strategy in ("positional", "occurrence")
     diagnostics: List[c.Diagnostic] = []
+    content: List[Pair] = []
     if config.strategy == "positional":
         found = _by_position(reference, working, context)
     else:
         keys = _key_pairs(reference, working, config.keys) if config.keys else []
         if mapping is not None:
             _check_mapping(config, mapping)
-        content = _content_pairs(reference, working, keys, pairs, diagnostics) \
-            if config.strategy in ("multiset", "group") else []
+        if config.strategy in ("multiset", "group"):
+            content = _content_pairs(reference, working, keys, pairs, diagnostics)
         table = _Table(reference, working, keys, content, context)
         found = _Found(table.rows)
         counts = table.counted(table.keys) if keys else None
@@ -742,7 +756,7 @@ def match_records(reference: c.DatasetHandle, working: c.DatasetHandle, config: 
     ambiguous = sum(found.ambiguous)
     return c.MatchingResult(config.strategy, "partial" if ambiguous else "full", found.matched, found.missing,
                             found.extra, ambiguous, found.groups, ordered, tuple(_metrics(found)), tuple(diagnostics),
-                            found.handles)
+                            found.handles, config.keys, tuple((one.id, other.id) for one, other in content))
 
 
 def _check_mapping(config: c.MatchingConfig, mapping: c.ColumnMap) -> None:

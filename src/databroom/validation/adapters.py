@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Iterator, List, Mapping, Optional, Sequence, Tuple
 
+import numpy as np
+import polars as pl
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -156,13 +158,18 @@ class FrameDataset(_Dataset):
             yield pa.RecordBatch.from_arrays(arrays, names=names)
 
     def _array(self, series: Any, kind: Any, start: int, rows: int) -> pa.Array:
-        if self._polars:
-            return semantics.canonical(series.slice(start, rows).to_arrow())
-        part = series.iloc[start:start + rows]
         try:
-            return semantics.pandas_array(part, kind)
-        except (pa.ArrowException, UnicodeError, TypeError, ValueError) as exc:
+            if self._polars:
+                return self._polars_array(series.slice(start, rows))
+            return semantics.pandas_array(series.iloc[start:start + rows], kind)
+        except (*semantics.ENGINE_FAILURES, UnicodeError, TypeError, ValueError) as exc:
             raise ValidationError("unsupported_capability", f"A column cannot be read: {exc}") from exc
+
+    @staticmethod
+    def _polars_array(part: pl.Series) -> pa.Array:
+        if isinstance(part.dtype, (pl.Struct, pl.Array)):  # the oldest supported polars does not cut what they hold
+            part = part.gather(np.arange(len(part)))
+        return semantics.canonical(part.to_arrow())
 
 
 class ParquetDataset(_Dataset):
@@ -195,11 +202,20 @@ class ParquetDataset(_Dataset):
         names = [self._names[place] for place in places]
         ids = [self._columns[place].id for place in places]
         with pq.ParquetFile(str(self._file.path), pre_buffer=False) as parquet:  # else it keeps every block
-            # a repeated name does not say which column: then all are read, and taken by their place
-            for batch in parquet.iter_batches(batch_size=batch_rows, columns=None if self._repeated else names):
-                at = places if self._repeated else [batch.schema.get_field_index(name) for name in names]
-                arrays = [semantics.as_polars(batch.column(place)) for place in at]
-                yield pa.RecordBatch.from_arrays(arrays, names=ids)
+            # Arrow cannot join the categories that lists of several groups of rows hold
+            nested = any(self._columns[place].logical_dtype == "nested" for place in places)
+            groups = [[at] for at in range(parquet.num_row_groups)] if nested else [None]
+            try:
+                for group in groups:
+                    # a repeated name does not say which column: then all are read, and taken by their place
+                    for batch in parquet.iter_batches(batch_size=batch_rows, row_groups=group,
+                                                      columns=None if self._repeated else names):
+                        at = places if self._repeated else [batch.schema.get_field_index(name) for name in names]
+                        arrays = [semantics.as_polars(batch.column(place)) for place in at]
+                        yield pa.RecordBatch.from_arrays(arrays, names=ids)
+            except semantics.ENGINE_FAILURES as exc:
+                raise ValidationError("unsupported_capability", f"The file '{self._file.path.name}' has columns that "
+                                                                f"cannot be read: {exc}") from exc
         self._file.check()
 
 
