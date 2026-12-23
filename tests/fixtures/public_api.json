@@ -2646,6 +2646,10 @@
     "kind": "function",
     "signature": "(workflow, node_ids=None)"
    },
+   "collapse_to_subpipeline": {
+    "kind": "function",
+    "signature": "(workflow, node_ids, *, label=None)"
+   },
    "descendants": {
     "kind": "function",
     "signature": "(workflow, node_ids)"

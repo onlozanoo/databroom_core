@@ -9,6 +9,7 @@ import pytest
 from databroom import workflow as wf
 from databroom.core import engine as eng
 from databroom.core.snapshots import write_snapshot
+from databroom.workflow import registry as node_kinds
 from tests.workflow.graphs import concat, edge, flow, operation, output, source
 from tests.workflow.runs import chain, files, records, statuses, totals, loans
 
@@ -129,8 +130,12 @@ def test_only_what_the_scope_needs_has_to_be_right(tmp_path):
     assert error_of(broken, inputs={"loans": loans}) == ("unknown_operation", "bad")
 
 
-def test_kinds_that_cannot_run_yet_are_refused_before_anything_runs(tmp_path):
-    check = operation("check", "validate", "validation", checks=[{"type": "not_null", "columns": ["balance"]}])
+def test_kinds_that_cannot_run_yet_are_refused_before_anything_runs(tmp_path, monkeypatch):
+    # every built-in kind runs: a registered one that does not is still refused
+    monkeypatch.setattr(node_kinds, "NODE_TYPES", dict(node_kinds.NODE_TYPES))
+    node_kinds.register_node_type(node_kinds.NodeType(
+        "later", lambda node: ([node_kinds.Port("input")], [node_kinds.RESULT])))
+    check = {"id": "check", "kind": "later", "config": {}}
     workflow = flow([source("s", "loans"), check, output("out")], [edge("s", "check"), edge("check", "out")])
     assert error_of(workflow, inputs=loans(tmp_path)) == ("unsupported_capability", "check")
 
