@@ -46,7 +46,7 @@ workflow.save_workflow(flow, "monthly.json")    # written apart, then moved into
 | `format`, `version` | `databroom-workflow`, `1` |
 | `id`, `name` | the workflow's stable id and its name, not empty |
 | `definition` | what runs: `nodes` and `edges` (required) and `parameters` |
-| `execution` | `mode` (`manual`, `hybrid`, `reactive`: when an interface runs it while it is edited; `run_workflow` runs it when it is called), `error_policy` (`fail_fast`), `engine` (`inherit`, `auto`, `pandas`, `polars`), `cache_policy` (`auto`) |
+| `execution` | `mode` (`manual`, `hybrid`, `reactive`: when an interface runs it while it is edited; `run_workflow` runs it when it is called), `error_policy` (`fail_fast` or `fail_branch`: [when a node fails](#when-a-node-fails)), `engine` (`inherit`, `auto`, `pandas`, `polars`), `cache_policy` (`auto`) |
 | `presentation` | how it is drawn: the position of each node, [groups and annotations](#groups-and-annotations) and the viewport. It changes no result |
 | `export_preferences` | the order in which code is written for it |
 | `metadata` | a description |
@@ -126,7 +126,8 @@ makes one node of a chain of `operation`, `combine`, `validation`, `custom` and 
 main input of the next (`input`, `left`, or the first of `inputs`), where only the result of the last one is used
 outside. The comments of the nodes become the one of the new node. What the chain read from other connections becomes
 `ref:<alias>` inputs, named after their sources. Anything else is refused: `not_linear`, `mixed_engines` when some of
-the nodes have an engine of their own that is not that of the others, or `conflicting_datasets` when two different
+the nodes have an engine of their own that is not that of the others, `own_error_rule` when one says what to do when
+it fails, or `conflicting_datasets` when two different
 datasets would get the same name.
 
 ## Checking and order
@@ -158,7 +159,7 @@ databroom workflow run monthly.json --input loans=loans.csv --input clients=clie
 ```python
 result = workflow.run_workflow(flow, inputs={"loans": "loans.csv", "clients": clients_dataframe},
                                base_dir="folder/of/the/file")
-result.status                        # "success", "failed" or "cancelled"
+result.status                        # "success", "partial", "failed" or "cancelled"
 result.nodes["joined"].rows          # status, rows, columns, engine, seconds, message of every node
 result.data("joined", limit=100)     # a copy of its rows
 workflow.publish_outputs(result, {"out_totals": "totals.parquet"}, overwrite=False)
@@ -167,8 +168,8 @@ workflow.publish_outputs(result, {"out_totals": "totals.parquet"}, overwrite=Fal
 - A graph that needs a node of a kind this version cannot run is refused (`unsupported_capability`) before anything
   runs.
 - `scope` and `targets` are those of `plan_nodes`: only what they need is checked, resolved and computed.
-- Nodes run one after another. The first one that fails stops the run: what depends on it is `blocked`, the rest
-  `not_run`. `cancel=` (a function) gives the run up before the next node, or the next step of a source.
+- Nodes run one after another. The first one that fails stops the run, unless the workflow says
+  [something else](#when-a-node-fails). `cancel=` (a function) gives the run up before the next node, or the next step of a source.
 
 ### The data of a source
 
@@ -215,6 +216,48 @@ them. The rows are the same in both engines; the types have each engine's names.
 setting of every node and where it comes from without running anything. A step made for one engine inside a node (a
 function of yours) still converts the table before and after itself, and that is not listed.
 
+### When a node fails
+
+`execution.error_policy`, or `error_policy=` / `--error-policy` in its place, says what happens to the rest:
+
+- `fail_fast` (by default): the run stops. What depends on the node is `blocked`, the rest `not_run`, and the run is
+  `failed`, without outputs.
+- `fail_branch`: what depends on the node is `blocked` and everything else goes on. The run is `partial` when at least
+  one branch got to its end (`outputs` has the ones that finished) and `failed` when none did.
+
+A node can also have its own rule, which comes first:
+
+```json
+{"id": "n_loans", "kind": "source", "config": {"source": "loans"},
+ "on_error": {"retries": 3, "wait_seconds": 10, "fallback": "connection"}}
+```
+
+| Key | What it does |
+|---|---|
+| `retries` | Try again up to that many times (0 to 10), only after an error that may go away: a file in use, a disk or a network that does not answer (any `OSError`). An error of the data is never tried again: it would be the same |
+| `wait_seconds` | How long it waits before each one (0 to 300; 1 when it is not there). The run can be cancelled meanwhile |
+| `safe_to_repeat` | `true`: your own code can run more than once. A node that runs a function of yours needs it to have `retries` (`invalid_config` without it), because the function may have sent or written something before failing; any error of the function is then tried again |
+| `fallback` | What takes the place of its result when it fails: `"input"`, its main input as it came (the step is passed over; not for a source), or `"connection"`, the table connected to its additional port `fallback` |
+
+- A file that is not there is refused before running (`unresolved_source`), unless its node has a rule or the run goes on
+  with the other branches: then it is that node which fails, and can be tried again or replaced.
+- The node of a `fallback` connection runs before, whether it is needed or not, and its own failure is one like any
+  other: with `fail_fast` it stops the run; with `fail_branch` the node that has it as its fallback goes on, and only
+  fails if it needed it. A fallback is for the node's own failure, not for one before it.
+- A failure is never hidden: `result.nodes[…].failures` lists each one (`message`, `type`, `seconds`), also when the node
+  worked in the end, and `fallback` says what was used (`{"kind", "node"}`). The command line says both.
+- A fallback is never kept in the cache as the result of the node, and changing it makes the node and what follows
+  old, like any change of what is computed. `retries` changes nothing of that.
+- Outputs have no rule, and a node with one cannot be put in a subpipeline (`own_error_rule`).
+
+### The record of a run
+
+`result.to_dict()` is what was done, as JSON and without data: the `digest` of the workflow, when it started and how
+long it took, `mode`, `scope`, `engine`, `error_policy`, the `sources` (path, size and date of each file, number of steps
+of its history and, in a run with a cache, a `digest` of all its content), every node with its failures, and
+`artifacts`, the files `publish_outputs` wrote. `databroom workflow run … --report run.json` writes it, also when the run
+fails.
+
 ### Preview and full runs
 
 `mode="preview"` reads only the first `sample_rows` rows of each source (1000 by default). Every node made from a
@@ -240,11 +283,12 @@ in memory and drops the least recently used results.
 
 ### Publishing
 
-`publish_outputs` writes outputs of a successful full run as CSV, Excel, JSON or Parquet (the extension decides).
+`publish_outputs` writes outputs of a successful full run, or with `allow_partial=True` (`--allow-partial`) those a
+`partial` one did finish, as CSV, Excel, JSON or Parquet (the extension decides).
 It never replaces a file the run read, asks for `overwrite` to replace any other, and writes every file apart before
 moving it into place: a failure or a cancellation leaves what was there. Several files are not one transaction:
-`partial_publish` says in `published` which were written. The command line writes them only when the whole run
-succeeds, and ends with an error code when it does not.
+`partial_publish` says in `published` which were written. The command line ends with an error code whenever something
+failed, also when `--allow-partial` made it write the rest.
 
 ## Errors
 
@@ -256,6 +300,6 @@ succeeds, and ends with an error code when it does not.
 | Reading the file | `invalid_format`, `unsupported_version` (a newer format), `duplicate_id`, `incompatible_type` (a parameter's default) |
 | Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config` |
 | Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
-| Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
+| Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
 | Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `no_data`; a node that fails is `execution_failed` in the result |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish` |

@@ -22,10 +22,16 @@ def digest(value: Any) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _alternative(node: Dict[str, Any]) -> Dict[str, Any]:
+    """What a node gives when it fails is part of what it computes; how many times it is tried is not."""
+    fallback = (node.get("on_error") or {}).get("fallback")
+    return {"fallback": fallback} if fallback else {}
+
+
 def semantic_digest(workflow: WorkflowDefinition) -> str:
     """Identity of what a workflow computes: its nodes, connections, parameters and engine. Names, positions, notes,
     groups and export preferences are not part of it."""
-    nodes = sorted(([node["id"], node["kind"], node["config"], node.get("bindings") or {}]
+    nodes = sorted(([node["id"], node["kind"], node["config"], node.get("bindings") or {}, *_alternative(node).values()]
                     for node in workflow.nodes), key=lambda item: item[0])
     edges = sorted([edge["from"]["node"], edge["from"]["port"], edge["to"]["node"], edge["to"]["port"],
                     edge.get("order", 0)] for edge in workflow.edges)
@@ -57,7 +63,7 @@ def node_digests(workflow: WorkflowDefinition) -> Dict[str, str]:
                             for edge in into[node_id])
             found[node_id] = digest({"id": node_id, "kind": node["kind"], "config": node["config"],
                                      "bindings": node.get("bindings") or {}, "inputs": inputs,
-                                     "engine": shared if own == "inherit" else own})
+                                     "engine": shared if own == "inherit" else own, **_alternative(node)})
         waiting = [node_id for node_id in waiting if node_id not in found]
     return found
 

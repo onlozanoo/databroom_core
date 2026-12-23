@@ -1,5 +1,6 @@
 """``databroom workflow``: run a workflow file without an interface."""
 
+import json
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -41,11 +42,18 @@ def run_command(
     scope: str = typer.Option("all", "--scope", help="all, until, selection or branch"),
     target: Optional[List[str]] = typer.Option(None, "--target", help="Node of the scope (repeatable)"),
     overwrite: bool = typer.Option(False, "--overwrite", help="Replace output files that exist"),
+    error_policy: Optional[str] = typer.Option(None, "--error-policy",
+                                               help="fail_fast (stop at the first failure) or fail_branch (go on with "
+                                                    "what does not depend on it), in place of the workflow's"),
+    allow_partial: bool = typer.Option(False, "--allow-partial",
+                                       help="Write the outputs that finished when other branches failed"),
+    report: Optional[Path] = typer.Option(None, "--report",
+                                          help="JSON file for what was run and how it went, also when it fails"),
     trust_code: bool = typer.Option(False, "--trust-code",
                                     help="Run the Python functions the workflow carries, in nodes or in histories"),
 ):
     """Run a workflow and write its outputs. It ends with an error code when something fails, and then writes
-    nothing."""
+    nothing, unless --allow-partial says otherwise."""
     from databroom import workflow as wf
     from databroom.core import custom
     from databroom.workflow.output import check_targets
@@ -58,23 +66,57 @@ def run_command(
             outputs = {node["id"]: node["config"].get("name") for node in flow.nodes
                        if node["kind"] == "output" and node["id"] in plan}
             check_targets(outputs, targets, overwrite=overwrite, protected_paths=[*inputs.values(), workflow_file])
+        if report is not None:
+            _check_report(report, [*inputs.values(), workflow_file, *targets.values()], overwrite)
         _note_histories(flow, inputs)
         with custom.trusted() if trust_code else nullcontext():
             result = wf.run_workflow(flow, inputs=inputs, engine=engine, scope=scope, targets=target or (),
-                                     base_dir=workflow_file.parent)
+                                     base_dir=workflow_file.parent, error_policy=error_policy)
         _report(result)
+        try:
+            _publish(result, targets, overwrite, allow_partial, workflow_file)
+        finally:
+            if report is not None:
+                report.write_text(json.dumps(result.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                console.print(f"Report: {escape(str(report))}", style="dim", soft_wrap=True)
         if result.status != "success":
             raise typer.Exit(1)
-        if targets:
-            written = wf.publish_outputs(result, targets, overwrite=overwrite, protected_paths=[workflow_file])
-            for path in written.values():
-                console.print(f"Written: {escape(path)}", style="green", soft_wrap=True)
     except wf.WorkflowError as exc:
         console.print(f"Error ({exc.code}): {escape(exc.message)}", style="red", soft_wrap=True)
         raise typer.Exit(1) from exc
     except OSError as exc:
         console.print(f"Error: {escape(str(exc))}", style="red", soft_wrap=True)
         raise typer.Exit(1) from exc
+
+
+def _check_report(report: Path, others: List, overwrite: bool) -> None:
+    from databroom.workflow import WorkflowError
+    from databroom.workflow.output import _is_one_of
+
+    if not report.parent.is_dir() or report.is_dir():
+        raise WorkflowError("invalid_target", f"The folder of '{report}' does not exist")
+    if _is_one_of(report, others):
+        raise WorkflowError("protected_path", f"The report cannot go to '{report}': it is another file of the run")
+    if report.exists() and not overwrite:
+        raise WorkflowError("file_exists", f"'{report}' already exists")
+
+
+def _publish(result, targets: Dict[str, str], overwrite: bool, allow_partial: bool, workflow_file: Path) -> None:
+    """Write what can be written: everything, or with --allow-partial what a partial run did finish."""
+    from databroom import workflow as wf
+
+    if result.status == "partial" and allow_partial:
+        done = {key: path for key, path in targets.items() if key in result.outputs or key in result.outputs.values()}
+        for key in targets.keys() - done.keys():
+            console.print(f"Not written: '{escape(key)}' has no result", style="yellow", soft_wrap=True)
+        targets = done
+    elif result.status != "success":
+        return
+    if targets:
+        written = wf.publish_outputs(result, targets, overwrite=overwrite, protected_paths=[workflow_file],
+                                     allow_partial=allow_partial)
+        for path in written.values():
+            console.print(f"Written: {escape(path)}", style="green", soft_wrap=True)
 
 
 def _note_histories(flow, inputs: Dict[str, str]) -> None:
@@ -103,6 +145,12 @@ def _report(result) -> None:
             console.print(f"Node '{escape(node.node_id)}': {item['rows']} rows of "
                           f"'{escape(item['node'] or item['port'])}' converted from {item['from']} to {item['to']}",
                           style="yellow", soft_wrap=True)
+    for node in result.nodes.values():
+        if node.status == "success" and node.failures:
+            times = f"failed {len(node.failures)} time{'s' if len(node.failures) != 1 else ''}"
+            then = "then it worked" if node.fallback is None else f"'{node.fallback['node']}' is used in its place"
+            console.print(f"Node '{escape(node.node_id)}': {times}, {escape(then)}: "
+                          f"{escape(node.failures[-1]['message'])}", style="yellow", soft_wrap=True)
     for node in result.nodes.values():
         if node.message:
             console.print(f"Node '{escape(node.node_id)}': {escape(node.message)}", style="red", soft_wrap=True)
