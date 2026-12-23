@@ -10,9 +10,10 @@ not in [public-api.md](public-api.md) and can change in any version.
 |---|---|---|
 | V01 | Versioned contracts, JSON documents, digests | done |
 | V02 | Reading datasets; structure, types and profile layers; pairs of columns | done |
-| V03 onwards | Matching, content, engine, interface, export, code | not started |
+| V03 | Matching records; analysing and suggesting keys | done |
+| V04 onwards | Content, tolerances, engine, interface, export, code | not started |
 
-Records are not matched and values are not compared yet.
+Values are not compared yet.
 
 ## Documents
 
@@ -100,6 +101,8 @@ same Arrow types.
   the integers with missing values, so the same file opened both ways can have different types; so can a `date64` column,
   which polars loads as a date with time. Compare data that was read the same way.
 - A table keeps its engine: converting it could change what is validated.
+- Offsets that polars does not know (`+05:30`) are read, and keep their name. Values that do not fit in the units of polars
+  (seconds of more than 292 million years) are refused, not cut.
 - The id of a column is its name; if another column has it, or it is blank, it is `name#1`, `name#2`...
 - The index of a pandas table counts as data, or not, as in `file_io.index_to_columns`.
 
@@ -146,6 +149,58 @@ metrics. Python alone takes 96 MB of both.
 
 Without a mapping, columns go together by exact name, if each side has it once. `suggest_column_maps` proposes others and
 changes nothing: every candidate needs a person to confirm it, and the ones that tie are `ambiguous`.
+
+### Matching records
+
+`match_records(reference, working, config, mapping)` says which rows go together; `matching_layer` turns what it returns into
+the `matching` layer of a run. Rows are numbered from 0, in the order of each dataset.
+
+| Strategy | Rows go together when | `pairs` | Depends on the order |
+|---|---|---|---|
+| `none` | never: the layer is `excluded` | | |
+| `key` | they have the same key, and each side has it once | yes | no |
+| `group` | they have the same key and the same values, as many times as both sides have them | no, only counts | no |
+| `multiset` | they have the same values, as many times as both sides have them | no, only counts | no |
+| `occurrence` | they are the nth row of the same key | yes | yes |
+| `positional` | they are the nth row | yes | yes |
+
+- A key with several rows on either side, when both have it, is `ambiguous`: its rows are told and not paired. So is a row
+  with a missing value (or NaN) in the key. With ambiguous rows the coverage is `partial`, so the layer is never `exact`; it is
+  `rejected` if the number of rows of some key is different, because then some row is missing even if nobody can tell which.
+- A repeated key that only one side has is not ambiguous: all its rows are `missing`, or `extra`.
+- `matched + missing + ambiguous.reference` are the rows of the reference, and `matched + extra + ambiguous.working` those of the
+  working data.
+- `group` and `multiset` compare the columns that go together by their exact value: tolerances are for the content (V04). With
+  100, 200, 300, 300 against 300, 100, 210, 300 three rows match, one is missing and one is extra; nothing says that 200 became
+  210. A missing value is the same as another one, and is not NaN. The columns without a pair are told in
+  `columns_not_compared`.
+- `handles` are datasets to read the rows from: `pairs`, `missing`, `extra`, `ambiguous` (with the side and the reason) and
+  `groups` (how many rows each key has, and how many match). All but `pairs` hold **values of the keys**, in `key.<column>`,
+  written alike on both sides: equal keys are the same there, and only them. When the types are different they can be text, and
+  moments are in UTC. They are in memory; V05 writes them to disk.
+
+Values are compared exactly whatever their types: whole numbers never go through a float, `-0.0` is `0.0`, a date is its
+midnight, and a moment is the same in any unit or zone. Text is compared letter by letter, without changing case, spaces or
+accents. A number and a text cannot be a key together (`invalid_key`), nor can lists and objects, or a decimal with a float
+(`unsupported_capability`): one of them has to be converted before, where it can be seen.
+
+`analyze_key` reads every row and says how many keys each side has, how many are repeated or have a missing value, and how
+many they share. `suggest_keys` looks for keys that tell the rows of the reference apart: it tries groups of columns on the
+first 10,000 rows, and those that pass on every row, until there are `max_candidates`. Numbers with decimals and columns with
+missing values are not suggested. A key that fails in the working data goes after the valid ones, with `diagnostics` that say
+it. Its `complete` is false when a limit was reached: then an empty list does not mean that there is no key. Nothing is used
+without being asked for.
+
+The columns needed are held in memory. With a budget, the work is refused (`resource_exhausted`) when they are not expected to
+fit; without one there is no limit. Measured once (5 million rows on each side, 4 columns, Parquet; the same machine as above):
+
+| Work | Time | Peak of memory |
+|---|---|---|
+| `key`, whole number | 1.7 s | 1.2 GB |
+| `key`, text of 12 letters | 3.4 s | 1.6 GB |
+| `occurrence` | 3.4 s | 1.2 GB |
+| `multiset`, 4 columns | 4.2 s | 2.7 GB |
+| `group`, key and 3 columns | 5.5 s | 2.8 GB |
 
 ## Where the next parts go
 
