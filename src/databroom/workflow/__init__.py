@@ -2,10 +2,12 @@
 
 from databroom.workflow.cache import DEFAULT_CACHE_BYTES, MemoryCache, node_digests, semantic_digest
 from databroom.workflow.collapse import collapse_to_subpipeline
+from databroom.workflow.disk import DEFAULT_DISK_BYTES, DiskCache
 from databroom.workflow.engines import EngineChoice, resolve_engines, working_engine
 from databroom.workflow.executor import RUN_MODES, NodeRun, RunResult, run_workflow
 from databroom.workflow.graph import (SCOPES, check_graph, descendants, input_edges, plan_nodes,
                                       validate_graph)
+from databroom.workflow.limits import DEFAULT_PARALLEL, RunLimits, resolve_cache_policies, resolve_limits
 from databroom.workflow.model import (CACHE_POLICIES, ENGINES, ERROR_POLICIES, EXECUTION_MODES, FORMAT_NAME,
                                       FORMAT_VERSION, PARAMETER_TYPES, WorkflowDefinition, WorkflowError,
                                       load_workflow, new_workflow, parse_workflow, save_workflow, workflow_schema)
@@ -18,5 +20,6 @@ __all__ = [
     "new_workflow", "workflow_schema", "SCOPES", "check_graph", "validate_graph", "plan_nodes", "descendants",
     "input_edges", "describe_nodes", "node_ports", "port_types", "RUN_MODES", "run_workflow", "RunResult", "NodeRun",
     "publish_outputs", "semantic_digest", "MemoryCache", "DEFAULT_CACHE_BYTES", "collapse_to_subpipeline",
-    "EngineChoice", "resolve_engines", "working_engine", "node_digests",
+    "EngineChoice", "resolve_engines", "working_engine", "node_digests", "DiskCache", "DEFAULT_DISK_BYTES",
+    "RunLimits", "DEFAULT_PARALLEL", "resolve_limits", "resolve_cache_policies",
 ]

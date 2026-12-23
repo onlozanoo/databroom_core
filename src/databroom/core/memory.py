@@ -9,14 +9,35 @@ memory blocks behind a DataFrame, each with its address: blocks with the same
 address are the same memory.
 """
 
+import sys
 from functools import partial
-from typing import Any, Callable, Dict, Hashable
+from typing import Any, Callable, Dict, Hashable, Optional
 
 import numpy as np
 import pandas as pd
 import polars as pl
 
 from databroom.core import engine as eng
+
+
+def available_memory() -> Optional[int]:
+    """Memory this computer can still give without taking it from other programs, in bytes. ``None``: not known here."""
+    if sys.platform == "win32":
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong) for name in ("total", "available", "total_page", "available_page",
+                                                        "total_virtual", "available_virtual", "extended")]
+
+        status = Status(length=ctypes.sizeof(Status))
+        found = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+        return int(status.available) if found else None
+    try:
+        with open("/proc/meminfo", encoding="ascii") as lines:
+            return next((int(line.split()[1]) * 1024 for line in lines if line.startswith("MemAvailable:")), None)
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def _add_array(blocks: Dict[Hashable, int], values: np.ndarray) -> None:
