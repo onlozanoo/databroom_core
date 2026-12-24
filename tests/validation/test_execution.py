@@ -221,7 +221,7 @@ def many(rows=20_000, seed=1):
 def test_preflight_without_room_is_an_explicit_error():
     context = v.ExecutionContext(budget=v.ResourceBudget(memory_bytes=100_000))
     spec = spec_of(layers=("structure", "types", "matching", "content"))
-    plan = v.plan_validation(spec, opened(many()), opened(many(seed=2)), context)
+    plan = v.plan_validation(opened(many()), opened(many(seed=2)), spec, context=context)
     assert "may_not_fit" in [item.code for item in plan.diagnostics]
     result = v.validate(opened(many()), opened(many(seed=2)), spec, context=context)
     assert codes(layer(result, "matching")) == ["resource_exhausted"]
@@ -234,7 +234,7 @@ def test_preflight_with_a_store_works_by_parts(tmp_path):
                                  artifact_store=v.ArtifactStore(tmp_path))
     spec = spec_of(layers=("structure", "types", "matching", "content"))
     sides = opened(many()), opened(many(seed=2))
-    plan = v.plan_validation(spec, *sides, context)
+    plan = v.plan_validation(*sides, spec, context=context)
     step = next(step for step in plan.steps if step.layer_id == "matching")
     assert step.strategy == "by_parts" and plan.estimate["partitions"] > 1
     result = v.validate(*sides, spec, context=context)
@@ -246,8 +246,8 @@ def test_preflight_with_a_store_works_by_parts(tmp_path):
 def test_the_memory_that_is_free_is_the_limit(monkeypatch):
     def budget(free, **given):
         monkeypatch.setattr(execution, "available_memory", lambda: free)
-        found = v.plan_validation(spec_of(), opened(REFERENCE), opened(WORKING),
-                                  v.ExecutionContext(budget=v.ResourceBudget(**given))).budget
+        found = v.plan_validation(opened(REFERENCE), opened(WORKING), spec_of(), context=v.ExecutionContext(
+            budget=v.ResourceBudget(**given))).budget
         return found["memory_bytes"], found["from"]
     assert budget(8 * GB) == (4 * GB, "available")
     assert budget(8 * GB, memory_bytes=GB) == (GB, "given")
@@ -376,7 +376,7 @@ def test_evict_waits_for_the_runs_that_have_not_ended(tmp_path):
 
 def test_mixed_engine():
     sides = opened(REFERENCE, "pandas"), opened(WORKING)
-    plans = [v.plan_validation(spec_of(engine=engine), *sides, v.ExecutionContext(engine_preference=preference))
+    plans = [v.plan_validation(*sides, spec_of(engine=engine), context=v.ExecutionContext(engine_preference=preference))
              for engine, preference in (("inherit", "inherit"), ("inherit", "pandas"), ("polars", "pandas"))]
     assert [(plan.engine["requested"], plan.engine["level"]) for plan in plans] == [
         ("auto", "default"), ("pandas", "context"), ("polars", "specification")]
@@ -412,7 +412,8 @@ def test_sample_scope(take, tmp_path):
     assert layer(result, "content").coverage == layer(result, "profile").coverage == "sampled"
     assert value(result, "content.compared", "x") == 500 and value(result, "profile.rows.reference") == 500
     assert layer(result, "matching").coverage == "full" and value(result, "matching.missing") == 0  # none is invented
-    assert dict(result.provenance["sample"]) == {"rows": 500, "take": take, "seed": seed}
+    assert dict(result.provenance["sample"]) == {
+        "rows": 500, "take": take, "seed": seed, "layers": ("profile", "content")}
     told = next(item for item in layer(result, "content").diagnostics if item.code == "sampled")
     assert (told.details["rows"], told.details["of"]) == (500, 20_000)
     assert [one.metrics for one in runs[0].layers] == [one.metrics for one in runs[1].layers]
@@ -531,11 +532,11 @@ def test_a_file_that_changes_meanwhile_is_not_certified(tmp_path):
 
 
 def test_the_plan_is_a_document():
-    plan = v.plan_validation(spec_of(), opened(REFERENCE), opened(WORKING))
+    plan = v.plan_validation(opened(REFERENCE), opened(WORKING), spec_of())
     document = plan.to_dict()
     assert v.ExecutionPlan.from_dict(json.loads(json.dumps(document))) == plan
     assert [(step.layer_id, step.action) for step in plan.steps] == [(name, "run") for name in v.LAYERS]
     assert plan.estimate["cells"] == 6 and dict(plan.estimate["rows"]) == {"reference": 3, "working": 3}
-    broken = v.plan_validation(spec_of(v.MatchingConfig("key", (("nothing", "id"),))), opened(REFERENCE),
-                               opened(WORKING))
+    broken = v.plan_validation(opened(REFERENCE), opened(WORKING),
+                               spec_of(v.MatchingConfig("key", (("nothing", "id"),))))
     assert "invalid_key" in [item.code for item in broken.diagnostics]

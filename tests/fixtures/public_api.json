@@ -3976,7 +3976,7 @@
    },
    "plan_validation": {
     "kind": "function",
-    "signature": "(spec, reference, working, context=None)"
+    "signature": "(reference, working, spec, *, context=None)"
    },
    "resolve_tolerance": {
     "kind": "function",

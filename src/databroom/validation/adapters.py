@@ -67,6 +67,9 @@ class _Dataset:
     def schema(self) -> Tuple[ColumnSpec, ...]:
         return self._columns
 
+    def check(self) -> None:
+        """Refuse to go on when its file is not the one that was opened (``missing_state``). It reads no data."""
+
     def _positions(self, columns: Optional[Sequence[str]], batch_rows: int) -> List[int]:
         if not isinstance(batch_rows, int) or isinstance(batch_rows, bool) or batch_rows < 1:
             raise ValidationError("invalid_spec", "'batch_rows' must be a whole number, 1 or more")
@@ -144,6 +147,10 @@ class FrameDataset(_Dataset):
     def row_count(self) -> Optional[int]:
         return int(eng.shape(self._frame)[0])
 
+    def check(self) -> None:
+        if self._file is not None:
+            self._file.check()
+
     def identity(self) -> Optional[str]:
         return self._file.identity() if self._file else None
 
@@ -196,6 +203,10 @@ class ParquetDataset(_Dataset):
     def row_count(self) -> Optional[int]:
         return self._rows
 
+    def check(self) -> None:
+        self._origin.check()
+        self._file.check()
+
     def identity(self) -> Optional[str]:
         return self._origin.identity()
 
@@ -244,6 +255,12 @@ def sample_rows(count: int, sample: SampleConfig) -> np.ndarray:
     return np.flatnonzero(inside).astype(np.int64)
 
 
+def check_file(handle: DatasetHandle) -> None:
+    """:meth:`_Dataset.check`, for the datasets that have it."""
+    if isinstance(handle, _Dataset):
+        handle.check()
+
+
 class RowsDataset(_Dataset):
     """Some rows of another dataset, that is read only as far as the last of them. ``rows`` are their numbers, in
     order."""
@@ -256,6 +273,9 @@ class RowsDataset(_Dataset):
 
     def row_count(self) -> Optional[int]:
         return len(self._rows)
+
+    def check(self) -> None:
+        check_file(self._source)
 
     def identity(self) -> Optional[str]:
         return None
@@ -274,6 +294,7 @@ class RowsDataset(_Dataset):
                 yield batch.take(pa.array(self._rows[taken:end] - start))
             start, taken = start + batch.num_rows, end
             if taken == len(self._rows):
+                self.check()  # the source does it when it is read to its end
                 return
 
 

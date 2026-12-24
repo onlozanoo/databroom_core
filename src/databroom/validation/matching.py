@@ -150,13 +150,14 @@ class _Room:
 def _batches(handle: c.DatasetHandle, ids: Sequence[str], side: str, context: c.ExecutionContext, layer: str,
              batch_rows: Optional[int] = None) -> Iterator[pa.RecordBatch]:
     """The columns by blocks, telling how many rows were read."""
-    rows = 0
+    rows, known = 0, handle.row_count()
+    total = None if known is None else int(known)
     for batch in handle.iter_batches(ids, batch_rows or BATCH_ROWS):
         context.cancel_token.check()
         yield batch
         rows += len(batch)
         if context.progress is not None:
-            context.progress({"layer": layer, "side": side, "rows": rows, "total": handle.row_count()})
+            context.progress({"layer": layer, "side": side, "rows": rows, "total": total})
     context.cancel_token.check()
 
 
@@ -634,7 +635,7 @@ class _Numbers(_Dataset):
 def _count(handle: c.DatasetHandle, context: c.ExecutionContext) -> int:
     known = handle.row_count()
     if known is not None:
-        return known
+        return int(known)
     readable = next((column.id for column in handle.schema() if semantics.NOT_EVALUABLE not in column.metadata), None)
     if readable is None:
         raise c.ValidationError("unsupported_capability", "The rows cannot be counted: no column can be read")

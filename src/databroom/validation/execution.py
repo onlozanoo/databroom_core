@@ -25,7 +25,7 @@ from databroom.core.debug_logger import debug_log
 from databroom.core.memory import available_memory
 from databroom.validation import contracts as c
 from databroom.validation.acceptance import evaluate_acceptance
-from databroom.validation.adapters import RowsDataset, sample_rows
+from databroom.validation.adapters import RowsDataset, check_file, sample_rows
 from databroom.validation.content import compare_content
 from databroom.validation.mapping import resolve_mapping
 from databroom.validation.matching import Pair, _count, _key_pairs, match_records, matching_layer
@@ -99,6 +99,8 @@ def budget_from_limits(limits: Any) -> c.ResourceBudget:
     """The budget of a run from the limits of the workflows (:class:`databroom.workflow.RunLimits`, or a dictionary with
     ``memory_mb`` and ``disk_mb``), so that both share them. There ``0`` is to keep nothing: a run takes then the least
     memory it can work with, and writes nothing."""
+    if not isinstance(limits, Mapping) and not (hasattr(limits, "memory_mb") and hasattr(limits, "disk_mb")):
+        raise c.ValidationError("invalid_spec", f"A {type(limits).__name__} is not the limits of a workflow")
     get = limits.get if isinstance(limits, Mapping) else lambda name: getattr(limits, name, None)
     found: Dict[str, Optional[int]] = {}
     for name, least in (("memory", LEAST_MEMORY), ("disk", 1)):
@@ -174,7 +176,7 @@ def _steps(spec: c.ValidationSpec, pairs: Sequence[Pair]) -> Iterator[LayerPlan]
             yield LayerPlan(name, "run", how[name])
 
 
-def plan_validation(spec: c.ValidationSpec, reference: c.DatasetHandle, working: c.DatasetHandle,
+def plan_validation(reference: c.DatasetHandle, working: c.DatasetHandle, spec: c.ValidationSpec, *,
                     context: Optional[c.ExecutionContext] = None) -> ExecutionPlan:
     """What :func:`validate` would do with these datasets now. It looks at the schema, at the number of rows and, for a
     full run, at the first rows, to tell how much memory putting them together takes. A mapping with columns that are
@@ -187,7 +189,9 @@ def plan_validation(spec: c.ValidationSpec, reference: c.DatasetHandle, working:
     budget, origin = _budget(context.budget)
     context = replace(context, budget=budget)
     steps = list(_steps(spec, pairs))
-    estimate: Dict[str, Any] = {"rows": {side: handle.row_count() for side, handle in zip(_SIDES, handles)}}
+    known = [handle.row_count() for handle in handles]
+    estimate: Dict[str, Any] = {"rows": {side: None if rows is None else int(rows) for side, rows in
+                                         zip(_SIDES, known)}}
     at = next((at for at, step in enumerate(steps) if step.layer_id == "matching" and step.action == "run"), None)
     if at is not None:
         try:
@@ -201,6 +205,10 @@ def plan_validation(spec: c.ValidationSpec, reference: c.DatasetHandle, working:
             if exc.code == "cancelled":
                 raise
             diagnostics.append(c.Diagnostic(exc.code, f"The rows cannot be put together: {exc.message}", "warning",
+                                            {"layer": "matching"}))
+        except Exception as exc:  # the run finds out, in its layer
+            diagnostics.append(c.Diagnostic("not_estimated", "Nobody can tell how much memory putting the rows "
+                                            f"together takes: {type(exc).__name__}: {exc}", "info",
                                             {"layer": "matching"}))
         else:
             if parts > 1 and context.artifact_store is not None:
@@ -250,32 +258,42 @@ class _Run:
         self.revisions = c.Revisions(None, None)
         self.pairs: List[Pair] = []
         self._matching: Optional[c.MatchingResult] = None
+        self.written: List[Any] = []  # the details of this run
 
     # -- who started it ----------------------------------------------------------------------------
+    def _call(self, function: Callable[[], Any]) -> Any:
+        """Call a function of who started the run. What it raises ends the run as it is, and is never taken for a
+        failure of a layer. The details that it writes are not of this run."""
+        self._raise_failure()
+        store = self.context.artifact_store
+        with nullcontext() if store is None else store._recording():
+            try:
+                return function()
+            except BaseException as exc:
+                self._failure = exc
+                raise
+
+    def _raise_failure(self) -> None:
+        if self._failure is not None:
+            raise self._failure
+
     def _given_up(self, token: c.CancelToken) -> Callable[[], bool]:
-        def ask() -> bool:
+        def asked() -> bool:
             try:
                 token.check()
             except c.ValidationError as exc:
                 if exc.code == "cancelled":
                     return True
-                self._failure = exc
-                raise
-            except Exception as exc:
-                self._failure = exc
                 raise
             return False
-        return ask
+        return lambda: bool(self._call(asked))
 
     def tell(self, phase: str, **more: Any) -> None:
-        if self._told is None:
-            return
-        try:
-            self._told({"run_id": self.run_id, "binding_id": self.spec.binding.id, "mode": self.spec.mode,
-                        "phase": phase, **more})
-        except Exception as exc:
-            self._failure = exc
-            raise
+        told = self._told
+        if told is not None:
+            event = {"run_id": self.run_id, "binding_id": self.spec.binding.id, "mode": self.spec.mode, "phase": phase,
+                     **more}
+            self._call(lambda: told(event))
 
     def _reading(self, event: Mapping[str, Any]) -> None:
         """What a layer tells while it works. The matching reads for itself and the profile in the middle of a layer."""
@@ -287,7 +305,8 @@ class _Run:
         self.tell("planning")
         self.context.cancel_token.check()
         self.revisions = self._identified(revisions)
-        self.plan = plan_validation(self.spec, *self.handles, self.context)
+        self.plan = plan_validation(*self.handles, self.spec, context=self.context)
+        self._raise_failure()
         self.pairs = resolve_mapping(*self.handles, self.spec.binding.mapping)
         self.context = replace(self.context, budget=c.ResourceBudget(
             self.plan.budget["memory_bytes"], self.plan.budget["disk_bytes"]))
@@ -295,6 +314,8 @@ class _Run:
     def _identified(self, given: Optional[c.Revisions]) -> c.Revisions:
         """The revisions of the data. Knowing that of a file is reading it whole: a quick run does it only when the
         state is pinned, and has to be that one."""
+        for handle in self.handles:
+            check_file(handle)
         found = []
         for side, handle in zip(_SIDES, self.handles):
             state = getattr(self.spec.binding, side)
@@ -302,7 +323,11 @@ class _Run:
             if given is not None:
                 revision = getattr(given, side)
             else:
-                revision = handle.identity() if pinned or self.spec.mode == "full" else None
+                try:
+                    revision = handle.identity() if pinned or self.spec.mode == "full" else None
+                except OSError as exc:
+                    raise c.ValidationError("missing_state", f"The {side} data cannot be read: {exc}",
+                                            f"binding.{side}") from exc
             if pinned and revision != state.revision:
                 raise c.ValidationError("missing_state", f"The {side} state is pinned to the revision "
                                         f"'{state.revision}', and the data is "
@@ -333,8 +358,24 @@ class _Run:
 
     def _layer(self, step: LayerPlan) -> c.LayerResult:
         """A layer, or why there is none. What it wrote before it stopped is deleted."""
-        store = self.context.artifact_store
-        before = frozenset() if store is None else store._details_of(self.run_id)
+        before = len(self.written)
+        done = False
+        try:
+            found = self._tried(step)
+            self._raise_failure()  # somebody took it for something else
+            done = found.execution not in ("cancelled", "error")
+            return found
+        finally:
+            if not done:
+                self.forget(before)
+
+    def forget(self, before: int = 0) -> None:
+        """Delete the details that the run wrote after the first ones."""
+        if self.written[before:]:
+            self.context.artifact_store._drop(self.written[before:])
+            del self.written[before:]
+
+    def _tried(self, step: LayerPlan) -> c.LayerResult:
         work = {"structure": self._structure, "types": self._types, "profile": self._profile, "matching": self._match,
                 "content": self._content}
         try:
@@ -344,18 +385,12 @@ class _Run:
                 found = replace(found, diagnostics=(*found.diagnostics, c.Diagnostic(step.reason, step.message)))
             return found
         except c.ValidationError as exc:
-            if exc is self._failure:
-                raise
             execution, code, message = "cancelled" if exc.code == "cancelled" else "error", exc.code, exc.message
         except MemoryError:
             execution, code, message = "error", "resource_exhausted", "The computer has no more memory to give"
         except (Exception, pl.exceptions.PanicException) as exc:
-            if exc is self._failure:
-                raise
             debug_log(f"Layer '{step.layer_id}' failed: {type(exc).__name__}: {exc}", "VALIDATION")
             execution, code, message = "error", "unexpected_error", f"{type(exc).__name__}: {exc}"
-        if store is not None:
-            store._discard_new(self.run_id, before)
         return c.LayerResult(step.layer_id, execution, "not_evaluated", diagnostics=(
             c.Diagnostic(code, message, "info" if execution == "cancelled" else "error"),))
 
@@ -423,7 +458,9 @@ class _Run:
             "budget": {} if self.plan is None else self.plan.budget,
             "estimate": {} if self.plan is None else self.plan.estimate,
             "steps": [] if self.plan is None else [step.to_dict() for step in self.plan.steps],
-            "sample": None if sample is None else {"rows": sample.rows, "take": sample.take, "seed": sample.seed},
+            "sample": None if sample is None else {
+                "rows": sample.rows, "take": sample.take, "seed": sample.seed,
+                "layers": [layer.layer_id for layer in layers if layer.coverage == "sampled"]},
             "acceptance": accepted.to_dict(),
             "started_at": _iso(started), "finished_at": _iso(datetime.now(timezone.utc)),
             "seconds": {**self.seconds, "total": round(time.perf_counter() - begun, 4)}}
@@ -476,6 +513,23 @@ def _wait_for_turn(run: _Run) -> None:
         run.context.cancel_token.check()
 
 
+def _take_turn_and_work(run: _Run, revisions: Optional[c.Revisions]) -> None:
+    held = False
+    try:
+        if run.spec.mode == "full":
+            _wait_for_turn(run)
+            held = True
+        run.start(revisions)
+        run.work()
+    except c.ValidationError as exc:
+        if exc.code != "cancelled":
+            raise
+        run.cancelled = True
+    finally:
+        if held:
+            _working.release()
+
+
 def validate(reference: c.DatasetHandle, working: c.DatasetHandle, spec: c.ValidationSpec, *,
              context: Optional[c.ExecutionContext] = None, revisions: Optional[c.Revisions] = None
              ) -> c.ValidationResult:
@@ -488,8 +542,8 @@ def validate(reference: c.DatasetHandle, working: c.DatasetHandle, spec: c.Valid
 
     What cannot be done is told in its layer (``execution`` ``error``, with a diagnostic) and the others go on: the run
     is then an ``error``, and what they found is there. Cancelling gives a result too, with the layers that ended. It
-    raises :class:`ValidationError` only when there is nothing to run: a mapping with columns that do not exist, or a
-    pinned state that is not the one of the data.
+    raises :class:`ValidationError` only when there is nothing to run: a mapping with columns that do not exist, a
+    file that is not the one that was opened, or a pinned state that is not the one of the data.
 
     The ``context`` has the budget (without one, half of the memory that is free), the store for the details and for
     what does not fit in memory, how to cancel, and ``progress``: a function that takes ``{"run_id", "binding_id",
@@ -506,21 +560,13 @@ def validate(reference: c.DatasetHandle, working: c.DatasetHandle, spec: c.Valid
     run = _Run(reference, working, spec, context or c.ExecutionContext())
     store = run.context.artifact_store
     started, begun = datetime.now(timezone.utc), time.perf_counter()
-    with nullcontext() if store is None else store.running(run.run_id):
-        held = False
+    with nullcontext(run.written) if store is None else store._recording() as run.written:
         try:
-            if spec.mode == "full":
-                _wait_for_turn(run)
-                held = True
-            run.start(revisions)
-            run.work()
-        except c.ValidationError as exc:
-            if exc.code != "cancelled":
-                raise
-            run.cancelled = True
-        finally:
-            if held:
-                _working.release()
-        result = run.result(started, begun)
-    run.tell("finished", execution=result.execution)
+            with nullcontext() if store is None else store.running(run.run_id):
+                _take_turn_and_work(run, revisions)
+                result = run.result(started, begun)
+            run.tell("finished", execution=result.execution)
+        except BaseException:
+            run.forget()  # no result has them
+            raise
     return result

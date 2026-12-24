@@ -24,7 +24,7 @@ from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import polars as pl
@@ -179,6 +179,7 @@ class ArtifactWriter:
         except OSError as exc:
             raise c.DiskFull(f"The details cannot be written: {exc}") from exc
         self._done = True
+        self._store._wrote(target)
         return c.ArtifactRef(self._id, self._kind, "parquet", self.rows, "temporary",
                              f"cache/{self._run}/{self._id}.parquet")
 
@@ -579,6 +580,15 @@ def _delete(path: Path) -> bool:
     return True
 
 
+def _names(folder: Path) -> List[str]:
+    """What a folder has, in order. Another program can delete it at any moment."""
+    try:
+        with os.scandir(folder) as found:
+            return sorted(item.name for item in found)
+    except (FileNotFoundError, NotADirectoryError, PermissionError):  # Windows refuses one that is being deleted
+        return []
+
+
 class ArtifactStore:
     """A folder where runs write their details. ``disk_bytes`` limits what all of it takes, working files included;
     ``min_free_bytes`` is always left free. Several threads can use it at once."""
@@ -593,16 +603,18 @@ class ArtifactStore:
         self._lock = threading.RLock()  # of the counts, and of moving and deleting files
         self._details, self._working = self._measured(), 0
         self._running: Dict[str, int] = {}  # the folders of the runs that have not ended
+        self._recorders = threading.local()  # who is told of the details that each thread writes
         self._left: Dict[Path, int] = {}  # working files that could not be deleted, and what they take
         self._clean()
 
     def _files(self) -> Iterator[Tuple[str, Path]]:
         """``(locator, path)`` of every detail. Files that are not of a store are never looked at, nor deleted."""
         for area in ("cache", "evidence"):
-            for path in sorted((self._root / area).glob("*/*.parquet")):
-                locator = path.relative_to(self._root).as_posix()
-                if _LOCATOR.fullmatch(locator):
-                    yield locator, path
+            for folder in _names(self._root / area):
+                for name in _names(self._root / area / folder):
+                    locator = f"{area}/{folder}/{name}"
+                    if _LOCATOR.fullmatch(locator):
+                        yield locator, self._root / locator
 
     def _measured(self) -> int:
         """What the details take. Another program can delete some of them meanwhile."""
@@ -767,20 +779,33 @@ class ArtifactStore:
                 if not self._running[folder]:
                     del self._running[folder]
 
-    def _details_of(self, run_id: str) -> FrozenSet[str]:
-        """The locators of the details that a run has in the cache."""
-        start = f"cache/{_run_folder(run_id)}/"
-        with self._lock:
-            return frozenset(locator for locator, _ in self._files() if locator.startswith(start))
+    @contextmanager
+    def _recording(self) -> Iterator[List[Path]]:
+        """The details that this thread writes meanwhile, but those that are written inside another recording."""
+        stack = self._recorders.__dict__.setdefault("stack", [])
+        written: List[Path] = []
+        stack.append(written)
+        try:
+            yield written
+        finally:
+            stack.pop()
 
-    def _discard_new(self, run_id: str, known: FrozenSet[str]) -> None:
-        """Delete the details that a run wrote after those that were ``known``: they are of work that did not end. A
-        source stays, because somebody may be reading it."""
+    def _wrote(self, path: Path) -> None:
+        stack = self._recorders.__dict__.get("stack")
+        if stack:
+            stack[-1].append(path)
+
+    def _drop(self, paths: Sequence[Path]) -> None:
+        """Delete details of the cache that no result is going to have."""
         with self._lock:
-            for locator in self._details_of(run_id) - known:
-                if not locator.split("/")[-1].startswith("source."):
-                    _delete(self._root / locator)
-            self._details = self._measured()
+            for path in paths:
+                size = _size(path)
+                if path.exists() and _delete(path):
+                    self._details -= size
+                    try:
+                        path.parent.rmdir()  # only when it is empty
+                    except OSError:
+                        pass
 
     def evict(self, cache_only: bool = True, *, run_id: Optional[str] = None) -> Tuple[str, ...]:
         """Delete the details of the cache, of every run or of one, and give their ids. With ``cache_only=False``,

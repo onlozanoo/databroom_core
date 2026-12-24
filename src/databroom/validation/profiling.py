@@ -433,7 +433,8 @@ def profile_dataset(handle: c.DatasetHandle, *, context: Optional[c.ExecutionCon
     limit = max((context.budget.memory_bytes or DEFAULT_MEMORY) // 4, 1)
     columns = handle.schema()
     scope = c.Scope("layer", layer="profile")
-    rows = handle.row_count()
+    known = handle.row_count()
+    rows = None if known is None else int(known)
     metrics: List[c.Metric] = []
     diagnostics: List[c.Diagnostic] = []
     covered: List[str] = []

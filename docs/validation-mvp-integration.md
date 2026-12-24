@@ -97,7 +97,7 @@ result.execution, result.coverage, result.equivalence, result.acceptance
 ```
 
 `validate(reference, working, spec, context=None, revisions=None)` works out the layers in order and gives one result.
-`plan_validation` says what it would do, and why, without doing it: what happens to each layer (`run`, `exclude`,
+`plan_validation`, with the same arguments, says what it would do, and why, without doing it: what happens to each layer (`run`, `exclude`,
 `postpone`) and how, the engines, the budget and an estimate of the work. A run makes its own plan and keeps it in
 `provenance`.
 
@@ -107,8 +107,9 @@ result.execution, result.coverage, result.equivalence, result.acceptance
   asked for, or that is impossible (no strategy, no common columns), is `excluded`, which is not a failure. The content
   needs the matching, so asking only for the content works out both.
 - **`validate` raises** only when there is nothing to run: a mapping with columns that do not exist, something that is not a
-  dataset, a pinned state that is not that of the data (`missing_state`). What the functions of who asks raise (`progress`,
-  the cancel token) goes through as it is.
+  dataset, a file that changed or went away since it was opened, also for a quick run, or a pinned state that is not that of
+  the data (`missing_state`). What the functions of who asks raise (`progress`, the cancel token) goes through as it is, and
+  then no detail of the run is left.
 - **A quick run** looks at the structure and the types, from the schema and the number of rows: it reads no data, not even to
   know the identity of a file, unless its state is pinned. The other layers that were asked for are `not_evaluated`
   (`quick_run`), so it is `partial` and never `passed`; with only those two in `layers` it is `full`.
@@ -120,7 +121,8 @@ result.execution, result.coverage, result.equivalence, result.acceptance
 - **A sample** (`sample_config`) is of the rows that go together: they are matched first, all of them, and then only
   some are compared. That way no row is `missing` because it is not in the sample, and the details have the numbers of the rows in their
   dataset. The profile takes a sample of the rows of each side. Those two layers are `sampled`, and nothing is certified. Rows matched by
-  `multiset` or `group` are already compared (`sample_not_used`). The same seed gives the same rows with any version of numpy.
+  `multiset` or `group` are already compared (`sample_not_used`), so a run of only those layers can be `full`. The `sample` of
+  the provenance says in which `layers` it was used. The same seed gives the same rows with any version of numpy.
 - **Cancelling** gives a result, `cancelled`, with the layers that had ended; the one that was working is `cancelled` and those
   after it `pending`. What a layer wrote before it stopped, or failed, is deleted; the details of other runs, and those of
   the same run from before, are not touched.
@@ -140,7 +142,19 @@ result.execution, result.coverage, result.equivalence, result.acceptance
 - `budget_from_limits` turns the limits of the workflows (`memory_mb`, `disk_mb`) into a budget. There `0` is to keep nothing: here
   it is the least memory, and no details on the disk.
 - One full run works at a time in each program: the others wait (`waiting`) and can be cancelled. Quick runs do not wait.
-  The runs of workflows do not take turns with them: the GUI has to see to it (V09).
+  The runs of workflows do not take turns with them: the GUI has to see to it (V09). A `progress` function can start another
+  full run and wait for it, but not in another thread: that one waits for the turn of the first.
+- Budgets of a few KB work, and are very slow.
+
+Measured once (3 million rows on each side, a key and 3 more columns, Parquet, 5% of one column different;
+Windows, Python 3.11, 12 threads; RAM of the process over what it had before):
+
+| Run | Time | Peak of RAM |
+|---|---|---|
+| Quick | 0.03 s | 2 MB |
+| Full | 18.4 s (profile 9.9, matching 3.2, content 5.2) | 0.9 GB |
+| Full, with a budget of 200 MB | 21.0 s | 0.6 GB |
+| Sample of 10,000 rows | 5.5 s (the matching is of every row) | 0.8 GB |
 - `ArtifactStore.evict()` leaves alone the details of the runs that are working with that store. The Parquet copy of a CSV
   that `open_dataset` wrote before the run is only safe once it starts, and another program does not know of it.
 
