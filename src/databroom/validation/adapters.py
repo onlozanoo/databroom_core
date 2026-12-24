@@ -18,7 +18,7 @@ from databroom.core import engine as eng
 from databroom.core import file_io
 from databroom.core.snapshots import file_sha256
 from databroom.validation import semantics
-from databroom.validation.contracts import ColumnSpec, DatasetHandle, ValidationError
+from databroom.validation.contracts import ColumnSpec, DatasetHandle, ExecutionContext, ValidationError
 from databroom.validation.schema import canonical_digest
 
 #: What a handle can do: ``in_memory`` (its table is loaded), ``streaming`` (it is read from its file, block by block)
@@ -178,11 +178,16 @@ class ParquetDataset(_Dataset):
     engine = eng.POLARS
     capabilities = frozenset({"streaming", "identity"})
 
-    def __init__(self, file: _File):
-        self._file = file
-        with pq.ParquetFile(str(file.path)) as parquet:
+    def __init__(self, file: _File, origin: Optional[_File] = None):
+        self._file, self._origin = file, origin or file
+        with _parquet(file.path) as parquet:
             fields = list(parquet.schema_arrow)
             self._rows = int(parquet.metadata.num_rows)
+            # a CSV that is loaded has the whole numbers of a column with missing values as floats, as pandas does
+            self._floats = frozenset(place for place, field in enumerate(fields) if origin is not None
+                                     and pa.types.is_integer(field.type) and _lacks_some(parquet, place))
+        fields = [field.with_type(pa.float64()) if place in self._floats else field
+                  for place, field in enumerate(fields)]
         names = column_names([field.name for field in fields])
         self._names = [field.name for field in fields]
         self._repeated = len(set(self._names)) < len(self._names)
@@ -192,7 +197,7 @@ class ParquetDataset(_Dataset):
         return self._rows
 
     def identity(self) -> Optional[str]:
-        return self._file.identity()
+        return self._origin.identity()
 
     def iter_batches(self, columns: Optional[Sequence[str]], batch_rows: int) -> Iterator[pa.RecordBatch]:
         return self._read(self._positions(columns, batch_rows), batch_rows)
@@ -201,7 +206,7 @@ class ParquetDataset(_Dataset):
         self._file.check()
         names = [self._names[place] for place in places]
         ids = [self._columns[place].id for place in places]
-        with pq.ParquetFile(str(self._file.path), pre_buffer=False) as parquet:  # else it keeps every block
+        with _parquet(self._file.path) as parquet:
             # Arrow cannot join the categories that lists of several groups of rows hold
             nested = any(self._columns[place].logical_dtype == "nested" for place in places)
             groups = [[at] for at in range(parquet.num_row_groups)] if nested else [None]
@@ -212,11 +217,33 @@ class ParquetDataset(_Dataset):
                                                       columns=None if self._repeated else names):
                         at = places if self._repeated else [batch.schema.get_field_index(name) for name in names]
                         arrays = [semantics.as_polars(batch.column(place)) for place in at]
+                        arrays = [array.cast(pa.float64(), safe=False) if place in self._floats else array
+                                  for place, array in zip(places, arrays)]
                         yield pa.RecordBatch.from_arrays(arrays, names=ids)
-            except semantics.ENGINE_FAILURES as exc:
+            except (OSError, *semantics.ENGINE_FAILURES) as exc:
                 raise ValidationError("unsupported_capability", f"The file '{self._file.path.name}' has columns that "
                                                                 f"cannot be read: {exc}") from exc
         self._file.check()
+
+
+def _parquet(path: Path) -> pq.ParquetFile:
+    try:
+        return pq.ParquetFile(str(path), pre_buffer=False)  # else it keeps every block
+    except (FileNotFoundError, PermissionError) as exc:  # it went since somebody looked
+        raise ValidationError("missing_state", f"The file '{path.name}' cannot be opened: {exc}") from exc
+
+
+def _lacks_some(parquet: pq.ParquetFile, place: int) -> bool:
+    """Whether a column of a flat file has missing values."""
+    for group in range(parquet.num_row_groups):
+        known = parquet.metadata.row_group(group).column(place).statistics
+        if known is None or not known.has_null_count:
+            missing = parquet.read_row_group(group, columns=[parquet.schema_arrow.names[place]]).column(0).null_count
+        else:
+            missing = known.null_count
+        if missing:
+            return True
+    return False
 
 
 @contextmanager
@@ -233,12 +260,34 @@ def _streamable(path: Path, options: Mapping[str, Any]) -> bool:
     return kind == "parquet" and not set(options) - {"file_type"}
 
 
-def open_dataset(source: Any, *, read_options: Optional[Mapping[str, Any]] = None, engine: str = eng.AUTO
-                 ) -> DatasetHandle:
+def _csv_by_blocks(path: Path, options: Mapping[str, Any], engine: str, context: Optional[ExecutionContext]
+                   ) -> Optional[ParquetDataset]:
+    """A delimited text as a Parquet file in the store of the run, written without loading it, or ``None`` when it has
+    to be loaded. polars reads it either way, with the same options, so its types are the same."""
+    if context is None or context.artifact_store is None or eng.select_engine(str(path), engine)[0] != eng.POLARS:
+        return None
+    file = _File(path, {"file_type": "csv", "engine": eng.POLARS, "read_options": options})
+    try:
+        translated = file_io.translate_csv_kwargs(file_io._with_default_separator(str(path), dict(options)))
+        translated.setdefault("infer_schema_length", 10000)  # as when it is loaded
+        copy = context.artifact_store.write_file(
+            "source.table", lambda target: pl.scan_csv(str(path), **translated).sink_parquet(str(target)),
+            run_id=context.run_id, size=path.stat().st_size, disk_bytes=context.budget.disk_bytes)
+    except (TypeError, ValueError, pl.exceptions.PolarsError, pl.exceptions.PanicException) as exc:
+        if isinstance(exc, ValidationError):  # no room on the disk
+            raise
+        return None  # an option or an encoding that only the other way has
+    file.check()
+    return ParquetDataset(_File(copy, {}), file)
+
+
+def open_dataset(source: Any, *, read_options: Optional[Mapping[str, Any]] = None, engine: str = eng.AUTO,
+                 context: Optional[ExecutionContext] = None) -> DatasetHandle:
     """A dataset to read, from a table of pandas or polars, a ``Broom`` or the path of a file.
 
     A Parquet file is read in place, by blocks, unless ``engine`` is ``pandas``; other files are loaded, as
-    ``databroom.core.file_io.read_file`` does with the same ``read_options``. Options that can leave rows out are
+    ``databroom.core.file_io.read_file`` does with the same ``read_options``. A large CSV is read by blocks too when
+    the ``context`` has an ``artifact_store``, where it is written as Parquet. Options that can leave rows out are
     refused: the result would pass for the whole file. A table keeps its engine. A pickle needs
     ``trust_pickle``, as everywhere.
     """
@@ -269,6 +318,11 @@ def open_dataset(source: Any, *, read_options: Optional[Mapping[str, Any]] = Non
         with _reading(path):
             return ParquetDataset(file)
     kind = options.pop("file_type", None) or file_io.detect_file_type(str(path))
+    if kind == "csv":
+        with _reading(path):
+            found = _csv_by_blocks(path, options, engine, context)
+        if found is not None:
+            return found
     file = _File(path, {"file_type": kind, "engine": engine, "read_options": options})
     with _reading(path):
         frame, _ = file_io.read_file(str(path), kind, engine=engine, **options)

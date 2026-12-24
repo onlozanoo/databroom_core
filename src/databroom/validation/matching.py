@@ -5,14 +5,15 @@ float. A key that is repeated or has a missing value is told and pairs nothing, 
 that are put together by what they hold (``multiset``, ``group``) are counted, never paired: nothing says that a row
 that is missing became one that is extra.
 
-The columns that are needed are held in memory. When they do not fit in the budget the work is refused
-(``resource_exhausted``); it never goes on with a part of them.
+The columns that are needed are held in memory. When they do not fit in the budget they are cut in parts on the disk
+(:mod:`~databroom.validation.partitioning`), if the run has where to write, and the work is refused
+(``resource_exhausted``) otherwise; it never goes on with a part of them.
 """
 
 import itertools
 import math
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, FrozenSet, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 import polars as pl
 import pyarrow as pa
@@ -31,7 +32,6 @@ MAX_TRIED = 10_000
 MAX_CHECKS = 200
 
 _SIDES = ("reference", "working")
-_PER_SECOND = {"ms": 10 ** 3, "us": 10 ** 6, "ns": 10 ** 9}
 _ROW = "row"
 
 
@@ -147,11 +147,12 @@ class _Room:
                                                           "the run")
 
 
-def _batches(handle: c.DatasetHandle, ids: Sequence[str], side: str, context: c.ExecutionContext, layer: str
-             ) -> Iterator[pa.RecordBatch]:
+def _batches(handle: c.DatasetHandle, ids: Sequence[str], side: str, context: c.ExecutionContext, layer: str,
+             batch_rows: Optional[int] = None) -> Iterator[pa.RecordBatch]:
     """The columns by blocks, telling how many rows were read."""
     rows = 0
-    for batch in handle.iter_batches(ids, BATCH_ROWS):
+    for batch in handle.iter_batches(ids, batch_rows or BATCH_ROWS):
+        context.cancel_token.check()
         yield batch
         rows += len(batch)
         if context.progress is not None:
@@ -197,16 +198,6 @@ def _split_number(values: pl.Series) -> List[pl.Series]:
     return table.get_columns()
 
 
-def _split_time(values: pl.Series) -> List[pl.Series]:
-    """A date, a moment or a duration as seconds and nanoseconds: no unit can hold what the others do."""
-    unit = getattr(values.dtype, "time_unit", None)
-    whole = values.to_physical().cast(pl.Int64)
-    if unit is None:  # the days of a date
-        return [whole * 86_400, whole * 0]
-    per = _PER_SECOND[unit]
-    return [whole // per, (whole % per) * (10 ** 9 // per)]
-
-
 def _align(left: pl.Series, right: pl.Series) -> List[Tuple[pl.Series, pl.Series]]:
     """Both columns as one or more pairs of columns of the same type: two values are the same when all of them are."""
     one, other = left.dtype, right.dtype
@@ -226,7 +217,7 @@ def _align(left: pl.Series, right: pl.Series) -> List[Tuple[pl.Series, pl.Series
         if not (one.is_float() or other.is_float() or pl.UInt64 in (one, other)):
             return [(left.cast(pl.Int64), right.cast(pl.Int64))]
         return list(zip(_split_number(left), _split_number(right)))
-    return list(zip(_split_time(left), _split_time(right)))
+    return list(zip(semantics.split_time(left), semantics.split_time(right)))
 
 
 def _check_pairs(pairs: Sequence[Pair], code: str) -> None:
@@ -249,6 +240,38 @@ def _check_pairs(pairs: Sequence[Pair], code: str) -> None:
                                                               "them")
 
 
+def _count_values(frame: pl.DataFrame, names: Sequence[str], side: int) -> pl.DataFrame:
+    return frame.group_by(names).agg(pl.len().cast(pl.Int64).alias(f"n{side}"), pl.col(_ROW).min().alias(f"f{side}"))
+
+
+def _side_by_side(sides: Sequence[pl.DataFrame], names: Sequence[str]) -> pl.DataFrame:
+    both = sides[0].join(sides[1], on=names, how="full", coalesce=True, nulls_equal=True)
+    return both.with_columns(pl.col("n0", "n1").fill_null(0))
+
+
+def _lacks(values: pl.Series) -> pl.Series:
+    """Which values are missing for a key: NaN is no value either."""
+    lacking = values.is_null()
+    return lacking | values.is_nan().fill_null(True) if values.dtype.is_float() else lacking
+
+
+def _numeric_parts(content: Sequence[Pair], columns: Sequence[Tuple[int, str, Any]]) -> Dict[str, List[str]]:
+    """The columns of numbers, by the id of the reference, with the names of their parts. ``columns`` has the place of
+    the pair, the name and the type of each part."""
+    found: Dict[str, List[str]] = {}
+    for at, name, kind in columns:
+        if kind.is_numeric():
+            found.setdefault(content[at][0].id, []).append(name)
+    return found
+
+
+def _sums(frame: pl.DataFrame, keys: Sequence[str], numbers: Mapping[str, Sequence[str]], side: int) -> pl.DataFrame:
+    """What the columns of numbers add up to in each group, as floats."""
+    return frame.group_by(keys).agg(
+        pl.sum_horizontal(pl.col(part).cast(pl.Float64) for part in parts).sum().alias(f"{_SIDES[side]}.{name}")
+        for name, parts in numbers.items())
+
+
 class _Table:
     """Some columns of both datasets, ready to be compared: ``frames`` have them in their common form and the number of
     each row; ``shown`` have the keys to be read, written alike on both sides."""
@@ -265,6 +288,7 @@ class _Table:
         shown: List[Dict[str, pl.Series]] = [{}, {}]
         self.keys: List[str] = []
         self.content: List[str] = []
+        parts: List[Tuple[int, str, Any]] = []
         for at, pair in enumerate(pairs):
             sides = [frame.to_series(at) for frame in found]
             try:
@@ -275,31 +299,28 @@ class _Table:
             for part, values in enumerate(aligned):
                 name = f"{at}.{part}"
                 (self.keys if at < len(keys) else self.content).append(name)
+                if at >= len(keys):
+                    parts.append((at - len(keys), name, values[0].dtype))
                 for side in (0, 1):
                     columns[side][name] = values[side]
             if at < len(keys):
                 for side, readable in enumerate(_shown(aligned, [column.dtype for column in sides])):
                     shown[side][f"key.{pair[0].id}"] = readable
+        self.numbers = _numeric_parts(content, parts)
         self.frames, self.nulls, self.shown = [], [], []
         for side in (0, 1):
             number = pl.int_range(self.rows[side], dtype=pl.Int64, eager=True).alias(_ROW)
             frame = pl.DataFrame({**columns[side], _ROW: number})
             lacking = pl.Series([False], dtype=pl.Boolean).new_from_index(0, self.rows[side])
             for at in range(len(keys)):
-                column = found[side].to_series(at)
-                lacking = lacking | column.is_null()
-                if column.dtype.is_float():
-                    lacking = lacking | column.is_nan().fill_null(True)
+                lacking = lacking | _lacks(found[side].to_series(at))
             self.nulls.append(frame.filter(lacking).select(_ROW))
             self.frames.append(frame.filter(~lacking) if len(self.nulls[side]) else frame)
             self.shown.append(pl.DataFrame({_ROW: number, **shown[side]}))
 
     def counted(self, names: Sequence[str]) -> pl.DataFrame:
         """Each different value of ``names`` once, with its rows on each side (``n0``, ``n1``) and the first of them."""
-        sides = [frame.group_by(names).agg(pl.len().cast(pl.Int64).alias(f"n{at}"), pl.col(_ROW).min().alias(f"f{at}"))
-                 for at, frame in enumerate(self.frames)]
-        both = sides[0].join(sides[1], on=names, how="full", coalesce=True, nulls_equal=True)
-        return both.with_columns(pl.col("n0", "n1").fill_null(0))
+        return _side_by_side([_count_values(frame, names, at) for at, frame in enumerate(self.frames)], names)
 
     def rows_of(self, side: int, values: pl.DataFrame, names: Sequence[str]) -> pl.DataFrame:
         """The rows of a side that have one of the ``values``."""
@@ -317,7 +338,7 @@ def _shown(aligned: Sequence[Tuple[pl.Series, pl.Series]], kinds: Sequence[Any])
     """A key to be read: the same text or value for equal keys, and only for them."""
     if len(aligned) == 1:
         return list(aligned[0])
-    writer = _number_text if len(aligned) == 3 else _time_text
+    writer = _number_text if len(aligned) == 3 else semantics.time_text
     return [writer([part[side] for part in aligned], pl.Duration in [kind.base_type() for kind in kinds])
             for side in (0, 1)]
 
@@ -327,23 +348,6 @@ def _number_text(parts: List[pl.Series], _: bool) -> pl.Series:
     return pl.DataFrame({str(at): part for at, part in enumerate(parts)}).select(
         pl.when(rest != 0).then(rest.cast(pl.String)).when(large != 0).then(large.cast(pl.String))
         .otherwise(small.cast(pl.String))).to_series()
-
-
-def _time_text(parts: List[pl.Series], duration: bool) -> pl.Series:
-    seconds, rest = pl.col("0"), pl.col("1")
-    back = (seconds < 0) & (rest > 0) & duration  # -2 s and half a second more are -1.5 s
-    whole = pl.when(back).then(seconds + 1).otherwise(seconds)
-    part = pl.when(back).then(10 ** 9 - rest).otherwise(rest)
-    sign = pl.when(back & (whole == 0)).then(pl.lit("-")).otherwise(pl.lit(""))
-    decimals = pl.when(part == 0).then(pl.lit("")).otherwise(
-        pl.lit(".") + part.cast(pl.String).str.zfill(9).str.strip_chars_end("0"))
-    plain = sign + whole.cast(pl.String) + decimals + pl.lit(" s")
-    if not duration:  # polars stops the program with a year it cannot write
-        known = seconds.is_between(-62_135_596_800, 253_402_300_799)
-        date = (pl.when(known).then(seconds).otherwise(0) * 1000).cast(pl.Datetime("ms"))
-        plain = pl.when(known).then(date.dt.strftime("%Y-%m-%dT%H:%M:%S") + decimals).otherwise(
-            plain + pl.lit(" since 1970-01-01"))
-    return pl.DataFrame({"0": parts[0], "1": parts[1]}).select(plain.alias("text")).to_series()
 
 
 # ---------------------------------------------------------------------------
@@ -377,19 +381,49 @@ def _told(severity: str, code: str, message: str, reference: int, working: int) 
     return [c.Diagnostic(code, message, severity, {"reference": reference, "working": working})]
 
 
-def _diagnose(keys: Sequence[Pair], table: _Table, counts: pl.DataFrame, repeated: str = "warning") -> KeyDiagnostics:
-    left, right = (_quality(table.rows[at], len(table.nulls[at]), counts[f"n{at}"]) for at in (0, 1))
-    both = counts.filter((pl.col("n0") > 0) & (pl.col("n1") > 0))
+@dataclass
+class _KeyCounts:
+    """What is known of the keys of both sides, from the counts of each one. It adds up by parts."""
+
+    sides: List[KeyQuality]
+    common: int = 0
+    single: int = 0
+    uneven: int = 0
+    total: int = 0
+
+    def add(self, counts: pl.DataFrame) -> None:
+        left, right = pl.col("n0"), pl.col("n1")
+        for at, known in enumerate(self.sides):
+            new = _quality(0, 0, counts[f"n{at}"])
+            self.sides[at] = KeyQuality(known.rows, known.null_rows, known.distinct + new.distinct,
+                                        known.repeated_keys + new.repeated_keys,
+                                        known.repeated_rows + new.repeated_rows,
+                                        max(known.largest_group, new.largest_group))
+        common, single, uneven = counts.select(((left > 0) & (right > 0)).sum().alias("common"),
+                                               ((left == 1) & (right == 1)).sum().alias("single"),
+                                               (left != right).sum().alias("uneven")).row(0)
+        self.common, self.single, self.uneven = self.common + common, self.single + single, self.uneven + uneven
+        self.total += len(counts)
+
+
+def _key_counts(table: _Table, counts: pl.DataFrame) -> _KeyCounts:
+    found = _KeyCounts([_quality(table.rows[at], len(table.nulls[at]), counts[f"n{at}"].clear()) for at in (0, 1)])
+    found.add(counts)
+    return found
+
+
+def _diagnose(keys: Sequence[Pair], counts: _KeyCounts, repeated: str = "warning") -> KeyDiagnostics:
+    left, right = counts.sides
     diagnostics = [
         *_told("warning", "null_keys", "Rows with a missing value in the key: they match nothing", left.null_rows,
                right.null_rows),
         *_told(repeated, "repeated_keys", "Keys that several rows have: choose another key, or compare by groups"
                if repeated == "warning" else "Keys that several rows have", left.repeated_keys, right.repeated_keys)]
-    if left.distinct and right.distinct and not len(both):
+    if left.distinct and right.distinct and not counts.common:
         diagnostics.append(c.Diagnostic("no_common_keys", "No key of the reference is in the working data", "warning"))
-    return KeyDiagnostics(tuple((one.id, other.id) for one, other in keys), left, right, len(both),
-                          left.distinct - len(both), right.distinct - len(both),
-                          len(both.filter((pl.col("n0") == 1) & (pl.col("n1") == 1))), tuple(diagnostics))
+    return KeyDiagnostics(tuple((one.id, other.id) for one, other in keys), left, right, counts.common,
+                          left.distinct - counts.common, right.distinct - counts.common, counts.single,
+                          tuple(diagnostics))
 
 
 def analyze_key(reference: c.DatasetHandle, working: c.DatasetHandle, keys: Any, *,
@@ -397,8 +431,36 @@ def analyze_key(reference: c.DatasetHandle, working: c.DatasetHandle, keys: Any,
     """Whether ``keys`` (``(reference, working)`` columns) tell the rows of both datasets apart, and how many keys
     they share. It reads every row."""
     pairs = _key_pairs(reference, working, keys)
-    table = _Table(reference, working, pairs, (), context or c.ExecutionContext())
-    return _diagnose(pairs, table, table.counted(table.keys))
+    context = context or c.ExecutionContext()
+
+    def whole() -> _KeyCounts:
+        table = _Table(reference, working, pairs, (), context)
+        return _key_counts(table, table.counted(table.keys))
+
+    def by_parts(parts: int) -> _KeyCounts:
+        from databroom.validation import partitioning
+        return partitioning.count_keys(reference, working, pairs, context, parts)
+    return _diagnose(pairs, _in_memory_or(whole, by_parts, reference, working, pairs, context))
+
+
+def _in_memory_or(whole: Callable[[], Any], by_parts: Callable[[int], Any], reference: c.DatasetHandle,
+                  working: c.DatasetHandle, pairs: Sequence[Pair], context: c.ExecutionContext,
+                  partitions: Optional[int] = None) -> Any:
+    """Do the work in memory, or by parts on the disk when it does not fit there or somebody asks for them. Both give
+    the same."""
+    if partitions is None:
+        if context.artifact_store is None:
+            return whole()
+        from databroom.validation import partitioning
+        partitions = partitioning.parts_needed(reference, working, pairs, context)
+        if partitions == 1:
+            try:
+                return whole()
+            except c.ValidationError as exc:
+                if not c.out_of_memory(exc):
+                    raise
+                partitions = 8  # some rows are much larger than the first ones
+    return whole() if partitions == 1 else by_parts(partitions)
 
 
 def _can_be_key(values: pl.Series) -> bool:
@@ -596,6 +658,8 @@ class _Found:
     metrics: List[Tuple[str, Any, Optional[str], Optional[int]]] = field(default_factory=list)
     diagnostics: List[c.Diagnostic] = field(default_factory=list)
     handles: Dict[str, c.DatasetHandle] = field(default_factory=dict)
+    keys: Optional[_KeyCounts] = None
+    artifacts: List[c.ArtifactRef] = field(default_factory=list)
 
 
 def _by_position(reference: c.DatasetHandle, working: c.DatasetHandle, context: c.ExecutionContext) -> _Found:
@@ -667,20 +731,46 @@ def _by_content(table: _Table, counts: Optional[pl.DataFrame], found: _Found) ->
     names = [*table.keys, *table.content]
     values = table.counted(names)
     same = pl.min_horizontal("n0", "n1")
-    found.matched = int(values.select(same.sum()).item())
+    found.matched = int(values.select(same.sum()).item() or 0)
     _alone(table, found, *(_surplus(table, side, values, names) for side in (0, 1)))
     if counts is None:
         return
     _uncertain(table, found, [table.nulls[0].clear()] * 2)
     found.groups = len(counts)
     groups = counts.join(values.group_by(table.keys).agg(same.sum().alias("matched")), on=table.keys, how="left")
+    if table.numbers:
+        for side in (0, 1):
+            groups = groups.join(_sums(table.frames[side], table.keys, table.numbers, side), on=table.keys, how="left")
     for side in (0, 1):
         shown_keys = table.shown[side].rename({name: f"{side}.{name}" for name in table.shown[side].columns})
         groups = groups.join(shown_keys, how="left", left_on=f"f{side}", right_on=f"{side}.{_ROW}")
     shown = [pl.coalesce(f"0.key.{name}", f"1.key.{name}").alias(f"key.{name}") for name in table.key_ids]
-    found.handles["groups"] = FrameDataset(groups.sort("f0", "f1", nulls_last=True).select(
-        *shown, reference_rows="n0", working_rows="n1", matched="matched", missing=pl.col("n0") - pl.col("matched"),
-        extra=pl.col("n1") - pl.col("matched")))
+    groups = groups.sort("f0", "f1", nulls_last=True).with_columns(shown)
+    groups = groups.with_columns(one_zero(groups, [f"key.{name}" for name in table.key_ids]))
+    _put_groups(found, groups, table.key_ids, table.numbers)
+
+
+def one_zero(groups: pl.DataFrame, names: Sequence[str]) -> List[pl.Expr]:
+    """The keys of groups without ``-0.0``: a group can have both zeros, and it has one name."""
+    return [pl.when(pl.col(name) == 0).then(pl.lit(0.0, dtype=groups.schema[name])).otherwise(pl.col(name)).alias(name)
+            for name in names if groups.schema[name].is_float()]  # polars leaves out adding 0.0
+
+
+def _group_columns(key_ids: Sequence[str]) -> List[pl.Expr]:
+    matched = pl.col("matched")
+    return [*(pl.col(f"key.{name}") for name in key_ids), pl.col("n0").alias("reference_rows"),
+            pl.col("n1").alias("working_rows"), matched, (pl.col("n0") - matched).alias("missing"),
+            (pl.col("n1") - matched).alias("extra")]
+
+
+def _sum_columns(key_ids: Sequence[str], numbers: Mapping[str, Any]) -> List[str]:
+    return [*(f"key.{name}" for name in key_ids), *(f"{side}.{name}" for name in numbers for side in _SIDES)]
+
+
+def _put_groups(found: _Found, groups: pl.DataFrame, key_ids: Sequence[str], numbers: Mapping[str, Any]) -> None:
+    found.handles["groups"] = FrameDataset(groups.select(_group_columns(key_ids)))
+    if numbers:
+        found.handles["group_sums"] = FrameDataset(groups.select(_sum_columns(key_ids, numbers)))
 
 
 def _content_pairs(reference: c.DatasetHandle, working: c.DatasetHandle, keys: Sequence[Pair], pairs: Sequence[Pair],
@@ -707,7 +797,8 @@ def _content_pairs(reference: c.DatasetHandle, working: c.DatasetHandle, keys: S
 
 
 def match_records(reference: c.DatasetHandle, working: c.DatasetHandle, config: c.MatchingConfig,
-                  mapping: Optional[c.ColumnMap], *, context: Optional[c.ExecutionContext] = None) -> c.MatchingResult:
+                  mapping: Optional[c.ColumnMap], *, context: Optional[c.ExecutionContext] = None,
+                  partitions: Optional[int] = None) -> c.MatchingResult:
     """Put the rows of both datasets together as ``config`` says. Rows are numbered from 0, in the order of each one.
 
     - ``key``: rows with the same key, when it is of one row on each side. A repeated key that is on both sides, and one
@@ -719,8 +810,17 @@ def match_records(reference: c.DatasetHandle, working: c.DatasetHandle, config: 
 
     ``matched + missing`` and the ambiguous rows are all the rows of the reference, and ``matched + extra`` with theirs
     those of the working data. ``handles`` has the rows: ``pairs`` (not for ``multiset`` and ``group``, that only
-    count), ``missing``, ``extra``, ``ambiguous`` and ``groups``; all but ``pairs`` hold values of the keys.
+    count), ``missing``, ``extra``, ``ambiguous``, ``groups`` and ``group_sums`` (what the numbers of each group add up
+    to, rounded as floats are: to look at, not to decide); all but ``pairs`` hold values of the keys.
+
+    With an ``artifact_store`` in the ``context`` they are written to it, and told in ``artifacts``. What does not fit
+    in the memory of the run is then cut in parts by the key; ``partitions`` asks for so many of them, whatever the
+    size. The result is the same.
     """
+    if partitions is not None:
+        c._whole(partitions, "partitions", 1)
+        if partitions > 1 and (context is None or context.artifact_store is None):
+            raise c.ValidationError("invalid_spec", "Working by parts needs an 'artifact_store'", "partitions")
     context = context or c.ExecutionContext()
     if config.strategy == "none":
         return c.MatchingResult("none", "not_evaluated", 0, 0, 0, diagnostics=(
@@ -737,18 +837,16 @@ def match_records(reference: c.DatasetHandle, working: c.DatasetHandle, config: 
             _check_mapping(config, mapping)
         if config.strategy in ("multiset", "group"):
             content = _content_pairs(reference, working, keys, pairs, diagnostics)
-        table = _Table(reference, working, keys, content, context)
-        found = _Found(table.rows)
-        counts = table.counted(table.keys) if keys else None
-        context.cancel_token.check()
-        if counts is not None:
+
+        def by_parts(parts: int) -> _Found:
+            from databroom.validation import partitioning
+            return partitioning.match_by_parts(reference, working, config.strategy, keys, content, context, parts)
+        found = _in_memory_or(lambda: _match_whole(reference, working, config.strategy, keys, content, context),
+                              by_parts, reference, working, [*keys, *content], context, partitions)
+        if found.keys is not None:
             repeated = "warning" if config.strategy == "key" else "info"
-            _tell_keys(found, _diagnose(keys, table, counts, repeated), counts)
-        if counts is None or config.strategy == "group":
-            _by_content(table, counts, found)
-        else:
-            (_by_key if config.strategy == "key" else _by_occurrence)(table, counts, found)
-        context.cancel_token.check()
+            _tell_keys(found, _diagnose(keys, found.keys, repeated), found.keys)
+    _keep_rows(found, context)
     diagnostics += found.diagnostics
     if ordered:
         diagnostics.append(c.Diagnostic("order_dependent", "Rows were put together by their order: another order "
@@ -756,7 +854,56 @@ def match_records(reference: c.DatasetHandle, working: c.DatasetHandle, config: 
     ambiguous = sum(found.ambiguous)
     return c.MatchingResult(config.strategy, "partial" if ambiguous else "full", found.matched, found.missing,
                             found.extra, ambiguous, found.groups, ordered, tuple(_metrics(found)), tuple(diagnostics),
-                            found.handles, config.keys, tuple((one.id, other.id) for one, other in content))
+                            found.handles, config.keys, tuple((one.id, other.id) for one, other in content),
+                            tuple(found.artifacts))
+
+
+def _match_whole(reference: c.DatasetHandle, working: c.DatasetHandle, strategy: str, keys: Sequence[Pair],
+                 content: Sequence[Pair], context: c.ExecutionContext) -> _Found:
+    """Everything in memory at once."""
+    table = _Table(reference, working, keys, content, context)
+    found = _Found(table.rows)
+    counts = table.counted(table.keys) if keys else None
+    context.cancel_token.check()
+    if counts is not None:
+        found.keys = _key_counts(table, counts)
+    if counts is None or strategy == "group":
+        _by_content(table, counts, found)
+    else:
+        (_by_key if strategy == "key" else _by_occurrence)(table, counts, found)
+    context.cancel_token.check()
+    return found
+
+
+def _keep_rows(found: _Found, context: c.ExecutionContext) -> None:
+    """Write the rows to the store of the run, those that are not there yet. What does not fit on the disk stays in
+    memory and is told: the counts are the same."""
+    store = context.artifact_store
+    if store is None:
+        return
+    done = {ref.kind for ref in found.artifacts}
+    for name, handle in found.handles.items():
+        kind = f"matching.{name}"
+        rows = handle.row_count()
+        if kind in done or not rows or (name == "pairs" and isinstance(handle, _Numbers)):  # the nth with the nth
+            continue
+        try:
+            with store.writer(kind, run_id=context.run_id, cancel=context.cancel_token,
+                              disk_bytes=context.budget.disk_bytes) as writer:
+                for batch in handle.iter_batches(None, BATCH_ROWS):
+                    writer.write(batch)
+                ref = writer.finish()
+            found.handles[name] = store.dataset(ref)
+        except c.DiskFull as exc:
+            ref = store.omitted(kind, rows)
+            found.diagnostics.append(details_omitted(kind, rows, exc))
+        found.artifacts.append(ref)
+
+
+def details_omitted(kind: str, rows: int, why: c.ValidationError) -> c.Diagnostic:
+    """The counts are right and nobody can see the rows."""
+    return c.Diagnostic("details_omitted", "The rows were counted and could not be written", "warning", {
+        "kind": kind, "rows": rows, "reason": why.message})
 
 
 def _check_mapping(config: c.MatchingConfig, mapping: c.ColumnMap) -> None:
@@ -767,12 +914,12 @@ def _check_mapping(config: c.MatchingConfig, mapping: c.ColumnMap) -> None:
                                                        f"{pair[0]} = {pair[1]}")
 
 
-def _tell_keys(found: _Found, quality: KeyDiagnostics, counts: pl.DataFrame) -> None:
+def _tell_keys(found: _Found, quality: KeyDiagnostics, counts: _KeyCounts) -> None:
     for name, side in zip(_SIDES, (quality.reference, quality.working)):
         found.metrics += [(f"keys.{name}", side.distinct, "keys", None),
                           (f"repeated_keys.{name}", side.repeated_keys, "keys", side.distinct),
                           (f"null_keys.{name}", side.null_rows, "rows", side.rows)]
-    found.metrics.append(("unbalanced_keys", len(counts.filter(pl.col("n0") != pl.col("n1"))), "keys", len(counts)))
+    found.metrics.append(("unbalanced_keys", counts.uneven, "keys", counts.total))
     found.diagnostics += quality.diagnostics
 
 
@@ -802,4 +949,4 @@ def matching_layer(result: c.MatchingResult) -> c.LayerResult:
     else:
         equivalence = "exact" if result.coverage == "full" else "undetermined"
     return c.LayerResult("matching", "completed", result.coverage, result.metrics, result.diagnostics,
-                         equivalence=equivalence)
+                         result.artifacts, equivalence=equivalence)

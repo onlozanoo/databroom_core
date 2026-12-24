@@ -65,6 +65,18 @@ class ValidationError(ValueError):
         return f"{self.path}: {self.message}" if self.path else self.message
 
 
+class DiskFull(ValidationError):
+    """There is no room to write (``resource_exhausted``). Working with smaller parts does not help."""
+
+    def __init__(self, message: str):
+        super().__init__("resource_exhausted", message)
+
+
+def out_of_memory(error: ValidationError) -> bool:
+    """Whether the work could still be done with less data at a time."""
+    return error.code == "resource_exhausted" and not isinstance(error, DiskFull)
+
+
 # ---------------------------------------------------------------------------
 # JSON values
 # ---------------------------------------------------------------------------
@@ -863,7 +875,8 @@ def _check_claims(what: str, execution: str, coverage: str, equivalence: str) ->
 @dataclass(frozen=True)
 class LayerResult(_Contract):
     """What one layer found. An ``excluded`` layer was left out on purpose (not asked for, or impossible: no key, no
-    content to compare); its ``diagnostics`` say why, and the coverage of the run is about the others."""
+    content to compare); its ``diagnostics`` say why, and the coverage of the run is about the others. With ``partial``
+    coverage, ``covered`` are the columns that were looked at whole: what is missing is of others."""
 
     layer_id: str
     execution: str
@@ -873,9 +886,14 @@ class LayerResult(_Contract):
     artifacts: Tuple[ArtifactRef, ...] = _read(_list_of(ArtifactRef), default=())
     equivalence: str = "undetermined"
     excluded: bool = False
+    covered: Tuple[str, ...] = ()
 
     def _check(self) -> None:
         _text(self.layer_id, "layer_id")
+        _set(self, "covered", _all(self.covered, str, "covered"))
+        _unique(self.covered, "The column")
+        if self.covered and self.coverage != "partial":
+            raise _wrong(f"The layer '{self.layer_id}' has {self.coverage} coverage: 'covered' is for a partial one")
         _flag(self.excluded, "excluded")
         if self.excluded and self.coverage != "not_evaluated":
             raise _wrong(f"The layer '{self.layer_id}' was excluded: it was not evaluated")
@@ -886,6 +904,13 @@ class LayerResult(_Contract):
         _unique([(metric.id, metric.scope.level, metric.scope.layer, metric.scope.column)
                  for metric in self.metrics], "The metric")
         _unique([artifact.id for artifact in self.artifacts], "The artifact")
+
+    def to_dict(self) -> Dict[str, Any]:
+        """``covered`` is only written when it says something."""
+        found = super().to_dict()
+        if not self.covered:
+            found.pop("covered")
+        return found
 
 
 @dataclass(frozen=True)
@@ -1021,8 +1046,9 @@ class ResolvedState:
 @dataclass(frozen=True)
 class MatchingResult:
     """How the rows of both datasets were put together: counts, and ``handles`` to read the rows themselves
-    (``pairs``, ``missing``, ``extra``, ``ambiguous``, ``groups``). ``keys`` are the columns it was done by, and
-    ``compared`` the other ones that ``multiset`` and ``group`` looked at."""
+    (``pairs``, ``missing``, ``extra``, ``ambiguous``, ``groups``, ``group_sums``). ``keys`` are the columns it was
+    done by, and ``compared`` the other ones that ``multiset`` and ``group`` looked at. ``artifacts`` are the same rows
+    on the disk, when the run has where to write them."""
 
     strategy: str
     coverage: str
@@ -1037,6 +1063,7 @@ class MatchingResult:
     handles: Mapping[str, DatasetHandle] = field(default_factory=dict)
     keys: Tuple[Tuple[str, str], ...] = ()
     compared: Tuple[Tuple[str, str], ...] = ()
+    artifacts: Tuple[ArtifactRef, ...] = ()
 
     def __post_init__(self) -> None:
         _choice(self.strategy, STRATEGIES, "strategy")
@@ -1057,6 +1084,7 @@ class MatchingResult:
         _set(self, "handles", JsonObject(self.handles))
         _set(self, "keys", _pairs(self.keys, "keys", "invalid_key"))
         _set(self, "compared", _pairs(self.compared, "compared", "invalid_mapping"))
+        _set(self, "artifacts", _all(self.artifacts, ArtifactRef, "artifacts"))
 
 
 class CancelToken:
@@ -1086,15 +1114,23 @@ class ResourceBudget:
 
 @dataclass(frozen=True)
 class ExecutionContext:
-    """What surrounds a run: its limits, how to give it up, where details go and who is told about its progress."""
+    """What surrounds a run: its limits, how to give it up, where details go and who is told about its progress.
+
+    With an ``artifact_store`` (:class:`~databroom.validation.artifacts.ArtifactStore`) the rows and the differences
+    that are found are written there as details of ``run_id``, and what does not fit in the memory of the run is
+    compared by parts on the disk. Without one, nothing is written."""
 
     budget: ResourceBudget = field(default_factory=ResourceBudget)
     cancel_token: CancelToken = field(default_factory=CancelToken)
     artifact_store: Any = None
     progress: Optional[Callable[[Mapping[str, Any]], None]] = None
     engine_preference: str = "inherit"
+    run_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         _is(self.budget, ResourceBudget, "budget")
+        _maybe_text(self.run_id, "run_id")
+        if self.artifact_store is not None and self.run_id is None:
+            raise _wrong("An 'artifact_store' needs the 'run_id' whose details it keeps")
         _is(self.cancel_token, CancelToken, "cancel_token")
         _choice(self.engine_preference, ENGINES, "engine_preference")

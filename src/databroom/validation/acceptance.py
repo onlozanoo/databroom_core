@@ -41,8 +41,9 @@ class RuleOutcome(c._Contract):
 
 @dataclass(frozen=True)
 class AcceptanceResult(c._Contract):
-    """``passed`` when every rule is, ``rejected`` when one is, ``undetermined`` otherwise. The ``outcomes`` have the
-    critical rules first."""
+    """``passed`` when every rule is, ``rejected`` when one is, ``undetermined`` otherwise. It is ``undetermined`` too
+    when every rule passed and a part of what they are about was not looked at (``not_certified``). The ``outcomes``
+    have the critical rules first."""
 
     status: str
     outcomes: Tuple[RuleOutcome, ...] = c._read(c._list_of(RuleOutcome), default=())
@@ -52,7 +53,10 @@ class AcceptanceResult(c._Contract):
         c._choice(self.status, c.ACCEPTANCE, "status")
         c._set(self, "outcomes", c._all(self.outcomes, RuleOutcome, "outcomes"))
         c._set(self, "diagnostics", c._all(self.diagnostics, c.Diagnostic, "diagnostics"))
-        if self.outcomes and self.status != _together([outcome.status for outcome in self.outcomes]):
+        status = _together([outcome.status for outcome in self.outcomes])
+        if status == "passed" and any(item.code == "not_certified" for item in self.diagnostics):
+            status = "undetermined"
+        if self.outcomes and self.status != status:
             raise c.ValidationError("invalid_spec", f"The rules do not add up to '{self.status}'", "status")
 
 
@@ -118,7 +122,8 @@ def _decide(rule: c.AcceptanceRule, layers: Sequence[c.LayerResult]) -> RuleOutc
     if sides is None:
         return unknown("type_mismatch")
     passed = _OPERATORS[rule.operator](*sides)
-    if layer.coverage != "full" and (passed or not _is_certain(rule, layer, metric)):
+    whole = layer.coverage == "full" or rule.scope.column in layer.covered
+    if not whole and (passed or not _is_certain(rule, layer, metric)):
         return unknown("coverage")
     return RuleOutcome(rule, "passed" if passed else "rejected", metric.value)
 
@@ -139,9 +144,10 @@ def evaluate_acceptance(layers: Sequence[c.LayerResult], profile: c.ValidationPr
     layer or column.
 
     All of them have to pass. One that fails rejects the result; one that cannot be decided (its metric is not there,
-    or was measured on a part of the data) leaves it ``undetermined``: it never passes. ``critical`` rules are told
-    first. A rule of scope ``global`` reads the metric of the whole layer. Without rules the layers themselves have to
-    be ``exact`` or ``accepted``.
+    or was measured on a part of the data) leaves it ``undetermined``: it never passes. A rule on a column depends on
+    that column only, and passes when the layer is ``partial`` because of others; the result of the whole is then
+    ``undetermined``, unless the ``scope`` is the column. ``critical`` rules are told first. A rule of scope ``global``
+    reads the metric of the whole layer. Without rules the layers themselves have to be ``exact`` or ``accepted``.
     """
     layers = c._all(layers, c.LayerResult, "layers")
     c._unique([layer.layer_id for layer in layers], "The layer")
@@ -152,4 +158,11 @@ def evaluate_acceptance(layers: Sequence[c.LayerResult], profile: c.ValidationPr
         return AcceptanceResult(_without_rules(layers, scope), diagnostics=(c.Diagnostic(
             "no_rules", "No rule says what is good enough here: every compared layer has to be exact or accepted"),))
     outcomes: List[RuleOutcome] = [_decide(rule, layers) for rule in rules]
-    return AcceptanceResult(_together([outcome.status for outcome in outcomes]), tuple(outcomes))
+    status = _together([outcome.status for outcome in outcomes])
+    used = {_layer_of(rule) for rule in rules}
+    partial = [layer.layer_id for layer in layers if layer.layer_id in used and layer.coverage != "full"]
+    if status == "passed" and partial and scope.column is None:
+        return AcceptanceResult("undetermined", tuple(outcomes), (c.Diagnostic(
+            "not_certified", "Every rule passes, but some columns of these layers were not looked at", "warning",
+            {"layers": partial}),))
+    return AcceptanceResult(status, tuple(outcomes))
