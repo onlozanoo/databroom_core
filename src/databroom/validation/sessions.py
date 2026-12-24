@@ -5,7 +5,9 @@ A :class:`SessionManager` keeps results and never data. Who has the datasets giv
 :class:`~databroom.validation.revisions.StateResolver`, and saves the results wherever it wants.
 """
 
+import math
 import threading
+import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from fractions import Fraction
@@ -13,12 +15,13 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 import polars as pl
 
+from databroom.core.debug_logger import debug_log
 from databroom.validation import contracts as c
 from databroom.validation import execution
 from databroom.validation.artifacts import ArtifactStore
 from databroom.validation.profiling import _delta
 from databroom.validation.revisions import (Dependencies, Freshness, StateResolver, cache_key, dependency_closure,
-                                            is_affected)
+                                            is_affected, same_state)
 from databroom.validation.schema import canonical_digest, dump_spec, load_spec
 from databroom.validation.tolerances import effective_profile
 
@@ -68,6 +71,7 @@ class SessionManager:
         self._lock = threading.Lock()
         self._results: Dict[str, List[Tuple[str, int, c.ValidationResult]]] = {}  # by session: when, turn, result
         self._turns = 0
+        self._working: Set[str] = set()  # the ids of the runs that have not ended
 
     # -- running -----------------------------------------------------------------------------------
     def run_binding(self, session: c.ValidationSession, binding_id: str, resolver: StateResolver,
@@ -87,15 +91,25 @@ class SessionManager:
         options = {"engine": context.engine_preference, "versions": execution.package_versions()}
         if reuse:
             known = c.Revisions(*(resolver.revision(ref) for ref in refs))
-            found = self._again(session.id, binding_id, cache_key(spec, known, options), context.artifact_store)
+            found = self._again(session.id, binding_id, cache_key(spec, known, options), known, context.artifact_store)
             if found is not None:
                 return found
+        run_id = context.run_id or uuid.uuid4().hex
+        context = replace(context, run_id=run_id)
         with self._lock:
-            if context.run_id is not None and self._find(context.run_id) is not None:
-                raise c.ValidationError("invalid_spec", f"There is a result of a run '{context.run_id}' already",
-                                        "run_id")
+            if run_id in self._working or self._find(run_id) is not None:
+                raise c.ValidationError("invalid_spec", f"There is a run '{run_id}' already", "run_id")
+            self._working.add(run_id)
             self._turns += 1
             turn = self._turns
+        try:
+            return self._run(session.id, spec, refs, resolver, context, options, turn)
+        finally:
+            with self._lock:
+                self._working.discard(run_id)
+
+    def _run(self, session_id: str, spec: c.ValidationSpec, refs: Sequence[c.StateRef], resolver: StateResolver,
+             context: c.ExecutionContext, options: Mapping[str, Any], turn: int) -> c.ValidationResult:
         started = _now()  # before looking at the data: a run with older data is an older one, even if it ends later
         dependencies = _revisions_of(resolver, refs)
         states = [_resolved(resolver, ref) for ref in refs]
@@ -104,18 +118,20 @@ class SessionManager:
                                     data_coverage="full" if all(state.coverage == "full" for state in states)
                                     else "sampled")
         result = replace(result, provenance={
-            **result.provenance, "session_id": session.id, "started_at": started, "dependencies": dependencies,
+            **result.provenance, "session_id": session_id, "started_at": started, "dependencies": dependencies,
             "details": context.artifact_store is not None, "cache_key": cache_key(spec, revisions, options)})
         if result.execution != "cancelled":
-            self._keep(session.id, result, started, turn)
+            self._keep(session_id, result, started, turn)
         return result
 
-    def _again(self, session_id: str, binding_id: str, key: Optional[str], store: Optional[ArtifactStore]
-               ) -> Optional[c.ValidationResult]:
+    def _again(self, session_id: str, binding_id: str, key: Optional[str], known: c.Revisions,
+               store: Optional[ArtifactStore]) -> Optional[c.ValidationResult]:
+        """A result with that key. It may come from a file, so the key has to be that of what the result says."""
         if key is None:
             return None
         return next((result for result in reversed(self.history(session_id, binding_id))
-                     if result.provenance.get("cache_key") == key and _is_whole(result, store)), None)
+                     if result.provenance.get("cache_key") == key and result.revisions == known
+                     and _spec_of(result) is not None and _is_whole(result, store)), None)
 
     # -- results -----------------------------------------------------------------------------------
     def _find(self, run_id: str) -> Optional[c.ValidationResult]:
@@ -194,7 +210,7 @@ class SessionManager:
 def _resolved(resolver: StateResolver, ref: c.StateRef) -> c.ResolvedState:
     state = resolver.resolve(ref)
     c._is(state, c.ResolvedState, "resolve")
-    if state.ref != ref:  # another one would pass for it
+    if not same_state(state.ref, ref):  # another one would pass for it
         raise c.ValidationError("missing_state", f"The state of '{ref.dataset_id}' that was asked for is not the one "
                                                  "that was given")
     return state
@@ -202,9 +218,11 @@ def _resolved(resolver: StateResolver, ref: c.StateRef) -> c.ResolvedState:
 
 def _revision(resolver: StateResolver, ref: c.StateRef) -> Optional[str]:
     try:
-        return resolver.revision(ref)
+        found = resolver.revision(ref)
     except c.ValidationError:
         return None
+    c._maybe_text(found, "revision")
+    return found
 
 
 def _revisions_of(resolver: StateResolver, refs: Sequence[c.StateRef]) -> List[Dict[str, Any]]:
@@ -213,8 +231,9 @@ def _revisions_of(resolver: StateResolver, refs: Sequence[c.StateRef]) -> List[D
     for ref in refs:
         try:
             found.update(dict.fromkeys(dependency_closure(ref, resolver.state_dependencies)))
-        except c.ValidationError:  # it only helps to explain
-            continue
+        except Exception as exc:  # it only helps to explain
+            debug_log(f"The dependencies of '{ref.dataset_id}' are not known: {type(exc).__name__}: {exc}",
+                      "VALIDATION")
     return [{"state": ref.to_dict(), "revision": _revision(resolver, ref)} for ref in found]
 
 
@@ -228,6 +247,7 @@ def _changes(side: str, ref: c.StateRef, before: Optional[str], result: c.Valida
         if exc.code != "missing_state":
             raise
         return [c.Diagnostic("missing_state", f"The {side} state is not there: {exc.message}", "warning", told)]
+    c._maybe_text(now, "revision")
     if before is None or now is None:
         return [c.Diagnostic("unverifiable", f"Nobody can tell whether the {side} data changed", "info", told)]
     if ref.mode == "pinned" and now != ref.revision:
@@ -242,17 +262,18 @@ def _changes(side: str, ref: c.StateRef, before: Optional[str], result: c.Valida
 def _changed_dependencies(ref: c.StateRef, result: c.ValidationResult, resolver: StateResolver) -> List[str]:
     """The datasets that a state is made from and that changed since a result."""
     before = {}
-    for item in result.provenance.get("dependencies", ()):
+    items = result.provenance.get("dependencies")
+    for item in items if isinstance(items, tuple) else ():
         try:
             before[c.StateRef.from_dict(item["state"])] = item["revision"]
         except (c.ValidationError, KeyError, TypeError):  # a result can come from anywhere
             continue
     try:
         used = dependency_closure(ref, resolver.state_dependencies)
-    except c.ValidationError:
+    except Exception:  # it only helps to explain
         return []
-    return sorted({state.dataset_id for state in used if state in before and before[state] is not None
-                   and before[state] != _revision(resolver, state)})
+    now = {state: _revision(resolver, state) for state in used if before.get(state) is not None}
+    return sorted({state.dataset_id for state, revision in now.items() if revision not in (None, before[state])})
 
 
 def _is_whole(result: c.ValidationResult, store: Optional[ArtifactStore]) -> bool:
@@ -280,6 +301,8 @@ DETAIL_KINDS = ("matching.missing", "matching.extra", "content.differences")
 _NO_DETAIL = ("not_evaluated", "sampled", "no_stable_identity", "details_unavailable", "different_types",
               "resource_exhausted")
 _LAYER_CHANGES = ("full", "partial", "not_comparable")
+#: The strategies that put whole rows together: no value has a pair, and nobody can tell which one is wrong.
+_BY_CONTENT = ("multiset", "group")
 #: What a table takes when it is put together with another one, for each byte of it.
 _JOIN_FACTOR = 4
 _BATCH_ROWS = 131_072
@@ -413,6 +436,11 @@ def compare_history(old: c.ValidationResult, new: c.ValidationResult, *, store: 
     both = [{layer.layer_id: layer for layer in result.layers} for result in (old, new)]
     layers: Dict[str, str] = {}
     metrics: List[MetricChange] = []
+    if any(result.provenance.get("data_coverage", "full") != "full" for result in (old, new)):
+        # what a sample does not have is not mended, also in a layer that was partial for another reason
+        both = [{name: replace(layer, coverage="sampled", covered=(), equivalence="undetermined")
+                 if layer.coverage != "not_evaluated" and layer.execution == "completed" else layer
+                 for name, layer in found.items()} for found in both]
     for name in c.LAYERS:
         pair = [found.get(name) for found in both]
         layers[name], changes = _layer_changes(pair[0], pair[1])
@@ -426,6 +454,8 @@ def compare_history(old: c.ValidationResult, new: c.ValidationResult, *, store: 
         lost = None if details is None else details.lost
         columns = {item.scope.column: _column_change(item, clean, lost) for item in metrics
                    if item.id == "content.rejected" and item.scope.column is not None}
+        if strategy in _BY_CONTENT and not all(_no_row_is_alone(found) for found in both):
+            columns = dict.fromkeys(columns, "not_comparable")  # a wrong value is a row that is alone
     told = []
     resized = sorted({item.id.split(".")[0] for item in metrics if item.old_denominator != item.new_denominator})
     if resized:
@@ -460,16 +490,24 @@ def _metric_change(name: str, scope: c.Scope, old: Optional[c.Metric], new: Opti
     if None not in told and _kind(old) != _kind(new):  # a column that was of numbers and is of texts
         status, delta, unit = "not_comparable", None, None
     else:
-        kind, delta, unit, exactness = _delta(old, new)
+        try:
+            kind, delta, unit, exactness = _delta(old, new)
+        except (ValueError, ArithmeticError):  # a decimal that is not a number: the result comes from a file
+            kind, delta, unit, exactness = "delta", None, None, "not_evaluated"
         if exactness != "exact":
             status = "not_comparable"
-        elif c._plain(told[0]) == c._plain(told[1]) or delta is not None and (
-                delta if kind == "equal" else Fraction(delta) == 0 if delta == delta else False):
+        elif c._plain(told[0]) == c._plain(told[1]) or (delta if kind == "equal" else _is_zero(delta)):
             status = "same"
         else:
             status = "changed"
         delta, unit = (None, old.unit) if kind == "equal" else (delta, unit)
     return MetricChange(name, scope, status, *told, delta, unit, old.denominator, new.denominator)
+
+
+def _is_zero(delta: Any) -> bool:
+    if delta is None or isinstance(delta, float) and not math.isfinite(delta):
+        return False
+    return Fraction(delta) == 0
 
 
 def _kind(metric: c.Metric) -> str:
@@ -483,6 +521,12 @@ def _every_row_has_its_own(layers: Mapping[str, c.LayerResult]) -> bool:
     """Whether every row of the reference was compared."""
     found = {metric.id: metric.value for metric in layers["matching"].metrics} if "matching" in layers else {}
     return found.get("matching.missing") == 0 and found.get("matching.ambiguous.reference") == 0
+
+
+def _no_row_is_alone(layers: Mapping[str, c.LayerResult]) -> bool:
+    found = {metric.id: metric.value for metric in layers["matching"].metrics} if "matching" in layers else {}
+    return all(found.get(f"matching.{name}") == 0 for name in ("missing", "extra", "ambiguous.reference",
+                                                               "ambiguous.working"))
 
 
 def _column_change(item: MetricChange, every_row: Sequence[bool], lost: Optional[Sequence[Set[str]]]) -> str:
@@ -510,7 +554,7 @@ class _Details:
                  store: ArtifactStore, budget: Optional[c.ResourceBudget], cancel: Optional[c.CancelToken]):
         c._is(store, ArtifactStore, "store")
         self._layers, self._store = (old, new), store
-        self._by_content = strategy in ("multiset", "group")  # whole rows: no value has a pair
+        self._by_content = strategy in _BY_CONTENT
         self._cancel = cancel or c.CancelToken()
         self._limit = execution._budget(budget or c.ResourceBudget())[0].memory_bytes
         #: The columns with differences, of each run, in rows that the other one did not compare. ``None``: not known
@@ -522,6 +566,8 @@ class _Details:
                     "content.differences": self._differences}[kind]()
         except _Unavailable as exc:
             return DetailChange(kind, reason=str(exc))
+        except pl.exceptions.PolarsError:  # the detail is not what the result says
+            return DetailChange(kind, reason="details_unavailable")
 
     # -- reading -----------------------------------------------------------------------------------
     def _layer(self, at: int, name: str) -> c.LayerResult:
@@ -595,10 +641,20 @@ class _Details:
 
     def _extra(self) -> DetailChange:
         """The rows that the reference does not have are told apart by their key: with the same one they are the
-        same."""
+        same. One that is gone may be there without its key, so as many as rows without it are not told as mended."""
         counts = [self._count(at, "matching", ["matching.extra"]) for at in (0, 1)]
-        if not all(counts):
-            return DetailChange("matching.extra", counts[0], counts[1], 0, None, 0)
+        same = self._shared_extra(counts) if all(counts) else 0
+        gone = [count - same for count in counts]
+        lost = [min(gone[at], self._without_key(1 - at)) for at in (0, 1)]
+        return DetailChange("matching.extra", gone[0] - lost[0], gone[1] - lost[1], same, None, sum(lost))
+
+    def _without_key(self, at: int) -> int:
+        value = next((metric.value for metric in self._layer(at, "matching").metrics
+                      if metric.id == "matching.null_keys.working"), 0)
+        return value if isinstance(value, int) else 0
+
+    def _shared_extra(self, counts: Sequence[int]) -> int:
+        """How many extra rows of both have the same key."""
         found = []
         for at in (0, 1):
             frames = (self._keys(frame) for frame in self._batches(at, "matching", "matching.extra", counts[at]))
@@ -608,8 +664,7 @@ class _Details:
         keys = found[0].columns
         groups = [frame.group_by(keys).len(name) for frame, name in zip(found, ("old", "new"))]
         shared = groups[0].join(groups[1], on=keys, how="inner", nulls_equal=True)
-        same = int(shared.select(pl.min_horizontal("old", "new").sum()).item() or 0)
-        return DetailChange("matching.extra", counts[0] - same, counts[1] - same, same, None, 0)
+        return int(shared.select(pl.min_horizontal("old", "new").sum()).item() or 0)
 
     @staticmethod
     def _keys(frame: pl.DataFrame) -> pl.DataFrame:
@@ -655,9 +710,14 @@ class _Details:
 
 
 def _marked(frame: pl.DataFrame, codes: Dict[str, int]) -> pl.DataFrame:
-    """A difference in a few bytes. The working value is only needed to know whether it is another one."""
+    """A difference in a few bytes. The working value is only needed to know whether it is another one: a number is the
+    same as 9, as 9.0 and as 9.00. Only numbers have a ``delta``."""
     for name in frame["column"].unique():
         codes.setdefault(name, len(codes))
+    text = pl.col("working")
+    number = text.str.replace(r"^(-?\d+)\.0*$", "${1}").str.replace(r"^(-?\d+\.\d*[1-9])0+$", "${1}")
+    value = pl.when(pl.col("delta").is_null()).then(text).otherwise(pl.when(number == "-0").then(
+        pl.lit("0")).otherwise(number))
     return frame.select(pl.col("column").replace_strict(codes, return_dtype=pl.Int32),
                         pl.col("reference_row").cast(pl.Int64).alias("row"),
-                        pl.col("working").hash(0).alias("mark"), pl.col("status").cast(pl.String))
+                        value.hash(0).alias("mark"), pl.col("status").cast(pl.String))

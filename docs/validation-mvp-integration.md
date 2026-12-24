@@ -197,7 +197,8 @@ The `resolver` is of the program that has the datasets (`StateResolver`):
   revisions, and loads no data. A sample is never used for a full run, nor the other way round. One that is `partial`, or an
   `error`, is worked out again.
 - **The history** is in the order in which the runs began: one with older data that ends later is not the last one. A cancelled
-  run is given and not kept. `run_id` cannot be repeated. Quick runs are kept too: `forget` takes out what is not wanted.
+  run is given and not kept. `run_id` cannot be repeated, not even by a run
+  that has not ended. Quick runs are kept too: `forget` takes out what is not wanted.
 - **Data with some rows of its source** (`data_coverage` `sampled`): nothing is certified nor rejected, in any layer, and no
   rule is decided, because a step can make rows, columns and types out of the rows it has. The metrics are there.
 - `provenance` has also the `session_id`, the `dependencies` with their revisions, `details` (whether it had a store) and the
@@ -208,13 +209,16 @@ be of the same revision of the reference and compared in the same way (mapping, 
 `comparable` is false and `reasons` says why.
 
 - **Metrics** come with both values, the `delta` and both denominators. Of a layer that was not looked at whole, only the columns
-  that both runs looked at whole; a sampled layer is `not_comparable`, because each sample is of other rows.
+  that both runs looked at whole; a sampled layer is `not_comparable`, because each sample is of other rows, and so is every layer of data with some
+  rows of its source.
 - **Columns** are `clean`, `resolved`, `introduced`, `persistent` or `not_comparable`. One without rejected values is only `resolved`
   when every row of the reference was compared, or when the details show that none of its differences was in a row that has no
-  pair any more: losing a row is not mending it.
+  pair any more: losing a row is not mending it. With `multiset` and `group` a wrong value is a row that is alone, so columns are
+  `not_comparable` unless no row is.
 - **Details** are only counted when a `store` is given: rows `resolved`, `introduced`, `persistent` (and `changed`), and those that
   one of the runs did not compare. Rows are told apart by their number in the reference, and the extra ones by their key; without a
-  key there is `no_stable_identity`. Details that were deleted are `details_unavailable`, and those that do not fit in the budget
+  key there is `no_stable_identity`. An extra row that is gone may still be there without its key, so as many as
+  rows without a key has the other run are not told as mended. Details that were deleted are `details_unavailable`, and those that do not fit in the budget
   `resource_exhausted`. They are held in memory and do not wait for the
   turn of the full runs. Measured once, with 1 million differences in each run and 3 million rows on each side: 0.65 s and 200 MB.
 

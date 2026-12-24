@@ -49,17 +49,34 @@ class Freshness(c._Contract):
             raise c.ValidationError("invalid_spec", "A result that is not fresh says why, and only that one", "reasons")
 
 
+def _known(ref: c.StateRef) -> c.StateRef:
+    """A state without the keys that this version does not know: they do not make it another one."""
+    return c.StateRef(ref.dataset_id, ref.step_id, ref.revision, ref.mode) if ref.extra else ref
+
+
+def same_state(one: c.StateRef, other: c.StateRef) -> bool:
+    """Whether both are the same state."""
+    return _known(one) == _known(other)
+
+
 def _made_from(ref: c.StateRef, dependencies: Dependencies) -> Tuple[c.StateRef, ...]:
     if ref.mode == "pinned":
         return ()
-    found = dependencies.get(ref, ()) if isinstance(dependencies, MappingABC) else dependencies(ref)
-    return c._all(found, c.StateRef, "state_dependencies")
+    if not isinstance(dependencies, MappingABC):
+        found = dependencies(ref)
+    elif ref in dependencies:
+        found = dependencies[ref]
+    else:  # nobody tells about that step: it can be made from whatever the others are
+        found = [used for state, uses in dependencies.items() if state.dataset_id == ref.dataset_id
+                 and state.mode == "current" for used in uses]
+    return tuple(_known(used) for used in c._all(found, c.StateRef, "state_dependencies"))
 
 
 def dependency_closure(ref: c.StateRef, dependencies: Dependencies) -> Tuple[c.StateRef, ...]:
     """Every state that one is made from, near or far, each once and the nearest first. It stops at the pinned ones. A
     state that is not there raises what ``dependencies`` does."""
     found: Dict[c.StateRef, None] = {}
+    ref = _known(ref)
     waiting = [ref]
     while waiting:
         ahead: List[c.StateRef] = []
@@ -76,7 +93,7 @@ def _touches(changed: c.StateRef, state: c.StateRef) -> bool:
     """Whether a change of one can be a change of the other. Only who has the steps knows their order, so a change of a
     dataset is taken for one of all its states that follow it."""
     if "pinned" in (changed.mode, state.mode):
-        return changed == state
+        return same_state(changed, state)
     return changed.dataset_id == state.dataset_id
 
 
@@ -86,7 +103,7 @@ def is_affected(ref: c.StateRef, changed: c.StateRef, dependencies: Dependencies
         return True
     try:
         return any(_touches(changed, state) for state in dependency_closure(ref, dependencies))
-    except c.ValidationError:
+    except Exception:  # whatever went wrong there, nobody knows
         return True
 
 
