@@ -2641,6 +2641,16 @@
     "type": "tuple",
     "value": "('in_memory', 'streaming', 'identity')"
    },
+   "CHANGES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('same', 'changed', 'not_comparable')"
+   },
+   "COLUMN_CHANGES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('clean', 'resolved', 'introduced', 'persistent', 'not_comparable')"
+   },
    "COVERAGE": {
     "kind": "constant",
     "type": "tuple",
@@ -2724,6 +2734,11 @@
      }
     }
    },
+   "DETAIL_KINDS": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('matching.missing', 'matching.extra', 'content.differences')"
+   },
    "DETAIL_STATES": {
     "kind": "constant",
     "type": "tuple",
@@ -2759,6 +2774,58 @@
       "signature": "(self)"
      },
      "schema": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
+   "DetailChange": {
+    "bases": [
+     "databroom.validation.contracts._Contract"
+    ],
+    "kind": "class",
+    "members": {
+     "HEADER": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, kind, resolved=None, introduced=None, persistent=None, changed=None, not_comparable=None, reason=None, *, extra=<factory>)"
+     },
+     "changed": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "from_dict": {
+      "kind": "classmethod",
+      "signature": "(cls, document)"
+     },
+     "introduced": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "meaning": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "not_comparable": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "persistent": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "reason": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "resolved": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "to_dict": {
       "kind": "method",
       "signature": "(self)"
      }
@@ -2893,6 +2960,82 @@
     "kind": "constant",
     "type": "tuple",
     "value": "('fresh', 'stale', 'unavailable')"
+   },
+   "Freshness": {
+    "bases": [
+     "databroom.validation.contracts._Contract"
+    ],
+    "kind": "class",
+    "members": {
+     "HEADER": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, status, reasons=(), *, extra=<factory>)"
+     },
+     "from_dict": {
+      "kind": "classmethod",
+      "signature": "(cls, document)"
+     },
+     "meaning": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "reasons": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
+   "HistoryComparison": {
+    "bases": [
+     "databroom.validation.contracts._Contract"
+    ],
+    "kind": "class",
+    "members": {
+     "HEADER": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, old_run, new_run, comparable, reasons=(), layers=<factory>, metrics=(), columns=<factory>, details=(), diagnostics=(), *, extra=<factory>)"
+     },
+     "details": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "diagnostics": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "from_dict": {
+      "kind": "classmethod",
+      "signature": "(cls, document)"
+     },
+     "meaning": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "metrics": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "reasons": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
    },
    "KeyCandidate": {
     "bases": [
@@ -3252,6 +3395,62 @@
      }
     }
    },
+   "MetricChange": {
+    "bases": [
+     "databroom.validation.contracts._Contract"
+    ],
+    "kind": "class",
+    "members": {
+     "HEADER": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, id, scope, status='same', old=None, new=None, delta=None, unit=None, old_denominator=None, new_denominator=None, *, extra=<factory>)"
+     },
+     "delta": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "from_dict": {
+      "kind": "classmethod",
+      "signature": "(cls, document)"
+     },
+     "meaning": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "new": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "new_denominator": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "old": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "old_denominator": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "status": {
+      "kind": "attribute",
+      "value": "'same'"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "unit": {
+      "kind": "attribute",
+      "value": "None"
+     }
+    }
+   },
    "NULL_POLICIES": {
     "kind": "constant",
     "type": "tuple",
@@ -3304,6 +3503,20 @@
     "kind": "constant",
     "type": "tuple",
     "value": "('quick', 'full')"
+   },
+   "ResolvedState": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, ref, revision, source_identity, dataset, coverage='full')"
+     },
+     "coverage": {
+      "kind": "attribute",
+      "value": "'full'"
+     }
+    }
    },
    "ResourceBudget": {
     "bases": [],
@@ -3512,6 +3725,40 @@
      }
     }
    },
+   "SessionManager": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "add": {
+      "kind": "method",
+      "signature": "(self, session_id, result)"
+     },
+     "forget": {
+      "kind": "method",
+      "signature": "(self, session_id, run_id=None)"
+     },
+     "freshness": {
+      "kind": "method",
+      "signature": "(self, session, result, resolver, *, project=None)"
+     },
+     "history": {
+      "kind": "method",
+      "signature": "(self, session_id, binding_id=None)"
+     },
+     "invalidate": {
+      "kind": "method",
+      "signature": "(self, session, changed, dependencies)"
+     },
+     "run_binding": {
+      "kind": "method",
+      "signature": "(self, session, binding_id, resolver, context=None, *, mode='full', layers=('structure', 'types', 'profile', 'matching', 'content'), sample=None, project=None, reuse=True)"
+     }
+    }
+   },
    "SessionSettings": {
     "bases": [
      "databroom.validation.contracts._Contract"
@@ -3585,6 +3832,31 @@
      "to_dict": {
       "kind": "method",
       "signature": "(self)"
+     }
+    }
+   },
+   "StateResolver": {
+    "bases": [
+     "typing.Protocol",
+     "typing.Generic"
+    ],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, *args, **kwargs)"
+     },
+     "resolve": {
+      "kind": "method",
+      "signature": "(self, ref)"
+     },
+     "revision": {
+      "kind": "method",
+      "signature": "(self, ref)"
+     },
+     "state_dependencies": {
+      "kind": "method",
+      "signature": "(self, ref)"
      }
     }
    },
@@ -3931,13 +4203,25 @@
     "kind": "function",
     "signature": "(reference, working, keys, *, context=None)"
    },
+   "binding_spec": {
+    "kind": "function",
+    "signature": "(session, binding_id, *, project=None, mode='full', layers=('structure', 'types', 'profile', 'matching', 'content'), sample=None)"
+   },
    "budget_from_limits": {
     "kind": "function",
     "signature": "(limits)"
    },
+   "cache_key": {
+    "kind": "function",
+    "signature": "(spec, revisions, options=None)"
+   },
    "canonical_digest": {
     "kind": "function",
     "signature": "(document)"
+   },
+   "compare_history": {
+    "kind": "function",
+    "signature": "(old, new, *, store=None, budget=None, cancel=None)"
    },
    "dump_result": {
     "kind": "function",
@@ -4001,7 +4285,7 @@
    },
    "validate": {
     "kind": "function",
-    "signature": "(reference, working, spec, *, context=None, revisions=None)"
+    "signature": "(reference, working, spec, *, context=None, revisions=None, data_coverage='full')"
    }
   },
   "databroom.workflow": {

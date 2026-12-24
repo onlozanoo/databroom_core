@@ -515,7 +515,7 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 
 Compare a dataset with a reference, layer by layer: structure, types, profile, records and values.
 
-- `validate(reference, working, spec, *, context=None, revisions=None)`: Compare ``working`` with ``reference`` as ``spec`` says, and tell what was found, layer by layer.
+- `validate(reference, working, spec, *, context=None, revisions=None, data_coverage='full')`: Compare ``working`` with ``reference`` as ``spec`` says, and tell what was found, layer by layer.
 - `plan_validation(reference, working, spec, *, context=None)`: What :func:`validate` would do with these datasets now. It looks at the schema, at the number of rows and, for a full run, at the first rows, to tell how much memory putting them together takes. A mapping with columns that are not there is refused (``invalid_mapping``), because every layer depends on it; a problem with the key is only told.
 - class `ExecutionPlan(mode, steps, engine=<factory>, budget=<factory>, estimate=<factory>, diagnostics=(), *, extra=<factory>)`: What a run would do. ``engine`` says which one was asked for, at which level, and which ones are used; ``budget`` the memory and the disk that the run plans with, and where the first comes from; ``estimate`` how much there is to do. It is about the data and the memory of when it was made: a run makes its own.
   - `ExecutionPlan.to_dict()`: The JSON document, with every key.
@@ -527,6 +527,40 @@ Compare a dataset with a reference, layer by layer: structure, types, profile, r
   - `LayerPlan.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
 - `ACTIONS` = `('run', 'exclude', 'postpone')`
 - `budget_from_limits(limits)`: The budget of a run from the limits of the workflows (:class:`databroom.workflow.RunLimits`, or a dictionary with ``memory_mb`` and ``disk_mb``), so that both share them. There ``0`` is to keep nothing: a run takes then the least memory it can work with, and writes nothing.
+- class `SessionManager()`: The results of some sessions, and how to get more. Several threads can use it at once.
+  - `SessionManager.run_binding(session, binding_id, resolver, context=None, *, mode='full', layers=('structure', 'types', 'profile', 'matching', 'content'), sample=None, project=None, reuse=True)`: Compare the states of a binding as they are now, and keep the result in the :meth:`history`.
+  - `SessionManager.add(session_id, result)`: Put a result that was saved in the history of a session, where it goes by its date. The same one twice is there once.
+  - `SessionManager.history(session_id, binding_id=None)`: The results of a session, or of one of its bindings, in the order in which their runs began.
+  - `SessionManager.forget(session_id, run_id=None)`: Take the results of a session out, or only that of a run. Their details are of the store.
+  - `SessionManager.invalidate(session, changed, dependencies)`: The ids of the bindings that a change of a state may make old: those that compare it, and those whose states are made from it. ``dependencies`` is the ``state_dependencies`` of a resolver, or a dictionary. A pinned state does not follow its dataset. It looks at no data and deletes nothing: :meth:`freshness` tells for certain.
+  - `SessionManager.freshness(session, result, resolver, *, project=None)`: Whether a result is about the states and the configuration of now. It loads no data and changes nothing.
+- class `StateResolver(*args, **kwargs)`: What a program that has the datasets offers, so that its states can be compared. A state that is not there raises ``missing_state``: it is never another one instead.
+  - `StateResolver.resolve(ref)`: The data of a state, with its revision. It does not change while it is compared.
+  - `StateResolver.revision(ref)`: The revision that :meth:`resolve` would give, without loading the data. Two different contents never have the same one, nor do all the rows and some of them. ``None``: nobody can tell.
+  - `StateResolver.state_dependencies(ref)`: The other states that this one is made from, those of its own steps included. A pinned state has none: what it was made from can change and it does not.
+- class `ResolvedState(ref, revision, source_identity, dataset, coverage='full')`: The data behind a :class:`StateRef`. ``coverage`` is ``sampled`` when the dataset works on some rows of its source: then no result about it is full.
+- `binding_spec(session, binding_id, *, project=None, mode='full', layers=('structure', 'types', 'profile', 'matching', 'content'), sample=None)`: What a run of a binding is asked for, as the session is now. ``project`` has the tolerances of the project. Being the primary one changes no result, so it is left out.
+- `cache_key(spec, revisions, options=None)`: What tells whether a result can be used again: the same question about the same data. ``options`` is whatever else can change the answer (the engine, the versions of the packages). ``None`` when the revision of a side is not known: then no result is ever used again.
+- class `Freshness(status, reasons=(), *, extra=<factory>)`: Whether a result is about the data and the configuration of now. ``unavailable``: nobody can tell, because a state is not there or has no revision. The result itself never changes. The ``reasons`` have a code: ``binding_removed``, ``configuration_changed``, ``state_changed``, ``missing_state`` or ``unverifiable``.
+  - `Freshness.to_dict()`: The JSON document, with every key.
+  - `Freshness.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `Freshness.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- `compare_history(old, new, *, store=None, budget=None, cancel=None)`: What changed between two results with the same reference and the same way of comparing: before and after a correction, or after two steps of a dataset.
+- class `HistoryComparison(old_run, new_run, comparable, reasons=(), layers=<factory>, metrics=(), columns=<factory>, details=(), diagnostics=(), *, extra=<factory>)`: What changed from a result to another one. When it is not ``comparable`` the ``reasons`` say why, and there is nothing else. ``layers`` says how much of each can be compared: ``full``, ``partial`` (only the columns that both looked at whole) or ``not_comparable``. ``columns`` has the state of each one (:data:`COLUMN_CHANGES`).
+  - `HistoryComparison.to_dict()`: The JSON document, with every key.
+  - `HistoryComparison.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `HistoryComparison.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `MetricChange(id, scope, status='same', old=None, new=None, delta=None, unit=None, old_denominator=None, new_denominator=None, *, extra=<factory>)`: A metric in both results. ``delta`` is the new one less the old one, for numbers. The denominators tell whether both were measured on as many things.
+  - `MetricChange.to_dict()`: The JSON document, with every key.
+  - `MetricChange.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `MetricChange.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `DetailChange(kind, resolved=None, introduced=None, persistent=None, changed=None, not_comparable=None, reason=None, *, extra=<factory>)`: The rows of a detail that are no longer there (``resolved``), that are new (``introduced``) and that stay (``persistent``; ``changed`` are those of them whose value is another one). ``not_comparable`` are those that one of the runs did not compare, because their row had no pair or their column could not be compared: nobody mended them. They are ``None`` when they cannot be told, and ``reason`` says why.
+  - `DetailChange.to_dict()`: The JSON document, with every key.
+  - `DetailChange.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `DetailChange.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- `CHANGES` = `('same', 'changed', 'not_comparable')`
+- `COLUMN_CHANGES` = `('clean', 'resolved', 'introduced', 'persistent', 'not_comparable')`
+- `DETAIL_KINDS` = `('matching.missing', 'matching.extra', 'content.differences')`
 - `open_dataset(source, *, read_options=None, engine='auto', context=None)`: A dataset to read, from a table of pandas or polars, a ``Broom`` or the path of a file.
 - `CAPABILITIES` = `('in_memory', 'streaming', 'identity')`
 - `LOGICAL_TYPES` = `('integer', 'float', 'decimal', 'boolean', 'text', 'binary', 'category', 'date', 'datetime', 'time', 'duration', 'null', 'nested', 'mixed', 'other')`

@@ -15,7 +15,8 @@ on purpose. Each layer on its own (`match_records`, `compare_content`...) and th
 | V04 | Comparing values, tolerances by level, acceptance rules | done |
 | V05 | Details on disk read by pages; comparing by parts what does not fit in memory | done |
 | V06 | Running the layers together: plans, quick and full runs, budget, cancelling, samples | done |
-| V07 onwards | Sessions, interface, export, code | not started |
+| V07 | Sessions with several comparisons: states, what a change makes old, results used again, history | done |
+| V08 onwards | Interface, export, code | not started |
 
 ## Documents
 
@@ -157,6 +158,69 @@ Windows, Python 3.11, 12 threads; RAM of the process over what it had before):
 | Sample of 10,000 rows | 5.5 s (the matching is of every row) | 0.8 GB |
 - `ArtifactStore.evict()` leaves alone the details of the runs that are working with that store. The Parquet copy of a CSV
   that `open_dataset` wrote before the run is only safe once it starts, and another program does not know of it.
+
+### Sessions
+
+A session has several bindings: each one compares a working state with a reference, and they can share either. `SessionManager`
+runs them, keeps their results in memory and tells which ones are old. It writes nothing: who uses it saves the results
+(`dump_result`) and gives them back with `add`.
+
+```python
+manager = v.SessionManager()
+result = manager.run_binding(session, "lgd", resolver, context)   # or a result that is about the same
+manager.freshness(session, result, resolver).status               # fresh, stale or unavailable
+manager.invalidate(session, v.StateRef("recoveries"), resolver.state_dependencies)  # {"recoveries", "lgd"}
+v.compare_history(before, after, store=store)
+```
+
+The `resolver` is of the program that has the datasets (`StateResolver`):
+
+| Method | Gives |
+|---|---|
+| `resolve(ref)` | `ResolvedState`: the data, its revision, and `coverage` `sampled` when it is only some rows of its source |
+| `revision(ref)` | The same revision without loading the data; `None` when nobody can tell |
+| `state_dependencies(ref)` | The states that this one is made from, those of its own steps included |
+
+- **A state is found by the id of its step**, wherever the step is. A `pinned` one is that revision or `missing_state`: never the
+  current one instead, also when the resolver gives another by mistake.
+- **A revision is of the content.** Two contents never share one, nor do all the rows and a sample of them: it is what lets a
+  result be used again. Without a revision a result is never used again, and its freshness is `unavailable`.
+- **Dependencies** are those that the steps and the workflows know; the module keeps no graph. A live one makes old whatever is
+  made from it; a pinned one stops there, until the step uses another revision. `invalidate` looks at no data, so it can name
+  more bindings than those that changed (any state of a dataset that changed, or one whose dependencies are unknown), never fewer.
+  `freshness` compares revisions and tells for certain; `state_changed` says in which `dependencies` the change began.
+- **A result never changes.** Being old is not written in it: it is worked out when asked, from its revisions and its
+  specification. The tolerances of the project count (`project=`); the name of the session, its `presentation` and which binding
+  is `primary` do not.
+- **A result is used again** (`reuse`) when the specification, both revisions, the engine and the versions of the packages
+  are the same, it looked at all it was asked for, and its details are still in the store of the context. That needs only
+  revisions, and loads no data. A sample is never used for a full run, nor the other way round. One that is `partial`, or an
+  `error`, is worked out again.
+- **The history** is in the order in which the runs began: one with older data that ends later is not the last one. A cancelled
+  run is given and not kept. `run_id` cannot be repeated, not even by a run
+  that has not ended. Quick runs are kept too: `forget` takes out what is not wanted.
+- **Data with some rows of its source** (`data_coverage` `sampled`): nothing is certified nor rejected, in any layer, and no
+  rule is decided, because a step can make rows, columns and types out of the rows it has. The metrics are there.
+- `provenance` has also the `session_id`, the `dependencies` with their revisions, `details` (whether it had a store) and the
+  `cache_key`. `started_at` is from before looking at the data.
+
+`compare_history(old, new)` says what changed between two results: before and after a correction, or after two steps. They have to
+be of the same revision of the reference and compared in the same way (mapping, matching, tolerances, rules and sample); otherwise
+`comparable` is false and `reasons` says why.
+
+- **Metrics** come with both values, the `delta` and both denominators. Of a layer that was not looked at whole, only the columns
+  that both runs looked at whole; a sampled layer is `not_comparable`, because each sample is of other rows, and so is every layer of data with some
+  rows of its source.
+- **Columns** are `clean`, `resolved`, `introduced`, `persistent` or `not_comparable`. One without rejected values is only `resolved`
+  when every row of the reference was compared, or when the details show that none of its differences was in a row that has no
+  pair any more: losing a row is not mending it. With `multiset` and `group` a wrong value is a row that is alone, so columns are
+  `not_comparable` unless no row is.
+- **Details** are only counted when a `store` is given: rows `resolved`, `introduced`, `persistent` (and `changed`), and those that
+  one of the runs did not compare. Rows are told apart by their number in the reference, and the extra ones by their key; without a
+  key there is `no_stable_identity`. An extra row that is gone may still be there without its key, so as many as
+  rows without a key has the other run are not told as mended. Details that were deleted are `details_unavailable`, and those that do not fit in the budget
+  `resource_exhausted`. They are held in memory and do not wait for the
+  turn of the full runs. Measured once, with 1 million differences in each run and 3 million rows on each side: 0.65 s and 200 MB.
 
 ### Engines
 
