@@ -9,6 +9,9 @@ The rest of the node stays as it was, to go back to it, and to tell whether it w
 its *fingerprint*, made of what it does and of the content of everything it is made from. The names, the notes, the
 engines and what is done when something fails are not part of it. Nothing deletes the file to make room: it is not the
 cache.
+
+:func:`publish_table` keeps a table in the same way for something outside the workflow, which can tell with the same
+fingerprint when it is old.
 """
 
 import copy
@@ -103,7 +106,7 @@ class _Fingerprints:
                 pass
         return self.found[node_id]
 
-    def _given(self, node_id: str) -> Optional[str]:
+    def given(self, node_id: str) -> Optional[str]:
         """What the node gives to the ones after it."""
         node = self.nodes.get(node_id)
         if node is None:
@@ -114,11 +117,13 @@ class _Fingerprints:
         config = node["config"]
         if node["kind"] == "source":
             return self._read(self.sources.get(node["id"]))
-        inputs = [[port, self._given(edge["from"]["node"])]
+        inputs = [[port, self.given(edge["from"]["node"])]
                   for port, edges in sorted(input_edges(self.workflow, node["id"]).items()) if port != FALLBACK
                   for edge in edges]
         if not inputs or any(given is None for _, given in inputs):
             return None
+        if node["kind"] == "output":  # the table it gets
+            return inputs[0][1]
         if node["kind"] == "subpipeline":
             document = pipeline_io.migrate(config["pipeline"])
             does: Dict[str, Any] = {"steps": _does(document["steps"]), "datasets": {
@@ -171,15 +176,17 @@ def _now(workflow: WorkflowDefinition, node_ids: Sequence[str], inputs: Optional
 
 
 def node_fingerprint(workflow: WorkflowDefinition, node_id: str, *, inputs: Optional[Mapping[str, Any]] = None,
-                     base_dir: Any = None) -> Optional[str]:
+                     base_dir: Any = None, live: bool = True) -> Optional[str]:
     """
     The fingerprint of what a node would give now if it were live, or ``None`` when it cannot be told: what goes in
-    ``origin.fingerprint`` of a snapshot made from a table that is known to be that one. The arguments are those of
-    :func:`snapshot_states`.
+    ``origin.fingerprint`` of a snapshot made from a table that is known to be that one. With ``live=False``, of what
+    it gives as it is, which for a frozen node is its snapshot: what :func:`publish_table` notes. The other arguments
+    are those of :func:`snapshot_states`.
     """
     if not any(node["id"] == node_id for node in workflow.nodes):
         raise WorkflowError("unknown_node", f"There is no node '{node_id}'", node_id)
-    return _now(workflow, [node_id], inputs, None if base_dir is None else Path(base_dir)).of(node_id)
+    now = _now(workflow, [node_id], inputs, None if base_dir is None else Path(base_dir))
+    return now.of(node_id) if live else now.given(node_id)
 
 
 def snapshot_states(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, Any]] = None,
@@ -203,6 +210,34 @@ def snapshot_states(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[st
         path = Path(snapshot["path"]) if base is None else base / snapshot["path"]
         states[node["id"]] = SnapshotState(None if would is None else would != taken, not path.is_file())
     return states
+
+
+def _kept(result: Any, node_id: str, folder: Any, base_dir: Any, fingerprint: Optional[str],
+          table: Any) -> Dict[str, Any]:
+    """Write a table of a run as a file of ``folder`` named by its content, and say what it is."""
+    try:
+        directory = Path(folder)
+        directory.mkdir(parents=True, exist_ok=True)
+        written = directory / f".{uuid.uuid4().hex}{SUFFIX}"
+        info = write_snapshot(table, str(written))
+        path = directory / f"{info.sha256}{SUFFIX}"
+        try:
+            os.replace(written, path)
+        finally:
+            written.unlink(missing_ok=True)
+    except (OSError, SnapshotError) as exc:
+        raise WorkflowError("snapshot_failed", f"Node '{node_id}': its table could not be written: {exc}",
+                            node_id) from exc
+    return {"path": str(path.resolve()) if base_dir is None else Path(os.path.relpath(path, base_dir)).as_posix(),
+            "file_type": FILE_TYPE, "sha256": info.sha256, "rows": info.rows, "columns": info.columns,
+            "engine": info.engine, "taken_at": utc(time.time()),
+            "origin": {"fingerprint": fingerprint, "run_id": result.run_id}}
+
+
+def _read_otherwise(result: Any, origin: str) -> bool:
+    """Whether the files of a source are not the ones the run read."""
+    sources = result._ran[1]
+    return origin in sources and sources[origin].described()["files"] != result.sources[origin]["files"]
 
 
 def take_snapshot(result: Any, node_id: str, folder: Any, *, base_dir: Any = None) -> Dict[str, Any]:
@@ -232,28 +267,36 @@ def take_snapshot(result: Any, node_id: str, folder: Any, *, base_dir: Any = Non
         raise WorkflowError("invalid_request", f"Node '{node_id}' gave its snapshot in this run: run it live to take "
                                                "another", node_id)
     table = result.data(node_id)
-    made_from = _before(workflow, node_id)
-    for origin in made_from:
+    for origin in _before(workflow, node_id):
         if result.nodes[origin].fallback is not None:
             raise WorkflowError("fallback_used", f"Node '{origin}' failed and something else was used in its place: it "
                                                  "is not what the workflow says", origin)
-        if origin in sources and sources[origin].described()["files"] != result.sources[origin]["files"]:
+        if _read_otherwise(result, origin):
             raise WorkflowError("changed", f"The data of '{origin}' changed after the run: run it again", origin)
-    fingerprint = _Fingerprints(workflow, sources).of(node_id)
-    try:
-        directory = Path(folder)
-        directory.mkdir(parents=True, exist_ok=True)
-        written = directory / f".{uuid.uuid4().hex}{SUFFIX}"
-        info = write_snapshot(table, str(written))
-        path = directory / f"{info.sha256}{SUFFIX}"
-        try:
-            os.replace(written, path)
-        finally:
-            written.unlink(missing_ok=True)
-    except (OSError, SnapshotError) as exc:
-        raise WorkflowError("snapshot_failed", f"Node '{node_id}': its snapshot could not be written: {exc}",
-                            node_id) from exc
-    return {"path": str(path.resolve()) if base_dir is None else Path(os.path.relpath(path, base_dir)).as_posix(),
-            "file_type": FILE_TYPE, "sha256": info.sha256, "rows": info.rows, "columns": info.columns,
-            "engine": info.engine, "taken_at": utc(time.time()),
-            "origin": {"fingerprint": fingerprint, "run_id": result.run_id}}
+    return _kept(result, node_id, folder, base_dir, _Fingerprints(workflow, sources).of(node_id), table)
+
+
+def publish_table(result: Any, node_id: str, folder: Any, *, allow_partial: bool = False) -> Dict[str, Any]:
+    """
+    Keep the table a node or an output gave in a successful full run as a Parquet file of ``folder``, named by its
+    content, to use it as data outside the workflow. Returns what :func:`take_snapshot` does, with the whole ``path``.
+    ``origin.fingerprint`` is the one :func:`node_fingerprint` gives with ``live=False`` while the node would give that
+    same table; it is ``None`` when that will not be possible to tell, because something else was used in the place of
+    a node that failed, or a file it comes from changed after the run.
+
+    Args:
+        allow_partial: also from a ``"partial"`` run, where something the node does not depend on failed.
+
+    Raises:
+        WorkflowError: ``not_publishable`` (a preview, or a run that did not succeed or did only in part), ``no_data``
+            or ``not_kept`` (see :meth:`RunResult.data`), or ``snapshot_failed`` (the table cannot be written).
+    """
+    if result.mode != "full" or result.status != "success" and not (allow_partial and result.status == "partial"):
+        raise WorkflowError("not_publishable", "Only the results of a successful full run are published", node_id)
+    table = result.data(node_id)
+    workflow, sources = result._ran
+    made_from = [node_id] if node_id in frozen_nodes(workflow) else _before(workflow, node_id)
+    exact = not any(result.nodes[origin].fallback is not None or _read_otherwise(result, origin)
+                    for origin in made_from)
+    return _kept(result, node_id, folder, None, _Fingerprints(workflow, sources).given(node_id) if exact else None,
+                 table)
