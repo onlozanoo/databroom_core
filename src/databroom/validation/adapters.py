@@ -180,9 +180,14 @@ class ParquetDataset(_Dataset):
 
     def __init__(self, file: _File, origin: Optional[_File] = None):
         self._file, self._origin = file, origin or file
-        with pq.ParquetFile(str(file.path)) as parquet:
+        with _parquet(file.path) as parquet:
             fields = list(parquet.schema_arrow)
             self._rows = int(parquet.metadata.num_rows)
+            # a CSV that is loaded has the whole numbers of a column with missing values as floats, as pandas does
+            self._floats = frozenset(place for place, field in enumerate(fields) if origin is not None
+                                     and pa.types.is_integer(field.type) and _lacks_some(parquet, place))
+        fields = [field.with_type(pa.float64()) if place in self._floats else field
+                  for place, field in enumerate(fields)]
         names = column_names([field.name for field in fields])
         self._names = [field.name for field in fields]
         self._repeated = len(set(self._names)) < len(self._names)
@@ -201,7 +206,7 @@ class ParquetDataset(_Dataset):
         self._file.check()
         names = [self._names[place] for place in places]
         ids = [self._columns[place].id for place in places]
-        with pq.ParquetFile(str(self._file.path), pre_buffer=False) as parquet:  # else it keeps every block
+        with _parquet(self._file.path) as parquet:
             # Arrow cannot join the categories that lists of several groups of rows hold
             nested = any(self._columns[place].logical_dtype == "nested" for place in places)
             groups = [[at] for at in range(parquet.num_row_groups)] if nested else [None]
@@ -212,11 +217,33 @@ class ParquetDataset(_Dataset):
                                                       columns=None if self._repeated else names):
                         at = places if self._repeated else [batch.schema.get_field_index(name) for name in names]
                         arrays = [semantics.as_polars(batch.column(place)) for place in at]
+                        arrays = [array.cast(pa.float64(), safe=False) if place in self._floats else array
+                                  for place, array in zip(places, arrays)]
                         yield pa.RecordBatch.from_arrays(arrays, names=ids)
-            except semantics.ENGINE_FAILURES as exc:
+            except (OSError, *semantics.ENGINE_FAILURES) as exc:
                 raise ValidationError("unsupported_capability", f"The file '{self._file.path.name}' has columns that "
                                                                 f"cannot be read: {exc}") from exc
         self._file.check()
+
+
+def _parquet(path: Path) -> pq.ParquetFile:
+    try:
+        return pq.ParquetFile(str(path), pre_buffer=False)  # else it keeps every block
+    except (FileNotFoundError, PermissionError) as exc:  # it went since somebody looked
+        raise ValidationError("missing_state", f"The file '{path.name}' cannot be opened: {exc}") from exc
+
+
+def _lacks_some(parquet: pq.ParquetFile, place: int) -> bool:
+    """Whether a column of a flat file has missing values."""
+    for group in range(parquet.num_row_groups):
+        known = parquet.metadata.row_group(group).column(place).statistics
+        if known is None or not known.has_null_count:
+            missing = parquet.read_row_group(group, columns=[parquet.schema_arrow.names[place]]).column(0).null_count
+        else:
+            missing = known.null_count
+        if missing:
+            return True
+    return False
 
 
 @contextmanager

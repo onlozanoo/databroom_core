@@ -13,6 +13,7 @@ Details hold values of the data that was compared, as Parquet; there is no pickl
 
 import datetime as dt
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -20,6 +21,7 @@ import threading
 import time
 import uuid
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
@@ -37,10 +39,13 @@ ROW_GROUP_ROWS = 65_536
 #: What is always left free on the disk: a full one stops other programs too.
 MIN_FREE_BYTES = 256 * 1024 ** 2
 BUFFER_BYTES = 256 * 1024  # what waits in memory for each working file
+#: Between the tries to move or delete a file that something else has not let go yet.
+_WAITS = (0.01, 0.05, 0.2, 0.5)
 ABANDONED_SECONDS = 24 * 3600  # working files of a program that ended
 FILTER_OPERATORS = (*c.OPERATORS, "in", "contains", "is_null", "not_null")
 
 _KIND = re.compile(r"[a-z0-9_]+(\.[a-z0-9_]+)*")
+_WORKING = re.compile(r"[0-9a-f]{32}|[a-z0-9_.]+-[0-9a-f]{12}(\.parquet)?\.part")
 _LOCATOR = re.compile(r"(cache|evidence)/([0-9a-f]{16})/([a-z0-9_.]+-[0-9a-f]{12})\.parquet")
 _ROW = "\0row"  # no column has this name
 
@@ -122,6 +127,8 @@ class ArtifactWriter:
             raise _wrong("The detail is already finished")
         found = _arrow(table)
         if self._schema is None:
+            if len(set(found.schema.names)) < len(found.schema.names):
+                raise _wrong(f"The blocks of '{self._kind}' have several columns with the same name")
             self._schema = found.schema.remove_metadata()
         elif not found.schema.equals(self._schema):
             raise _wrong(f"The blocks of '{self._kind}' have different columns")
@@ -165,8 +172,7 @@ class ArtifactWriter:
         try:
             self._close_file()
             self._charge.grow(self._path.stat().st_size - self._charge.size)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(self._path, target)
+            self._store._put(self._path, target, self._charge)
         except OSError as exc:
             raise c.DiskFull(f"The details cannot be written: {exc}") from exc
         self._done = True
@@ -180,8 +186,7 @@ class ArtifactWriter:
             self._close_file()
         except (OSError, pa.ArrowException):  # it had no room for its end either
             pass
-        _delete(self._path)
-        self._charge.drop()
+        self._store._discard(self._path, self._charge)
 
 
 class Stream:
@@ -195,6 +200,8 @@ class Stream:
         self._told = 0
         self._waiting: List[pa.Table] = []
         self._held = 0
+        self._sources: List[Any] = []  # what is reading it
+        self._deleted = False
         self.rows = 0
 
     def write(self, table: Table) -> None:
@@ -243,22 +250,43 @@ class Stream:
                 sink.close()
 
     def __iter__(self) -> Iterator[pa.RecordBatch]:
+        self._check()
         self.close()
         if self._told:
-            with pa.OSFile(str(self._path)) as source, pa.ipc.open_stream(source) as reader:
-                yield from reader
+            source = pa.OSFile(str(self._path))
+            self._sources.append(source)
+            try:
+                with source, pa.ipc.open_stream(source) as reader:
+                    while True:
+                        self._check()
+                        try:
+                            batch = reader.read_next_batch()
+                        except StopIteration:
+                            break
+                        yield batch
+            finally:
+                self._sources.remove(source)
         elif self._waiting:
             yield from _in_one(pa.concat_tables(self._waiting)).to_batches()
 
+    def _check(self) -> None:
+        if self._deleted:
+            raise c.ValidationError("missing_state", "These rows were deleted: each part is read before asking for the "
+                                                     "next one")
+
     def delete(self) -> None:
+        """Also when somebody is in the middle of reading it: an error keeps alive all that was going on."""
+        self._deleted = True
         self._waiting, self._held = [], 0
         try:
             self._close_file()
         except c.DiskFull:  # there was no room for its end either
             pass
-        _delete(self._path)
-        self._charge.release(self._told)
-        self._told = self.rows = 0
+        for source in self._sources:
+            source.close()
+        if _delete(self._path):  # else the folder is tried again
+            self._charge.release(self._told)
+            self._told = 0
 
 
 def _in_one(table: pa.Table) -> pa.Table:
@@ -274,7 +302,7 @@ class Scratch:
 
     def __init__(self, store: "ArtifactStore", disk_bytes: Optional[int], buffer_bytes: int):
         self._buffer = buffer_bytes
-        self._charge = _Charge(store, disk_bytes)
+        self._store, self._charge = store, _Charge(store, disk_bytes)
         self._folder = store._staging / uuid.uuid4().hex
         self._streams: List[Stream] = []
         self._arrays: List[np.memmap] = []
@@ -317,71 +345,125 @@ class Scratch:
         for array in self._arrays:
             array._mmap.close()  # type: ignore[attr-defined]
         self._streams, self._arrays = [], []
-        shutil.rmtree(self._folder, ignore_errors=True)
-        self._charge.drop()
+        self._store._discard(self._folder, self._charge)
 
 
 # ---------------------------------------------------------------------------
 # Asking for a page
 # ---------------------------------------------------------------------------
 
-def _temporal(kind: Any, value: Any) -> Any:
-    """A date, a moment, an hour or a duration (in seconds), from what JSON has."""
+_CLOCK = r"([0-9]{2}:[0-9]{2}(?::[0-9]{2})?)(?:\.([0-9]+))?"
+_MOMENT = re.compile(rf"([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})(?:[T ]{_CLOCK}(Z|[+-][0-9]{{2}}:?[0-9]{{2}})?)?")
+_SECONDS = re.compile(r"(-?[0-9]+(?:\.[0-9]+)?) s( since 1970-01-01)?")  # what a year of five digits is written as
+_EPOCH = dt.datetime(1970, 1, 1)
+
+
+def _seconds(clock: str, decimals: Optional[str]) -> Fraction:
+    hour = dt.time.fromisoformat(clock)
+    return hour.hour * 3600 + hour.minute * 60 + hour.second + Fraction(int(decimals or 0), 10 ** len(decimals or ""))
+
+
+def _temporal(kind: Any, value: Any) -> Fraction:
+    """A date, a moment, an hour or a duration in seconds, from what JSON has. Exact: the types of Python end at
+    microseconds."""
+    given = _SECONDS.fullmatch(value) if isinstance(value, str) else None
     if kind == pl.Duration:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
+        if given and not given[2]:
+            return Fraction(given[1])
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise ValueError("a duration is a number of seconds")
-        return dt.timedelta(seconds=value)
+        return Fraction(repr(value))
     if not isinstance(value, str):
         raise ValueError("it must be a text")
-    if kind == pl.Date:
-        return dt.date.fromisoformat(value)
     if kind == pl.Time:
-        return dt.time.fromisoformat(value)
-    found = dt.datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
-    if kind.time_zone is None:
-        if found.tzinfo is not None:
+        parts = re.fullmatch(_CLOCK, value)
+        if parts is None:
+            raise ValueError("an hour is written as 12:30:00")
+        return _seconds(parts[1], parts[2])
+    if given and given[2]:
+        return Fraction(given[1])
+    parts = _MOMENT.fullmatch(value)
+    if parts is None or (kind == pl.Date and parts[2]):
+        raise ValueError("a date is written as 2020-12-31" + ("" if kind == pl.Date else ", or 2020-12-31T12:30:00"))
+    found = Fraction((dt.datetime.fromisoformat(parts[1]) - _EPOCH).days * 86_400)
+    if parts[2]:
+        found += _seconds(parts[2], parts[3])
+    zone = parts[4]
+    if zone is not None:
+        if kind.time_zone is None:
             raise ValueError("the column has no time zone")
-        return found
-    return found.replace(tzinfo=found.tzinfo or dt.timezone.utc).astimezone(dt.timezone.utc)
+        if zone != "Z":
+            found -= (-1 if zone[0] == "-" else 1) * _seconds(f"{zone[1:3]}:{zone[-2:]}", None)
+    return found
 
 
-def _literal(kind: Any, value: Any) -> Any:
-    """``value`` as one of a column of type ``kind``, or a ``ValueError``."""
-    if kind == pl.String:
-        fine = isinstance(value, str)
-    elif kind == pl.Boolean:
-        fine = isinstance(value, bool)
-    elif kind.is_decimal():
-        fine = isinstance(value, (int, float, str)) and not isinstance(value, bool)
-        value = Decimal(str(value)) if fine else value
-        fine = fine and value.is_finite()
-    elif kind.is_numeric():
-        fine = isinstance(value, (int, float)) and not isinstance(value, bool)
-    elif kind.is_temporal():
-        return _temporal(kind, value)
-    else:
-        raise ValueError(f"a column of type {kind} cannot be filtered by its values")
-    if not fine:
-        raise ValueError(f"it is not of type {kind}")
-    return value
+def _exact_decimal(value: Any) -> Fraction:
+    found = Decimal(str(value))
+    if not found.is_finite():
+        raise ValueError("it is not a number")
+    if found and abs(found.adjusted()) > 1000:  # as far as any column goes, without writing all of its zeros
+        found = Decimal((int(found < 0), (1,), 1000 if found.adjusted() > 0 else -1000))
+    return Fraction(found)
 
 
 def _compared(name: str, kind: Any, operator: str, value: Any) -> pl.Expr:
+    """The rows whose value is so, compared exactly, or a ``ValueError`` when ``value`` is not one of this column."""
     column = pl.col(name)
-    if kind.is_integer() and isinstance(value, (int, float)):
-        least, most = (0, 2 ** _bits(kind)) if kind.is_unsigned_integer() else \
-            (-2 ** (_bits(kind) - 1), 2 ** (_bits(kind) - 1))
-        if isinstance(value, float) and value.is_integer():
-            value = int(value)
-        if value != value or not least <= value < most:  # polars would not find it, or give nothing
-            above = value >= most
-            true = {"<": above, "<=": above, ">": value < least, ">=": value < least, "!=": True}.get(operator, False)
-            return pl.lit(true) if operator == "!=" else column.is_not_null() & true
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if kind.is_decimal():
+        if not number and not isinstance(value, str):
+            raise ValueError(f"it is not of type {kind}")
+        shared = pl.Decimal(38, kind.scale)
+
+        def literal(whole: int) -> pl.Expr:
+            digits = tuple(map(int, str(abs(whole))))
+            return pl.lit(pl.Series([Decimal((int(whole < 0), digits, -kind.scale))], dtype=shared))
+        return _compared_whole(column.cast(shared), 1 - 10 ** 38, 10 ** 38 - 1, operator,
+                               _exact_decimal(value) * 10 ** kind.scale, literal)
+    if kind.is_temporal():
+        seconds = _temporal(kind, value)
+        per = Fraction(1, 86_400) if kind == pl.Date else 10 ** 9 if kind == pl.Time else \
+            {"ms": 10 ** 3, "us": 10 ** 6, "ns": 10 ** 9}[kind.time_unit]
+        return _compared_whole(column.to_physical().cast(pl.Int64), -2 ** 63, 2 ** 63 - 1, operator, seconds * per,
+                               lambda whole: pl.lit(whole, dtype=pl.Int64))
+    if kind.is_numeric():
+        if not number:
+            raise ValueError(f"it is not of type {kind}")
+        if kind.is_integer() and value == value:
+            least, most = (0, 2 ** _bits(kind) - 1) if kind.is_unsigned_integer() else \
+                (-2 ** (_bits(kind) - 1), 2 ** (_bits(kind) - 1) - 1)
+            exact = Fraction(value) if math.isfinite(value) else Fraction(2 ** 200 if value > 0 else -2 ** 200)
+            return _compared_whole(column, least, most, operator, exact, lambda whole: pl.lit(whole, dtype=kind))
+        value = float(value) if abs(value) < 2 ** 1023 else math.copysign(math.inf, value)
+        if kind == pl.Float32 and math.isfinite(value) and abs(value) > _LARGEST_FLOAT32:
+            column = column.cast(pl.Float64)  # it would be rounded to infinity
+    elif not (kind == pl.String and isinstance(value, str)) and not (kind == pl.Boolean and isinstance(value, bool)):
+        if kind in (pl.String, pl.Boolean):
+            raise ValueError(f"it is not of type {kind}")
+        raise ValueError(f"a column of type {kind} cannot be filtered by its values")
+    return _operation(column, operator, pl.lit(value))
+
+
+_LARGEST_FLOAT32 = float(np.finfo(np.float32).max)
+
+
+def _operation(column: pl.Expr, operator: str, value: pl.Expr) -> pl.Expr:
     if operator == "!=":  # a missing value is not equal to any
-        return column.ne_missing(pl.lit(value))
+        return column.ne_missing(value)
     compare: Dict[str, Callable[[Any], pl.Expr]] = {
         "<": column.__lt__, "<=": column.__le__, ">": column.__gt__, ">=": column.__ge__, "==": column.__eq__}
-    return compare[operator](pl.lit(value))
+    return compare[operator](value)
+
+
+def _compared_whole(column: pl.Expr, least: int, most: int, operator: str, value: Fraction,
+                    literal: Callable[[int], pl.Expr]) -> pl.Expr:
+    """A column of whole numbers, from ``least`` to ``most``, with a value that may not be one of them."""
+    bound = math.ceil(value) if operator in ("<", ">=") else math.floor(value)
+    if least <= bound <= most and (operator not in ("==", "!=") or bound == value):
+        return _operation(column, operator, literal(bound))
+    if operator == "!=":
+        return pl.lit(True)
+    return column.is_not_null() & (operator in (("<", "<=") if bound > most else (">", ">=") if bound < least else ()))
 
 
 def _bits(kind: Any) -> int:
@@ -410,9 +492,8 @@ def _filter(item: Any, kinds: Mapping[str, Any], path: str) -> Tuple[str, pl.Exp
         if operator == "in":
             if isinstance(value, str) or not isinstance(value, Sequence) or len(value) > c.MAX_PAGE_ROWS:
                 raise ValueError(f"'in' needs a list of up to {c.MAX_PAGE_ROWS} values")
-            return name, pl.any_horizontal(pl.lit(False), *(_compared(name, kind, "==", _literal(kind, one))
-                                                            for one in value))
-        return name, _compared(name, kind, operator, _literal(kind, value))
+            return name, pl.any_horizontal(pl.lit(False), *(_compared(name, kind, "==", one) for one in value))
+        return name, _compared(name, kind, operator, value)
     except (ValueError, OverflowError, InvalidOperation) as exc:
         raise _wrong(f"The filter of '{name}' cannot be used: {exc}", path) from exc
 
@@ -443,10 +524,7 @@ def _cells(array: Any) -> List[Any]:
     array = semantics.canonical(array)
     if pa.types.is_nested(array.type):
         return semantics.written_nested(array).to_list()
-    values = semantics.values_of(array)
-    kind = values.dtype
-    plain = kind in (pl.String, pl.Boolean, pl.Null) or (kind.is_numeric() and not kind.is_decimal())
-    return values.to_list() if plain else semantics.written(values).to_list()
+    return semantics.readable(semantics.values_of(array))
 
 
 # ---------------------------------------------------------------------------
@@ -465,6 +543,26 @@ def _new_id(kind: str) -> str:
     if not isinstance(kind, str) or not _KIND.fullmatch(kind):
         raise _wrong("'kind' must be made of small letters, numbers, '_' and '.'", "kind")
     return f"{kind}-{uuid.uuid4().hex[:12]}"
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _gone(path: Path) -> bool:
+    """Delete a working file, or the folder of a comparison, and say whether it is not there any more."""
+    if path.is_dir():
+        for one in list(path.iterdir()):
+            _delete(one)
+        try:
+            path.rmdir()
+        except OSError:
+            return not path.exists()
+        return True
+    return _delete(path)
 
 
 def _delete(path: Path) -> bool:
@@ -489,8 +587,9 @@ class ArtifactStore:
             raise _wrong(f"'{self._root}' is not a folder")
         self._staging = self._root / "staging"
         self._limit, self._min_free = disk_bytes, min_free_bytes
-        self._lock = threading.Lock()
-        self._used = sum(path.stat().st_size for _, path in self._files())
+        self._lock = threading.RLock()  # of the counts, and of moving and deleting files
+        self._details, self._working = self._measured(), 0
+        self._left: Dict[Path, int] = {}  # working files that could not be deleted, and what they take
         self._clean()
 
     def _files(self) -> Iterator[Tuple[str, Path]]:
@@ -501,8 +600,16 @@ class ArtifactStore:
                 if _LOCATOR.fullmatch(locator):
                     yield locator, path
 
+    def _measured(self) -> int:
+        """What the details take. Another program can delete some of them meanwhile."""
+        return sum(_size(path) for _, path in self._files())
+
     def _clean(self) -> None:
         """Working files that nobody is going to delete."""
+        with self._lock:
+            for path in list(self._left):
+                if _gone(path):
+                    self._working -= self._left.pop(path)
         if not self._staging.is_dir():
             return
         for path in self._staging.iterdir():
@@ -510,23 +617,48 @@ class ArtifactStore:
                 old = time.time() - path.stat().st_mtime > ABANDONED_SECONDS
             except OSError:
                 continue
-            if old and path.is_dir() and re.fullmatch(r"[0-9a-f]{32}", path.name):
-                shutil.rmtree(path, ignore_errors=True)
-            elif old and path.suffix == ".part":
-                _delete(path)
+            if old and _WORKING.fullmatch(path.name):
+                _gone(path)
 
     @property
     def used_bytes(self) -> int:
         """What the store takes on the disk."""
-        return self._used
+        return self._details + self._working
 
     def _add(self, size: int) -> None:
         with self._lock:
-            self._used += size
+            self._working += size
+
+    def _put(self, path: Path, target: Path, charge: _Charge) -> None:
+        """Give a detail its name."""
+        with self._lock:
+            for wait in (*_WAITS, None):
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(path, target)
+                    break
+                except (FileNotFoundError, FileExistsError, PermissionError):  # another program deleted the folder
+                    if wait is None or not path.exists():
+                        raise
+                    time.sleep(wait)
+            self._details += charge.size
+            charge.drop()
+
+    def _discard(self, path: Path, charge: _Charge) -> None:
+        """Delete working files. Those that something still holds are counted, and tried again later."""
+        for wait in (0, *_WAITS):
+            time.sleep(wait)
+            if _gone(path):
+                charge.drop()
+                return
+        with self._lock:
+            self._left[path] = sum(map(_size, path.iterdir())) if path.is_dir() else _size(path)
+            self._working += self._left[path]
+            charge.drop()
 
     def _check_room(self, size: int, limit: Optional[int]) -> None:
         limits = [one for one in (self._limit, limit) if one is not None]
-        if limits and self._used + size > min(limits):
+        if limits and self.used_bytes + size > min(limits):
             raise c.DiskFull("The details and the working files do not fit in the disk that the run may use")
         folder = next(path for path in (self._root, *self._root.parents) if path.exists())
         if shutil.disk_usage(folder).free - size < self._min_free:
@@ -555,13 +687,11 @@ class ArtifactStore:
         path, target = self._staging / f"{name}.part", self._root / "cache" / _run_folder(run_id) / name
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            target.parent.mkdir(parents=True, exist_ok=True)
             write(path)
             charge.grow(path.stat().st_size)
-            os.replace(path, target)
+            self._put(path, target, charge)
         except BaseException as exc:
-            _delete(path)
-            charge.drop()
+            self._discard(path, charge)
             if isinstance(exc, OSError):
                 raise c.DiskFull(f"The file cannot be written: {exc}") from exc
             raise
@@ -608,34 +738,36 @@ class ArtifactStore:
 
     def persist(self, ref: c.ArtifactRef) -> c.ArtifactRef:
         """Keep a detail: it is not of the cache any more."""
-        path = self._path(ref)
-        if self.refresh(ref).detail_state != "persisted":
-            target = self._root / "evidence" / path.parent.name / path.name
-            try:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(path, target)
-            except OSError as exc:
-                raise c.DiskFull(f"The detail '{ref.id}' cannot be kept now: {exc}") from exc
-        return self.refresh(ref)
+        with self._lock:
+            path = self._path(ref)
+            if self.refresh(ref).detail_state != "persisted":
+                target = self._root / "evidence" / path.parent.name / path.name
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(path, target)
+                except OSError as exc:
+                    raise c.DiskFull(f"The detail '{ref.id}' cannot be kept now: {exc}") from exc
+            return self.refresh(ref)
 
     def evict(self, cache_only: bool = True, *, run_id: Optional[str] = None) -> Tuple[str, ...]:
         """Delete the details of the cache, of every run or of one, and give their ids. With ``cache_only=False``,
-        also those that were kept. One that is being read can stay."""
+        also those that were kept. One that is being read can stay. A run that has not ended needs its own: give the
+        ``run_id`` of another, or wait for it."""
         c._flag(cache_only, "cache_only")
         run = None if run_id is None else _run_folder(run_id)
         gone: List[str] = []
-        for locator, path in list(self._files()):
-            area, folder, name = locator.split("/")
-            if (area == "evidence" and cache_only) or run not in (None, folder):
-                continue
-            size = path.stat().st_size
-            if _delete(path):
-                self._add(-size)
-                gone.append(name[:-len(".parquet")])
-                try:
-                    path.parent.rmdir()  # only when it is empty
-                except OSError:
-                    pass
+        with self._lock:
+            for locator, path in list(self._files()):
+                area, folder, name = locator.split("/")
+                if (area == "evidence" and cache_only) or run not in (None, folder):
+                    continue
+                if path.exists() and _delete(path):
+                    gone.append(name[:-len(".parquet")])
+                    try:
+                        path.parent.rmdir()  # only when it is empty
+                    except OSError:
+                        pass
+            self._details = self._measured()
         self._clean()
         return tuple(gone)
 
@@ -661,6 +793,8 @@ class ArtifactStore:
         try:
             with pq.ParquetFile(str(path), pre_buffer=False) as file:
                 return _page(file, _list(filters, "filters"), order, offset, limit)
+        except (FileNotFoundError, PermissionError) as exc:
+            raise c.ValidationError("missing_state", f"The detail '{ref.id}' cannot be opened: {exc}") from exc
         except (OSError, *semantics.ENGINE_FAILURES) as exc:
             raise c.ValidationError("unsupported_capability", f"The detail '{ref.id}' cannot be read: {exc}") from exc
 
@@ -678,11 +812,12 @@ def _page(file: Any, filters: Sequence[Any], order: Any, offset: int, limit: int
     for name, _ in by:
         if kinds[name] == pl.List:
             raise _wrong(f"The column '{name}' holds lists or objects: it has no order", "order")
+    total = int(file.metadata.num_rows)
+    start = min(offset, total)  # it can be any number
     if asked or by:
-        total, rows = _search(file, asked, by, offset, limit)
+        total, rows = _search(file, asked, by, start, limit)
     else:
-        total = int(file.metadata.num_rows)
-        rows = np.arange(offset, min(offset + limit, total))
+        rows = np.arange(start, min(start + limit, total))
     return c.QueryPage(tuple(_rows(file, rows)), total, offset, limit)
 
 

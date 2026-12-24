@@ -10,12 +10,14 @@ import json
 import numbers
 import re
 from dataclasses import replace
+from itertools import islice
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import pandas as pd  # type: ignore[import-untyped]
 import polars as pl
 import pyarrow as pa
+import pyarrow.compute as pc
 
 from databroom.validation.contracts import ColumnSpec, ValidationError
 
@@ -330,7 +332,8 @@ def as_polars(array: pa.Array) -> pa.Array:
 def values_of(array: pa.Array) -> pl.Series:
     """A block as polars values to calculate with: those of a category as they are, and moments in UTC."""
     if pa.types.is_dictionary(array.type):
-        array = array.dictionary_decode()
+        blocks = array.chunks if isinstance(array, pa.ChunkedArray) else [array]
+        array = pa.chunked_array([block.dictionary_decode() for block in blocks], array.type.value_type)
     array = canonical(array)
     kind = array.type
     try:
@@ -361,7 +364,8 @@ def split_time(values: pl.Series) -> List[pl.Series]:
 def time_text(parts: Sequence[pl.Series], duration: bool) -> pl.Series:
     """What :func:`split_time` gave, to be read: the same text for the same moment, in UTC."""
     seconds, rest = pl.col("0"), pl.col("1")
-    back = (seconds < 0) & (rest > 0) & duration  # -2 s and half a second more are -1.5 s
+    known = pl.lit(False) if duration else seconds.is_between(-62_135_596_800, 253_402_300_799)
+    back = (seconds < 0) & (rest > 0) & ~known  # -2 s and half a second more are -1.5 s
     whole = pl.when(back).then(seconds + 1).otherwise(seconds)
     part = pl.when(back).then(10 ** 9 - rest).otherwise(rest)
     sign = pl.when(back & (whole == 0)).then(pl.lit("-")).otherwise(pl.lit(""))
@@ -369,7 +373,6 @@ def time_text(parts: Sequence[pl.Series], duration: bool) -> pl.Series:
         pl.lit(".") + part.cast(pl.String).str.zfill(9).str.strip_chars_end("0"))
     plain = sign + whole.cast(pl.String) + decimals + pl.lit(" s")
     if not duration:  # polars stops the program with a year it cannot write
-        known = seconds.is_between(-62_135_596_800, 253_402_300_799)
         date = (pl.when(known).then(seconds).otherwise(0) * 1000).cast(pl.Datetime("ms"))
         plain = pl.when(known).then(date.dt.strftime("%Y-%m-%dT%H:%M:%S") + decimals).otherwise(
             plain + pl.lit(" since 1970-01-01"))
@@ -402,9 +405,43 @@ def written(values: pl.Series) -> pl.Series:
 
 
 def written_nested(values: pa.Array) -> pl.Series:
-    """Lists and objects as JSON; what JSON does not have is written as a text."""
+    """Lists and objects as JSON; what JSON does not have is written as :func:`written` does."""
+    blocks = values.chunks if isinstance(values, pa.ChunkedArray) else [values]
     return pl.Series([None if value is None else json.dumps(value, ensure_ascii=False, default=str)
-                      for value in entries(values).to_pylist()], dtype=pl.String)
+                      for block in blocks for value in _plain(block)], dtype=pl.String)
+
+
+def readable(values: pl.Series) -> List[Any]:
+    """Values as JSON has them: what it does not have is written as a text."""
+    kind = values.dtype
+    plain = kind in (pl.String, pl.Boolean, pl.Null) or (kind.is_numeric() and not kind.is_decimal())
+    return values.to_list() if plain else written(values).to_list()
+
+
+def _plain(array: pa.Array) -> List[Any]:
+    """The same for what lists and objects hold. Arrow would go through the types of Python, that have no nanoseconds
+    nor years of five digits."""
+    kind = array.type
+    if pa.types.is_dictionary(kind):
+        return _plain(array.dictionary_decode())
+    if pa.types.is_map(kind):
+        return _plain(entries(array))
+    there = array.is_valid().to_pylist()
+    if pa.types.is_struct(kind):
+        names = [kind.field(at).name for at in range(kind.num_fields)]
+        rows = zip(*(_plain(child) for child in array.flatten())) if names else iter([()] * len(array))
+        repeated = len(set(names)) < len(names)  # an object of JSON has each name once
+        return [None if not known else [list(pair) for pair in zip(names, row)] if repeated else dict(zip(names, row))
+                for known, row in zip(there, rows)]
+    if pa.types.is_nested(kind):
+        array = array.drop_null()
+        inside = iter(_plain(array.flatten()))
+        sizes = iter(pc.list_value_length(array).to_pylist())
+        return [list(islice(inside, next(sizes))) if known else None for known in there]
+    try:
+        return readable(values_of(array))
+    except (ValidationError, *ENGINE_FAILURES):
+        return list(array.to_pylist())
 
 
 # ---------------------------------------------------------------------------

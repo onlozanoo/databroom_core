@@ -745,7 +745,15 @@ def _by_content(table: _Table, counts: Optional[pl.DataFrame], found: _Found) ->
         shown_keys = table.shown[side].rename({name: f"{side}.{name}" for name in table.shown[side].columns})
         groups = groups.join(shown_keys, how="left", left_on=f"f{side}", right_on=f"{side}.{_ROW}")
     shown = [pl.coalesce(f"0.key.{name}", f"1.key.{name}").alias(f"key.{name}") for name in table.key_ids]
-    _put_groups(found, groups.sort("f0", "f1", nulls_last=True).with_columns(shown), table.key_ids, table.numbers)
+    groups = groups.sort("f0", "f1", nulls_last=True).with_columns(shown)
+    groups = groups.with_columns(one_zero(groups, [f"key.{name}" for name in table.key_ids]))
+    _put_groups(found, groups, table.key_ids, table.numbers)
+
+
+def one_zero(groups: pl.DataFrame, names: Sequence[str]) -> List[pl.Expr]:
+    """The keys of groups without ``-0.0``: a group can have both zeros, and it has one name."""
+    return [pl.when(pl.col(name) == 0).then(pl.lit(0.0, dtype=groups.schema[name])).otherwise(pl.col(name)).alias(name)
+            for name in names if groups.schema[name].is_float()]  # polars leaves out adding 0.0
 
 
 def _group_columns(key_ids: Sequence[str]) -> List[pl.Expr]:

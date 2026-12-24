@@ -307,11 +307,14 @@ deletes the others; `refresh(ref)` says how a reference is now.
 - When there is no room for a detail the comparison goes on: its counts are right, the reference is `omitted` and a
   `details_omitted` says why. By parts the disk is needed for the work itself, and it is refused.
 - Filters are `{"column", "operator", "value"}` and an order is `{"column", "descending"}`: data, never code. Columns and types are
-  checked (`invalid_spec`). `!=` also finds the missing values. What is equal in the order stays as it was written, so a row is
+  checked (`invalid_spec`). Values are compared exactly, and the text that a page shows for a date, an hour or a decimal finds it.
+  `!=` also finds the missing values. What is equal in the order stays as it was written, so a row is
   never in two pages.
 - An order holds in memory the rows up to the end of the page: a page far down a detail of many millions takes as much as them.
 - A reference that comes from a file is not trusted to say which file to open: only names that a store gives are.
-- Evicting only deletes files with such names. A detail that is being read stays, in Windows.
+- Evicting only deletes files with such names. A detail that is being read stays, in Windows. `evict()` does not know which runs
+  have not ended: without the `run_id` of another, it takes away what they need and they fail (`missing_state`). V06 has to see to it.
+- A working file that something else holds is counted, and deleted the next time that the store evicts or opens.
 - Details hold values of the data. They are where the store is and nowhere else.
 
 ### What does not fit in memory
@@ -329,7 +332,8 @@ diagnostics, and rows in the same order. `partition_pairs` gives the parts, for 
 - A column that fails further down is not compared at all, as in memory.
 - `suggest_keys` still needs to hold each candidate of the reference in memory.
 - Without a budget everything is done in memory, however large. V06 or the interface has to give one.
-- A Parquet file is read in place. A CSV that polars would open is, too, when `open_dataset` has a `context` with a store. Excel, JSON
+- A Parquet file is read in place. A CSV that polars would open is, too, when `open_dataset` has a `context` with a store, with the types and values that it
+  has when it is loaded: whole numbers in a column with missing values are floats. Excel, JSON
   and pickle files are loaded, and so are tables in memory: the budget does not count what was already there.
 
 The budget is a limit to plan with. It counts what the comparison holds, not what the engines take for themselves, which does not
@@ -359,7 +363,7 @@ A page of 200 of those differences, filtered by column and ordered by `delta`, t
 | Profile | `core/profiling.py::profile_data` | For the data table. It holds the whole table, turns decimals into floats and counts NaN as missing: `validation/profiling.py` does not |
 | Memory of a table | `core/memory.py::frame_buffers` | |
 | Identity | `core/snapshots.py::file_sha256`, `workflow/sources.py::source_key` | |
-| Results in memory | `workflow/cache.py::MemoryCache` | There is no shared manager of RAM and disk: Pipeline Builder D08 is adding limits; V06 has to turn them into the `ResourceBudget` of a run |
+| Results in memory | `workflow/cache.py::MemoryCache` | `workflow/limits.py` has the limits of memory and disk of a pipeline, and `workflow/disk.py` its results on disk. Validation does not share them yet: V06 has to turn those limits into the `ResourceBudget` of a run |
 | Cancel, progress | `cancel=` (a function) and `on_event=` of `workflow/executor.py` | `CancelToken` wraps the same function |
 | Compare by unique keys | operation `reconcile` (`core/ops/validation.py`) | Refuses repeated keys and rounds nothing; kept as it is |
 | Code | `generators/base.py::CodeGenerator`, `generators/emitters/` | Refuses what it cannot translate |

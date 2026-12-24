@@ -126,8 +126,7 @@ class PartitionPair:
 
 def _digest(frame: pl.DataFrame, names: Sequence[str], seed: int) -> np.ndarray:
     """A number of 64 bits for each row, the same for equal values."""
-    floats = [name for name in names if frame.schema[name].is_float()]
-    return frame.select(names).with_columns(pl.col(name) + 0.0 for name in floats).hash_rows(seed).to_numpy()
+    return frame.select(names).with_columns(m.one_zero(frame, names)).hash_rows(seed).to_numpy()
 
 
 def _spread(frame: pl.DataFrame, where: np.ndarray, streams: Sequence[Any]) -> None:
@@ -453,6 +452,8 @@ class _Matcher:
             self.group_rows = _ByPlace(self.scratch, sum(self.rows), _parts_for(size, self.context))
         place = groups["f0"].fill_null(groups["f1"] + self.rows[0])
         found = groups.with_columns(**self.columns.shown(groups, 0)).with_columns(place.alias(_PLACE))
+        found = found.with_columns(m.one_zero(found, [f"key.{pair[0].id}" for pair in self.columns.pairs[
+            :self.columns.key_count]]))
         self.no_groups = found.clear()
         self.group_rows.add(found)
 
