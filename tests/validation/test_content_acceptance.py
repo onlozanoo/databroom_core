@@ -780,6 +780,54 @@ def test_what_a_part_of_the_data_is_enough_for():
     assert accept([profile], rule("profile.categories.missing", "<=", 0)).outcomes[0].reason == "coverage"
 
 
+def test_a_rule_on_a_column_depends_on_that_column_only():
+    left = {"id": [1, 2], "x": [1, 2], "y": [1.0, 2.0]}
+    layer = compare(left, {"id": [1, 2], "x": ["1", "2"], "y": [1.0, 2.0]})
+    assert (layer.coverage, layer.covered) == ("partial", ("y",))
+    good = rule("content.rejected", "<=", 0, column="y"), rule("content.status", "==", "exact", column="y")
+    result = accept([layer], *good)
+    assert [item.status for item in result.outcomes] == ["passed", "passed"]
+    # but nobody can say that the whole is good enough
+    assert result.status == "undetermined" and result.diagnostics[0].code == "not_certified"
+    assert v.AcceptanceResult.from_dict(json.loads(json.dumps(result.to_dict()))) == result
+    assert accept([layer], *good, scope=v.Scope("layer", "content")).status == "undetermined"
+    assert accept([layer], *good, scope=v.Scope("column", column="y")).status == "passed"
+    # the column that was not compared, and the rules on the whole layer, stay as they were
+    for unsure in (rule("content.status", "==", "exact", column="x"), rule("content.rejected", "<=", 0)):
+        assert accept([layer], unsure).outcomes[0].reason == "coverage"
+    worse = compare(left, {"id": [1, 2], "x": ["1", "2"], "y": [1.0, 3.0]})
+    result = accept([worse], *good, rule("content.rate.exact", ">=", .5, column="y"))
+    assert [item.status for item in result.outcomes] == ["rejected", "rejected", "passed"]
+    assert result.status == "rejected" and result.diagnostics == ()
+
+
+def test_rows_that_nobody_paired_are_of_every_column():
+    data = {"id": ["A", "A", "B"], "x": [1, 2, 3]}
+    layer = compare(data, data)
+    assert (layer.coverage, layer.covered) == ("partial", ())
+    assert accept([layer], rule("content.rejected", "<=", 0, column="x")).outcomes[0].reason == "coverage"
+    sampled = replace(v.match_records(handle(REFERENCE), handle(REFERENCE), KEY, None), coverage="sampled")
+    assert compare(REFERENCE, REFERENCE, matching=sampled).covered == ()
+    assert compare(REFERENCE, REFERENCE).covered == ()  # with full coverage all of them are
+    with pytest.raises(v.ValidationError):
+        layer_with(coverage="full").from_dict({**layer_with().to_dict(), "covered": ["x"]})
+
+
+def test_rules_on_the_types_and_the_profile_of_a_column():
+    good, odd = {"id": [1, 2], "y": [1.0, 2.0]}, [1, "a"]
+    left, right = (handle(pd.DataFrame({**good, "x": x})) for x in ([1, 2], odd))
+    types = v.compare_types(left, right, None, STRICT)
+    profile = v.compare_profiles(v.profile_dataset(left), v.profile_dataset(right))
+    assert (types.coverage, types.covered) == (profile.coverage, profile.covered) == ("partial", ("id", "y"))
+    for layer, metric, value in ((types, "types.status", "same"), (profile, "profile.mean.delta", 0)):
+        assert accept([layer], rule(metric, "==", value, column="y")).outcomes[0].status == "passed"
+        assert accept([layer], rule(metric, "==", value, column="y")).status == "undetermined"
+    assert accept([types], rule("types.status", "==", "same", column="x")).outcomes[0].reason == "coverage"
+    # two parts of the data are not the whole
+    sampled = replace(v.profile_dataset(left), coverage="sampled")
+    assert v.compare_profiles(sampled, v.profile_dataset(right)).covered == ()
+
+
 def test_the_effective_profile_keeps_what_the_project_says():
     resolved = v.effective_profile(v.ToleranceOverride(atol=.5, null_equivalence=True), rules(rtol=.2))
     general = resolved.global_rule

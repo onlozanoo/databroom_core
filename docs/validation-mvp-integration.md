@@ -269,8 +269,12 @@ tried without comparing again.
   `critical` only puts a rule first for now: all of them count the same. Weighing them is for later.
 - A rule of scope `global` reads the metric of the whole layer (`content.rejected`); one of scope `column`, that of a reference
   column. `matching.order_equal` tells whether the rows were in the same order, for who needs it: a key does not look at it.
-- On a layer without full coverage no rule passes. One can be rejected only when more data could not mend it: a count that is
-  already over its limit. That is never so for the profile, nor for the rows that a sample does not have.
+- A rule on a column depends on that column only. When a layer is `partial` because another column could not be read or
+  compared, its `covered` says which ones were looked at whole, and their rules pass or fail as usual. The result of the whole
+  is still not certified: with every rule passed it is `undetermined` (`not_certified`), unless it was asked for that column.
+- On any other part of the data (a sample, ambiguous rows, a rule on the whole layer) no rule passes. One can be rejected only
+  when more data could not mend it: a count that is already over its limit. That is never so for the profile, nor for the rows
+  that a sample does not have.
 - A total of decimals is written as text and compared as a number: `"0.1"` and `"0.10"` are the same.
 - Without rules the comparison is the rule: structure, types, matching and content have to be `exact` or `accepted`.
 

@@ -436,6 +436,7 @@ def profile_dataset(handle: c.DatasetHandle, *, context: Optional[c.ExecutionCon
     rows = handle.row_count()
     metrics: List[c.Metric] = []
     diagnostics: List[c.Diagnostic] = []
+    covered: List[str] = []
     for at, spec in enumerate(columns):
         context.cancel_token.check()
         column = _Column(spec, limit)
@@ -451,6 +452,8 @@ def profile_dataset(handle: c.DatasetHandle, *, context: Optional[c.ExecutionCon
                 column.problem = exc.message
         if column.problem is not None:
             column.rows = rows if rows is not None else 0
+        else:  # a metric that was lost says it by itself
+            covered.append(spec.id)
         found, told = column.metrics()
         metrics += found
         diagnostics += told
@@ -460,7 +463,8 @@ def profile_dataset(handle: c.DatasetHandle, *, context: Optional[c.ExecutionCon
                          exactness="exact" if rows is not None else "not_evaluated"),
                 c.Metric("profile.columns", len(columns), unit="columns", scope=scope)]
     whole = all(metric.exactness != "not_evaluated" for metric in metrics)
-    return c.LayerResult("profile", "completed", "full" if whole else "partial", tuple(metrics), tuple(diagnostics))
+    return c.LayerResult("profile", "completed", "full" if whole else "partial", tuple(metrics), tuple(diagnostics),
+                         covered=() if whole else tuple(covered))
 
 
 # ---------------------------------------------------------------------------
@@ -611,4 +615,10 @@ def compare_profiles(ref_profile: c.LayerResult, work_profile: c.LayerResult, ma
                         for item in profile.diagnostics]
     coverage = min((profile.coverage for profile in (ref_profile, work_profile)), key=(
         "not_evaluated", "partial", "sampled", "full").index)
-    return c.LayerResult("profile", "completed", coverage, tuple(metrics), tuple(diagnostics))
+    seen = [set(columns) if profile.coverage == "full" else set(profile.covered)
+            for profile, columns in ((ref_profile, left), (work_profile, right))]
+    whole = [name for name in left if name in seen[0] and (name not in pairs or pairs[name] in seen[1])
+             and (name in used or name not in right or name in seen[1])]
+    whole += [name for name in right if name not in used and name not in left and name in seen[1]]
+    return c.LayerResult("profile", "completed", coverage, tuple(metrics), tuple(diagnostics),
+                         covered=tuple(whole) if coverage == "partial" else ())

@@ -118,5 +118,7 @@ def compare_types(reference: c.DatasetHandle, working: c.DatasetHandle, mapping:
         equivalence = "undetermined"
     else:
         equivalence = "accepted" if accepted else "exact"
-    return c.LayerResult("types", "completed", "partial" if counts[semantics.UNKNOWN] else "full", tuple(metrics),
-                         tuple(diagnostics), equivalence=equivalence)
+    lost = counts[semantics.UNKNOWN]
+    covered = tuple(one.id for one, other in pairs if semantics.type_status(one, other) != semantics.UNKNOWN)
+    return c.LayerResult("types", "completed", "partial" if lost else "full", tuple(metrics), tuple(diagnostics),
+                         equivalence=equivalence, covered=covered if lost else ())

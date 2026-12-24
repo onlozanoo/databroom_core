@@ -151,7 +151,7 @@ def _definitions() -> Dict[str, Any]:
                             detail_state=_enum(c.DETAIL_STATES), locator=_MAYBE_TEXT),
         "layer": _object(["layer_id", "execution", "coverage"], layer_id=_TEXT, execution=_enum(c.EXECUTION),
                          coverage=_enum(c.COVERAGE), equivalence=_enum(c.EQUIVALENCE), excluded=_BOOLEAN,
-                         metrics=_array(_ref("metric")),
+                         covered=_array(_TEXT), metrics=_array(_ref("metric")),
                          diagnostics=_array(_ref("diagnostic")), artifacts=_array(_ref("artifact"))),
     }
 

@@ -863,7 +863,8 @@ def _check_claims(what: str, execution: str, coverage: str, equivalence: str) ->
 @dataclass(frozen=True)
 class LayerResult(_Contract):
     """What one layer found. An ``excluded`` layer was left out on purpose (not asked for, or impossible: no key, no
-    content to compare); its ``diagnostics`` say why, and the coverage of the run is about the others."""
+    content to compare); its ``diagnostics`` say why, and the coverage of the run is about the others. With ``partial``
+    coverage, ``covered`` are the columns that were looked at whole: what is missing is of others."""
 
     layer_id: str
     execution: str
@@ -873,9 +874,14 @@ class LayerResult(_Contract):
     artifacts: Tuple[ArtifactRef, ...] = _read(_list_of(ArtifactRef), default=())
     equivalence: str = "undetermined"
     excluded: bool = False
+    covered: Tuple[str, ...] = ()
 
     def _check(self) -> None:
         _text(self.layer_id, "layer_id")
+        _set(self, "covered", _all(self.covered, str, "covered"))
+        _unique(self.covered, "The column")
+        if self.covered and self.coverage != "partial":
+            raise _wrong(f"The layer '{self.layer_id}' has {self.coverage} coverage: 'covered' is for a partial one")
         _flag(self.excluded, "excluded")
         if self.excluded and self.coverage != "not_evaluated":
             raise _wrong(f"The layer '{self.layer_id}' was excluded: it was not evaluated")
@@ -886,6 +892,13 @@ class LayerResult(_Contract):
         _unique([(metric.id, metric.scope.level, metric.scope.layer, metric.scope.column)
                  for metric in self.metrics], "The metric")
         _unique([artifact.id for artifact in self.artifacts], "The artifact")
+
+    def to_dict(self) -> Dict[str, Any]:
+        """``covered`` is only written when it says something."""
+        found = super().to_dict()
+        if not self.covered:
+            found.pop("covered")
+        return found
 
 
 @dataclass(frozen=True)

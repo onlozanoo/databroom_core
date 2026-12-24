@@ -374,7 +374,8 @@ class _Tally:
     def _tell(self, column: str, status: str) -> None:
         self.metrics.append(c.Metric("content.status", status, scope=self._scope(column)))
 
-    def layer(self, coverage: str, diagnostics: List[c.Diagnostic]) -> c.LayerResult:
+    def layer(self, coverage: str, whole: bool, diagnostics: List[c.Diagnostic]) -> c.LayerResult:
+        """``whole``: whether every row was put with another one, or told to be alone."""
         scope = c.Scope("layer", layer="content")
         columns = len(self.counts) + len(self.reasons)
         totals = [sum(counts[at] for counts in self.counts.values()) for at in range(3)]
@@ -400,6 +401,8 @@ class _Tally:
             "column": column, "reason": reason}) for column, reason in self.reasons.items()]
         if self.reasons and coverage == "full":
             coverage = "partial"
+        # what a matching leaves out is of every column
+        covered = tuple(self.counts) if coverage == "partial" and whole else ()
         if totals[_REJECTED]:
             equivalence = "rejected"
         elif coverage != "full":
@@ -407,7 +410,7 @@ class _Tally:
         else:
             equivalence = "accepted" if totals[_ACCEPTED] else "exact"
         return c.LayerResult("content", "completed", coverage, (*found, *self.metrics), tuple(diagnostics),
-                             equivalence=equivalence)
+                             equivalence=equivalence, covered=covered)
 
 
 def _load_nested(handle: c.DatasetHandle, column: str, side: str, context: c.ExecutionContext, room: _Room
@@ -544,7 +547,8 @@ def compare_content(reference: c.DatasetHandle, working: c.DatasetHandle, matchi
         tally = _from_counts(reference, working, matching, content, profile, diagnostics)
     else:
         tally = _compare_pairs(reference, working, matching, content, profile, context)
-    return tally.layer("partial" if apart and matching.coverage == "full" else matching.coverage, diagnostics)
+    whole = matching.coverage == "full"
+    return tally.layer("partial" if apart and whole else matching.coverage, whole, diagnostics)
 
 
 def _left_out(code: str, message: str) -> c.LayerResult:
