@@ -7,3 +7,5 @@ exclude = .git, __pycache__, build, dist, .venv, venv, env, .eggs, benchmarks/da
 per-file-ignores =
     # the examples of the CLI help, one command per line inside the help text
     src/databroom/cli/main.py: E501
+    # the names that are not public are there for the tests and the next stages, and not in __all__
+    src/databroom/validation/__init__.py: F401

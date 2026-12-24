@@ -30,6 +30,7 @@ and parameters, CLI options and expression functions.
 | Read the data files of a folder | `databroom.core.folders`: `scan_folder(...)` lists them, `read_folder(...)` reads them, one `Broom` per file |
 | Run saved steps again | `Broom.run_pipeline(...)` or `databroom run` |
 | Read, write and run graphs of operations over several datasets | `databroom.workflow`, `databroom workflow run` ([workflows.md](workflows.md)) |
+| Compare a dataset with a reference (types, records, values with tolerances) | `databroom.validation`: `open_dataset(...)`, `ValidationSpec`, `validate(...)` |
 | Build an interface on top of Core | `databroom.core.execution`, `history`, `snapshots`, `file_io`, `folders`, `engine`, `cells`, `registry`, `guides`, `i18n` (what Databroom GUI uses) |
 | Your own operations | `databroom.core.custom`, `databroom.core.macros` and the types in `databroom.custom` ([custom-operations.md](custom-operations.md)) |
 
@@ -44,6 +45,7 @@ Every error of Databroom is a `ValueError`, so `except ValueError` catches them 
 | `MacroError` | `macros` | A macro document is not valid (an `OperationError`) |
 | `StepExecutionError` | `execution` | `run_steps` stopped at a step; it says which one |
 | `WorkflowError` | `workflow` | A workflow cannot be read or run; it has a `code`, `node_id` and `edge_id` |
+| `ValidationError` | `validation` | A validation cannot be read or run; it has a `code` and the `path` in the document. Differences are not errors |
 | `HistoryError` | `history` | An edit of a step list refers to a step that does not exist or would leave the list invalid |
 | `PipelineFormatError` | `pipeline_io` | A file is not a Databroom pipeline, or it was written by a newer version |
 | `SnapshotError` | `snapshots` | A snapshot is missing or its content is not the one recorded (SHA-256) |
@@ -501,5 +503,205 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - `snapshot_states(workflow, *, inputs=None, base_dir=None)`: How the snapshot of each frozen node stands, by node id. Nothing is run, but the files its data would come from are read to tell whether they are the same.
 - `node_fingerprint(workflow, node_id, *, inputs=None, base_dir=None)`: The fingerprint of what a node would give now if it were live, or ``None`` when it cannot be told: what goes in ``origin.fingerprint`` of a snapshot made from a table that is known to be that one. The arguments are those of :func:`snapshot_states`.
 - class `SnapshotState(outdated, missing)`: How the snapshot of a node stands. ``outdated``: the node would give something else now (its own configuration, something before it or a file changed since it was taken); ``None``: it cannot be told, because it comes from a table given in memory, or from data that is not there now. ``missing``: its file is not there.
+
+### `databroom.validation`
+
+Compare a dataset with a reference, layer by layer: structure, types, profile, records and values.
+
+- `validate(reference, working, spec, *, context=None, revisions=None)`: Compare ``working`` with ``reference`` as ``spec`` says, and tell what was found, layer by layer.
+- `plan_validation(reference, working, spec, *, context=None)`: What :func:`validate` would do with these datasets now. It looks at the schema, at the number of rows and, for a full run, at the first rows, to tell how much memory putting them together takes. A mapping with columns that are not there is refused (``invalid_mapping``), because every layer depends on it; a problem with the key is only told.
+- class `ExecutionPlan(mode, steps, engine=<factory>, budget=<factory>, estimate=<factory>, diagnostics=(), *, extra=<factory>)`: What a run would do. ``engine`` says which one was asked for, at which level, and which ones are used; ``budget`` the memory and the disk that the run plans with, and where the first comes from; ``estimate`` how much there is to do. It is about the data and the memory of when it was made: a run makes its own.
+  - `ExecutionPlan.to_dict()`: The JSON document, with every key.
+  - `ExecutionPlan.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `ExecutionPlan.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `LayerPlan(layer_id, action, strategy=None, reason='requested', message='It was asked for', *, extra=<factory>)`: What a run does with a layer (one of ``run``, ``exclude`` and ``postpone``), how (``strategy``) and why: ``reason`` is for programs and ``message`` for people.
+  - `LayerPlan.to_dict()`: The JSON document, with every key.
+  - `LayerPlan.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `LayerPlan.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- `ACTIONS` = `('run', 'exclude', 'postpone')`
+- `budget_from_limits(limits)`: The budget of a run from the limits of the workflows (:class:`databroom.workflow.RunLimits`, or a dictionary with ``memory_mb`` and ``disk_mb``), so that both share them. There ``0`` is to keep nothing: a run takes then the least memory it can work with, and writes nothing.
+- `open_dataset(source, *, read_options=None, engine='auto', context=None)`: A dataset to read, from a table of pandas or polars, a ``Broom`` or the path of a file.
+- `CAPABILITIES` = `('in_memory', 'streaming', 'identity')`
+- `LOGICAL_TYPES` = `('integer', 'float', 'decimal', 'boolean', 'text', 'binary', 'category', 'date', 'datetime', 'time', 'duration', 'null', 'nested', 'mixed', 'other')`
+- `suggest_column_maps(reference, working, *, limit=10, reference_profile=None, working_profile=None)`: Pairs for the columns that have no other with their name, best first, at most ``limit`` for each reference column. They come from how alike the names are and from the types; also from the statistics, when the profiles of both datasets are given (nothing is computed here). Columns whose values cannot be compared are never paired.
+- class `MappingCandidate(reference, working, score, reasons=(), ambiguous=False, requires_confirmation=True, *, extra=<factory>)`: A pair of columns that may be the same one. ``score`` (0 to 1) orders candidates, it is not a probability. ``ambiguous``: another candidate for one of the two columns is as good.
+  - `MappingCandidate.to_dict()`: The JSON document, with every key.
+  - `MappingCandidate.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `MappingCandidate.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- `analyze_key(reference, working, keys, *, context=None)`: Whether ``keys`` (``(reference, working)`` columns) tell the rows of both datasets apart, and how many keys they share. It reads every row.
+- `suggest_keys(reference, working, mapping, *, max_candidates=20, max_width=2, context=None)`: Keys that tell every row of the reference apart, best first, for a person to confirm: none is ever used without being asked for. One that is repeated or missing in the working data goes after the valid ones, and its ``diagnostics`` tell it.
+- class `KeyDiagnostics(keys, reference, working, common=0, only_reference=0, only_working=0, one_to_one=0, diagnostics=(), *, extra=<factory>)`: A key in both datasets, looked at on every row. ``common``, ``only_reference`` and ``only_working`` count keys; ``one_to_one`` are the common ones with a single row on each side.
+  - `KeyDiagnostics.to_dict()`: The JSON document, with every key.
+  - `KeyDiagnostics.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `KeyDiagnostics.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+  - `KeyDiagnostics.valid` (property): Whether it tells every row of both datasets apart.
+- class `KeyQuality(rows, null_rows, distinct, repeated_keys, repeated_rows, largest_group, *, extra=<factory>)`: A key in one dataset. ``null_rows`` have a missing value in it and are in no other count; ``distinct`` are the keys, ``repeated_keys`` those of several rows, and ``largest_group`` the rows of the one with most.
+  - `KeyQuality.to_dict()`: The JSON document, with every key.
+  - `KeyQuality.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `KeyQuality.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+  - `KeyQuality.unique` (property): Whether it tells every row apart.
+- class `KeyCandidate(keys, score, diagnostics, ambiguous=False, requires_confirmation=True, *, extra=<factory>)`: A key that may be the right one, for a person to confirm. ``score`` (0 to 1) orders candidates, it is not a probability. ``ambiguous``: another one with as many columns is as good.
+  - `KeyCandidate.to_dict()`: The JSON document, with every key.
+  - `KeyCandidate.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `KeyCandidate.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `KeySuggestions`: The keys that were found, best first. ``complete`` is false when a limit of the search was reached: there may be others, and an empty list does not mean that there is no key.
+- `resolve_tolerance(project, profile, logical_type, column_id)`: The rule for a reference column: what the project says, then the general rule of the profile, its logical type and the column itself. A level only changes the fields it gives. The profile ``strict`` takes nothing from the project.
+- `effective_profile(project, profile)`: The profile with the tolerances of the project in it, as a :class:`ValidationSpec` keeps it.
+- `evaluate_acceptance(layers, profile, scope=None)`: Apply the acceptance rules of ``profile`` to the metrics of ``layers``; with a ``scope``, only those about that layer or column.
+- class `AcceptanceResult(status, outcomes=(), diagnostics=(), *, extra=<factory>)`: ``passed`` when every rule is, ``rejected`` when one is, ``undetermined`` otherwise. It is ``undetermined`` too when every rule passed and a part of what they are about was not looked at (``not_certified``). The ``outcomes`` have the critical rules first.
+  - `AcceptanceResult.to_dict()`: The JSON document, with every key.
+  - `AcceptanceResult.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `AcceptanceResult.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `RuleOutcome(rule, status='undetermined', value=None, reason=None, *, extra=<factory>)`: What a rule gave. ``value`` is the metric it looked at; ``reason`` says why it is ``undetermined``.
+  - `RuleOutcome.to_dict()`: The JSON document, with every key.
+  - `RuleOutcome.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `RuleOutcome.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `ArtifactStore(root, *, disk_bytes=None, min_free_bytes=268435456)`: A folder where runs write their details. ``disk_bytes`` limits what all of it takes, working files included; ``min_free_bytes`` is always left free. Several threads can use it at once.
+  - `ArtifactStore.used_bytes` (property): What the store takes on the disk.
+  - `ArtifactStore.writer(kind, *, run_id, cancel=None, disk_bytes=None)`: Something to write a detail with, block by block, inside a ``with``.
+  - `ArtifactStore.write_batches(kind, batches, *, run_id, cancel=None)`: Write the blocks of a detail as they come. Nothing of it is left when they fail, the run is cancelled or there is no room (``resource_exhausted``); what was there before is not touched.
+  - `ArtifactStore.write_file(kind, write, *, run_id, size, disk_bytes=None)`: A Parquet file of the cache that something else writes, of about ``size`` bytes.
+  - `ArtifactStore.omitted(kind, row_count)`: The reference of a detail that could not be written.
+  - `ArtifactStore.scratch(budget=None)`: Room for working files, inside a ``with``.
+  - `ArtifactStore.refresh(ref)`: The reference as it is now: ``evicted`` when its file was deleted, ``persisted`` when it was kept.
+  - `ArtifactStore.persist(ref)`: Keep a detail: it is not of the cache any more.
+  - `ArtifactStore.running(run_id)`: While it lasts the details of the run are not evicted from this store: it may need them.
+  - `ArtifactStore.evict(cache_only=True, *, run_id=None)`: Delete the details of the cache, of every run or of one, and give their ids. With ``cache_only=False``, also those that were kept. One that is being read can stay. Those of a run that has not ended (:meth:`running`) do.
+  - `ArtifactStore.dataset(ref)`: A detail as a dataset, to read all of it by blocks.
+  - `ArtifactStore.query(ref, *, filters=(), order=(), offset=0, limit=200)`: Some rows of a detail, and how many there are in all with those ``filters``.
+- `FILTER_OPERATORS` = `('<', '<=', '>', '>=', '==', '!=', 'in', 'contains', 'is_null', 'not_null')`
+- `SESSION_FORMAT` = `'databroom-validation-session'`
+- `SESSION_VERSION` = `1`
+- `SPEC_FORMAT` = `'databroom-validation-spec'`
+- `SPEC_VERSION` = `1`
+- `RESULT_FORMAT` = `'databroom-validation-result'`
+- `RESULT_VERSION` = `1`
+- `load_session(document)`: The session of a JSON document (a dictionary).
+- `dump_session(session)`: The JSON document of a session, with every default written.
+- `load_spec(document)`: The specification of a run, from its JSON document.
+- `dump_spec(spec)`: The JSON document of a specification. Its :func:`canonical_digest` is the ``spec_digest`` of a result.
+- `load_result(document)`: The result of a JSON document.
+- `dump_result(result)`: The JSON document of a result: its summary, never the rows of its artifacts.
+- `canonical_digest(document)`: SHA-256 of what a document means. The order of its keys does not matter. In a session and a specification, neither does whether a default is written; in a session, neither do its name and its ``presentation``. A key this version does not know does matter.
+- `session_schema()`: The JSON Schema of a session. :func:`load_session` checks more than it can say.
+- `result_schema()`: The JSON Schema of a result. :func:`load_result` also checks that it claims no more than its layers.
+- class `ValidationSession(id, name=None, bindings=(), profiles=(), settings=<factory>, presentation=<factory>, *, extra=<factory>)`: The bindings and profiles of a replication. ``presentation`` is what an interface remembers (the tab, the selection): it changes no result.
+  - `ValidationSession.to_dict()`: The JSON document, with every key.
+  - `ValidationSession.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `ValidationSession.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `SessionSettings(execution_mode='hybrid', engine='inherit', *, extra=<factory>)`: How a session runs. ``hybrid``: the quick checks after each change and the full ones when asked; ``manual``: everything when asked.
+  - `SessionSettings.to_dict()`: The JSON document, with every key.
+  - `SessionSettings.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `SessionSettings.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `ValidationBinding(id, working, reference, profile_id='strict', mapping=None, matching=<factory>, primary=False, *, extra=<factory>)`: A working state compared with a reference. Several bindings can share either of them. Without ``mapping``, columns are compared by their exact name.
+  - `ValidationBinding.to_dict()`: The JSON document, with every key.
+  - `ValidationBinding.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `ValidationBinding.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `ValidationProfile(id, revision=1, global_rule=<factory>, type_overrides=<factory>, column_overrides=<factory>, acceptance_rules=(), *, extra=<factory>)`: Tolerances and acceptance rules under a name. The most specific tolerance wins, field by field: project, ``global_rule``, ``type_overrides`` (by logical type), ``column_overrides`` (by reference column).
+  - `ValidationProfile.to_dict()`: The JSON document, with every key.
+  - `ValidationProfile.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `ValidationProfile.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `ValidationSpec(binding, effective_profile, layers=('structure', 'types', 'profile', 'matching', 'content'), mode='full', sample_config=None, engine='inherit', *, extra=<factory>)`: All that a run is asked for, already resolved: it does not change while the run lasts. ``effective_profile`` is the profile of the binding with the tolerances of the project in it. ``strict`` takes none, not even those of the project.
+  - `ValidationSpec.to_dict()`: The JSON document, with every key.
+  - `ValidationSpec.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `ValidationSpec.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `SampleConfig(rows, take='random', seed=None, *, extra=<factory>)`: Validate only some rows. What comes out is ``sampled``: it can find differences, never certify equality. Random rows need a ``seed``, so the same ones can be taken again.
+  - `SampleConfig.to_dict()`: The JSON document, with every key.
+  - `SampleConfig.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `SampleConfig.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `StateRef(dataset_id, step_id=None, revision=None, mode='current', *, extra=<factory>)`: A state of a dataset: after ``step_id`` (a stable id, never a position) or, without it, after its whole history. ``current`` follows the dataset as it changes; ``pinned`` is one ``revision`` and never another.
+  - `StateRef.to_dict()`: The JSON document, with every key.
+  - `StateRef.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `StateRef.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `ColumnSpec(id, name, physical_dtype, logical_dtype, nullable=None, metadata=<factory>, *, extra=<factory>)`: A column of a dataset. ``id`` tells it apart: it is its ``name``, unless another column has the same one. Mappings, keys, scopes and overrides refer to columns by their ``id``. ``physical_dtype`` is the engine's own name and ``logical_dtype`` the type both engines share.
+  - `ColumnSpec.to_dict()`: The JSON document, with every key.
+  - `ColumnSpec.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `ColumnSpec.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `ColumnMap(pairs=(), *, extra=<factory>)`: Which working column each reference column is compared with, one to one: ``(reference, working)`` pairs. It renames nothing: a different name stays a difference of the structure.
+  - `ColumnMap.to_dict()`: The JSON document, with every key.
+  - `ColumnMap.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `ColumnMap.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `MatchingConfig(strategy='none', keys=(), null_policy='reject', *, extra=<factory>)`: How the rows of both datasets are put together. ``keys`` are ``(reference, working)`` columns, for the strategies that use them. ``occurrence`` pairs the first row of a key with the first one, and so on: it depends on the order of the rows. With ``null_policy`` ``reject`` a key with a missing value matches nothing.
+  - `MatchingConfig.to_dict()`: The JSON document, with every key.
+  - `MatchingConfig.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `MatchingConfig.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `ToleranceRule(atol=0.0, rtol=0.0, allow_compatible_dtype=False, null_equivalence=False, case_sensitive=True, order_required=True, *, extra=<factory>)`: What counts as the same value. A number is accepted when ``abs(working - reference) <= atol + rtol * abs(reference)``. The default tolerates nothing.
+  - `ToleranceRule.to_dict()`: The JSON document, with every key.
+  - `ToleranceRule.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `ToleranceRule.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+  - `ToleranceRule.override(changes)`: This rule with the fields that ``changes`` gives.
+- class `ToleranceOverride(atol=None, rtol=None, allow_compatible_dtype=None, null_equivalence=None, case_sensitive=None, order_required=None, *, extra=<factory>)`: The fields of a :class:`ToleranceRule` that a more specific level changes. ``None``: what the level above says; it is not written in the document.
+  - `ToleranceOverride.to_dict()`: The JSON document, with every key.
+  - `ToleranceOverride.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `ToleranceOverride.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `AcceptanceRule(metric_id, operator, threshold, scope=<factory>, critical=False, *, extra=<factory>)`: A condition on a metric, such as ``content.rejected <= 0``. It is about whether the result is good enough, not about whether the data is the same.
+  - `AcceptanceRule.to_dict()`: The JSON document, with every key.
+  - `AcceptanceRule.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `AcceptanceRule.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `Scope(level='global', layer=None, column=None, *, extra=<factory>)`: What a metric or a rule is about: the whole comparison, a layer, or a column (of a layer, if it says one). A metric of only one of the datasets says which one in its id (``profile.nulls.working``).
+  - `Scope.to_dict()`: The JSON document, with every key.
+  - `Scope.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `Scope.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `ValidationResult(run_id, binding_id, spec_digest, execution, coverage, revisions, equivalence='undetermined', acceptance='undetermined', layers=(), provenance=<factory>, diagnostics=(), artifacts=(), schema_version=1, *, extra=<factory>)`: What a run found, for good: a later change of the data makes it old, it does not change it. A ``full`` run tells about every one of :data:`LAYERS`, also the excluded ones, so what was not looked at can be seen.
+  - `ValidationResult.to_dict()`: The JSON document, with every key.
+  - `ValidationResult.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `ValidationResult.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `Revisions(reference, working, *, extra=<factory>)`: The exact states that were compared. ``None``: the data has no identity (a table in memory), so the result cannot be used again for it.
+  - `Revisions.to_dict()`: The JSON document, with every key.
+  - `Revisions.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `Revisions.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `LayerResult(layer_id, execution, coverage, metrics=(), diagnostics=(), artifacts=(), equivalence='undetermined', excluded=False, covered=(), *, extra=<factory>)`: What one layer found. An ``excluded`` layer was left out on purpose (not asked for, or impossible: no key, no content to compare); its ``diagnostics`` say why, and the coverage of the run is about the others. With ``partial`` coverage, ``covered`` are the columns that were looked at whole: what is missing is of others.
+  - `LayerResult.to_dict()`: The JSON document, with every key.
+  - `LayerResult.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `LayerResult.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `Metric(id, value, unit=None, denominator=None, scope=<factory>, exactness='exact', *, extra=<factory>)`: A measure: a number, a text (a date is ISO text) or true / false, as Python's own types. ``denominator`` is how many things it was measured on. ``None`` means there is no such value, never zero. NaN and infinite numbers are written ``{"non_finite": "nan"}``.
+  - `Metric.to_dict()`: The JSON document, with every key.
+  - `Metric.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `Metric.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `Diagnostic(code, message, severity='info', details=<factory>, *, extra=<factory>)`: Something to tell about a run: ``code`` for programs, ``message`` (English) for people.
+  - `Diagnostic.to_dict()`: The JSON document, with every key.
+  - `Diagnostic.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `Diagnostic.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `ArtifactRef(id, kind, format, row_count, detail_state, locator=None, *, extra=<factory>)`: Where the detail of a result is (rows missing, differences...): it is read in pages, never kept inside the result. ``omitted`` and ``evicted`` details have no ``locator``: they were not written, or no longer exist.
+  - `ArtifactRef.to_dict()`: The JSON document, with every key.
+  - `ArtifactRef.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `ArtifactRef.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `QueryPage(rows, total, offset, limit, *, extra=<factory>)`: Some rows of an artifact, and how many there are in all. Cells are JSON data: who reads the artifact turns dates, decimals and the engine's own numbers into it.
+  - `QueryPage.to_dict()`: The JSON document, with every key.
+  - `QueryPage.meaning()`: The JSON document without the fields that have their default: what a digest is made of. A key that a later version adds does not change it until it is used, so a default can never change within a version.
+  - `QueryPage.from_dict(document)`: The object of a JSON document. Missing keys take their default; unknown ones go to ``extra``.
+- class `DatasetHandle(*args, **kwargs)`: A dataset to read, and only to read. It says what it knows without loading it whole. Checking that something is one reads its two properties in Python 3.10 and 3.11, so they must cost nothing.
+  - `DatasetHandle.engine` (property): ``pandas`` or ``polars``.
+  - `DatasetHandle.capabilities` (property): What it can do besides being read in order.
+  - `DatasetHandle.schema()`: Its columns, in order.
+  - `DatasetHandle.row_count()`: Its rows, or ``None`` when only reading it whole would tell.
+  - `DatasetHandle.iter_batches(columns, batch_rows)`: Its rows in order, at most ``batch_rows`` at a time; ``columns`` are ids, ``None`` all of them.
+  - `DatasetHandle.identity()`: What changes when its data does, or ``None`` when nothing tells.
+- class `ExecutionContext(budget=<factory>, cancel_token=<factory>, artifact_store=None, progress=None, engine_preference='inherit', run_id=None)`: What surrounds a run: its limits, how to give it up, where details go and who is told about its progress.
+- class `ResourceBudget(memory_bytes=None, disk_bytes=None)`: What a run may use. ``None``: no limit of its own. They are limits to plan with, not hard ones.
+- class `CancelToken(cancelled=None)`: Asks whether the run was given up. ``cancelled`` is the same function that workflows take (``cancel=``).
+  - `CancelToken.check()`: Raise ``cancelled`` when it was. Long work calls it between blocks.
+- exception `ValidationError` (ValueError): A validation cannot be read, prepared or run. ``code`` says why (one of :data:`ERROR_CODES`) and ``path`` where in the document, when it is about one (``bindings[0].reference``).
+- `STATE_MODES` = `('current', 'pinned')`
+- `LAYERS` = `('structure', 'types', 'profile', 'matching', 'content')`
+- `STRATEGIES` = `('none', 'positional', 'key', 'multiset', 'group', 'occurrence')`
+- `NULL_POLICIES` = `('reject',)`
+- `OPERATORS` = `('<', '<=', '>', '>=', '==', '!=')`
+- `SCOPE_LEVELS` = `('global', 'layer', 'column')`
+- `RUN_MODES` = `('quick', 'full')`
+- `EXECUTION_MODES` = `('manual', 'hybrid')`
+- `ENGINES` = `('inherit', 'auto', 'pandas', 'polars')`
+- `TAKE` = `('first', 'last', 'random')`
+- `EXECUTION` = `('pending', 'running', 'completed', 'cancelled', 'error')`
+- `COVERAGE` = `('full', 'sampled', 'partial', 'not_evaluated')`
+- `EQUIVALENCE` = `('exact', 'accepted', 'rejected', 'undetermined')`
+- `ACCEPTANCE` = `('passed', 'rejected', 'undetermined')`
+- `FRESHNESS` = `('fresh', 'stale', 'unavailable')`
+- `EXACTNESS` = `('exact', 'approximate', 'not_evaluated')`
+- `SEVERITIES` = `('info', 'warning', 'error')`
+- `DETAIL_STATES` = `('materialized', 'temporary', 'persisted', 'omitted', 'evicted')`
+- `MAX_PAGE_ROWS` = `1000`
+- `STRICT_PROFILE_ID` = `'strict'`
+- `ERROR_CODES` = `('invalid_spec', 'unsupported_version', 'invalid_mapping', 'invalid_key', 'missing_state', 'resource_exhausted', 'cancelled', 'unsupported_capability', 'untranslatable')`
 
 <!-- reference:end -->

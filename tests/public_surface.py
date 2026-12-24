@@ -40,6 +40,7 @@ MODULES = [
     "databroom.generators",
     "databroom.generators.base",
     "databroom.workflow",
+    "databroom.validation",
 ]
 
 _SIMPLE = (bool, int, float, str, type(None))

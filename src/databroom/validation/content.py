@@ -11,7 +11,7 @@ its rows when it does not fit and the run has where to write. There, the values 
 import decimal
 import math
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
@@ -23,7 +23,7 @@ import pyarrow.compute as pc
 
 from databroom.validation import contracts as c
 from databroom.validation import semantics
-from databroom.validation.adapters import FrameDataset
+from databroom.validation.adapters import FrameDataset, RowsDataset, sample_rows
 from databroom.validation.mapping import Pair, resolve_mapping
 from databroom.validation.matching import _align, _batches, _load, _Room, details_omitted
 from databroom.validation.partitioning import PairedColumns
@@ -571,6 +571,7 @@ class _Comparer:
                  context: c.ExecutionContext, stack: ExitStack):
         self._handles, self._context, self._stack = (reference, working), context, stack
         self._pairs, self._count = matching.handles["pairs"], matching.matched
+        self.numbers: Optional[List[np.ndarray]] = None  # those of the rows of a sample in their datasets
         self._can_cut = context.artifact_store is not None and matching.matched > 0
         self.differences = _Differences(context, [one for one, _ in matching.keys])
         stack.callback(self.differences.close)
@@ -635,10 +636,13 @@ class _Comparer:
         status, delta = _status_of(left, right, nested, rule)
         values = _Values()
         values.add(left, right, status, delta)
-        rows = [places.to_series(at).to_numpy() for at in (0, 1)]
+        rows = self._numbered([places.to_series(at).to_numpy() for at in (0, 1)])
         for frame in self.differences.frames(one.id, rows, left, right, status, delta, lambda: self._all_keys(places)):
             self.differences.write(frame)
         self.tally.add_values(one.id, values, status.to_numpy())
+
+    def _numbered(self, rows: List[Any]) -> List[Any]:
+        return rows if self.numbers is None else [known[side] for known, side in zip(self.numbers, rows)]
 
     def _all_keys(self, places: pl.DataFrame) -> pl.DataFrame:
         """The keys of the rows that are together, by their place. Nothing of a column is written before they are
@@ -668,7 +672,7 @@ class _Comparer:
                 status, delta = _status_of(left, right, nested, rule)
                 values.add(left, right, status, delta)
                 self._status[start:end] = status.to_numpy()
-                rows = [side[start:end] for side in blocks.rows]
+                rows = self._numbered([side[start:end] for side in blocks.rows])
                 try:
                     for frame in self.differences.frames(one.id, rows, left, right, status, delta,
                                                          lambda: self._some_keys(start, end)):
@@ -689,15 +693,44 @@ class _Comparer:
                              for name, cut in zip(names, self._cut_keys)})
 
 
+_SAMPLED_ROW_BYTES = 56  # its number in the pairs, and in each dataset and in the sample, for both sides
+
+
+def _some_pairs(reference: c.DatasetHandle, working: c.DatasetHandle, matching: c.MatchingResult,
+                sample: c.SampleConfig, context: c.ExecutionContext
+                ) -> Tuple[List[c.DatasetHandle], c.MatchingResult, List[np.ndarray]]:
+    """Some of the rows that go together, as if there were no others, and their numbers in each dataset."""
+    names = ("reference_row", "working_row")
+    limit = context.budget.memory_bytes
+    if limit is not None and _SAMPLED_ROW_BYTES * min(sample.rows, matching.matched) > limit:
+        raise c.ValidationError("resource_exhausted", "The sample does not fit in the memory of the run: ask for fewer "
+                                                      "rows, or for all of them")
+    pairs = RowsDataset(matching.handles["pairs"], sample_rows(matching.matched, sample))
+    whole = replace(context, budget=c.ResourceBudget())  # what it takes was already looked at
+    places = _load(pairs, names, "pairs", whole, _Room(whole), "content").cast(pl.Int64)
+    found = [np.unique(places.to_series(at).to_numpy(), return_inverse=True) for at in (0, 1)]
+    handles: List[c.DatasetHandle] = [RowsDataset(handle, rows) for handle, (rows, _) in
+                                      zip((reference, working), found)]
+    renumbered = FrameDataset(pl.DataFrame({name: at.astype(np.int64) for name, (_, at) in zip(names, found)}))
+    return handles, replace(matching, coverage="sampled", matched=len(places), handles={"pairs": renumbered}), [
+        rows for rows, _ in found]
+
+
 def _compare_pairs(reference: c.DatasetHandle, working: c.DatasetHandle, matching: c.MatchingResult,
                    content: Sequence[Pair], profile: c.ValidationProfile, context: c.ExecutionContext,
-                   diagnostics: List[c.Diagnostic]) -> _Tally:
+                   diagnostics: List[c.Diagnostic], sample: Optional[c.SampleConfig] = None) -> _Tally:
     if matching.handles.get("pairs") is None:
         raise c.ValidationError("invalid_spec", f"The matching by '{matching.strategy}' does not say which rows go "
                                                 "together")
+    numbers = None
+    checked = reference, working, matching
+    if sample is not None:
+        _check_rows(*checked)
+        (reference, working), matching, numbers = _some_pairs(reference, working, matching, sample, context)
     with ExitStack() as stack:
         comparer = _Comparer(reference, working, matching, context, stack)
-        _check_rows(reference, working, matching)
+        comparer.numbers = numbers
+        _check_rows(*checked)
         tally = comparer.tally
         for one, other in content:
             reason = _why_not(one, other)
@@ -740,7 +773,8 @@ def _from_counts(reference: c.DatasetHandle, working: c.DatasetHandle, matching:
 
 def compare_content(reference: c.DatasetHandle, working: c.DatasetHandle, matching: c.MatchingResult,
                     mapping: Optional[c.ColumnMap], profile: c.ValidationProfile, *,
-                    context: Optional[c.ExecutionContext] = None) -> c.LayerResult:
+                    context: Optional[c.ExecutionContext] = None, sample: Optional[c.SampleConfig] = None
+                    ) -> c.LayerResult:
     """The ``content`` layer of a run: the values of the rows that ``matching`` put together, in the columns that go
     together and are not in its key. ``profile`` already has the tolerances of the project.
 
@@ -748,6 +782,9 @@ def compare_content(reference: c.DatasetHandle, working: c.DatasetHandle, matchi
     matching and not here. The coverage is that of the matching, or ``partial`` when a column cannot be compared;
     without full coverage it can be ``rejected``, never ``exact`` nor ``accepted``. It is ``partial`` too when a column
     of the key has another one with its name on the other side: they are not the pair that the key says.
+
+    With a ``sample`` only some of the rows that go together are compared, and the coverage is ``sampled``. Rows put
+    together by all they hold are already compared: there it does nothing.
     """
     context = context or c.ExecutionContext()
     if matching.strategy == "none" or matching.coverage == "not_evaluated":
@@ -772,8 +809,16 @@ def compare_content(reference: c.DatasetHandle, working: c.DatasetHandle, matchi
                                         "compare", "warning"))
     if matching.strategy in ("multiset", "group"):
         tally = _from_counts(reference, working, matching, content, profile, diagnostics)
+        if sample is not None:
+            diagnostics.append(c.Diagnostic("sample_not_used", "The rows were put together by all they hold: every one "
+                                            "was looked at"))
+            sample = None
     else:
-        tally = _compare_pairs(reference, working, matching, content, profile, context, diagnostics)
+        tally = _compare_pairs(reference, working, matching, content, profile, context, diagnostics, sample)
+    if sample is not None:
+        diagnostics.append(c.Diagnostic("sampled", "Only some of the rows that go together were compared", "info", {
+            "rows": tally.rows, "of": matching.matched, "take": sample.take, "seed": sample.seed}))
+        return tally.layer("sampled", False, diagnostics)
     whole = matching.coverage == "full"
     return tally.layer("partial" if apart and whole else matching.coverage, whole, diagnostics)
 
