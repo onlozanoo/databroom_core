@@ -2795,6 +2795,10 @@
     "kind": "function",
     "signature": "(workflow)"
    },
+   "node_fingerprint": {
+    "kind": "function",
+    "signature": "(workflow, node_id, *, inputs=None, base_dir=None)"
+   },
    "node_ports": {
     "kind": "function",
     "signature": "(node)"

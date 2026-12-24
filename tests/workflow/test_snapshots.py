@@ -300,6 +300,18 @@ def test_what_cannot_be_told_is_said(tmp_path):
                     tmp_path) == {"joined": None}
 
 
+def test_a_table_kept_elsewhere_can_be_given_as_what_a_node_gives_now(tmp_path):
+    inputs = files(tmp_path)
+    now = wf.node_fingerprint(totals(), "joined", inputs=inputs)
+    kept = frozen(totals(), "joined", inputs, tmp_path)
+    assert _snapshot(kept, "joined")["origin"]["fingerprint"] == now
+    assert wf.node_fingerprint(kept, "joined", inputs=inputs) == now  # what it would give if it were live
+    assert wf.node_fingerprint(totals(), "joined") is None  # nobody said where its data is
+    with pytest.raises(wf.WorkflowError) as raised:
+        wf.node_fingerprint(totals(), "nothing")
+    assert raised.value.code == "unknown_node"
+
+
 def test_a_snapshot_after_another_depends_on_its_content(tmp_path):
     inputs = files(tmp_path)
     kept = frozen(frozen(totals(), "positive", inputs, tmp_path), "joined", inputs, tmp_path, base_dir=tmp_path)

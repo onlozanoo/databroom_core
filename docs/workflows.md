@@ -367,6 +367,9 @@ The node gets a `snapshot`, and gives the table of that file instead of computin
 - It is taken from a full run where nothing failed on the way to the node, while the files it read are the same
   (`fallback_used`, `changed`). `on_error` does nothing while the node is frozen, and a frozen node cannot be put in a
   subpipeline (`frozen_node`).
+- To freeze a node at a table you already have in a file, write its `snapshot` yourself;
+  `node_fingerprint(flow, "joined", inputs=…)` gives what goes in `origin.fingerprint`, if that table is what the node
+  gives now. Without it, whether the snapshot is outdated cannot be told.
 
 `snapshot_states` compares the *fingerprint* kept in the snapshot with that of what the node would give now: what it and
 the nodes before it do, and the content of every file they read. `outdated` is `True` when they differ. Names, notes,

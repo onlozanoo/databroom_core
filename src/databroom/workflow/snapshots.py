@@ -156,6 +156,32 @@ def _before(workflow: WorkflowDefinition, node_id: str) -> List[str]:
     return found
 
 
+def _now(workflow: WorkflowDefinition, node_ids: Sequence[str], inputs: Optional[Mapping[str, Any]],
+         base: Optional[Path]) -> _Fingerprints:
+    """The fingerprints of ``node_ids`` with the data there is."""
+    needed = {origin for node_id in node_ids for origin in _before(workflow, node_id)}
+    sources: Dict[str, Optional[Source]] = {}
+    for node in workflow.nodes:
+        if node["kind"] == "source" and node["id"] in needed:
+            try:
+                sources[node["id"]] = resolve_source(node, inputs or {}, base)
+            except (WorkflowError, KeyError):  # nobody gave it, or it is not there
+                sources[node["id"]] = None
+    return _Fingerprints(workflow, sources)
+
+
+def node_fingerprint(workflow: WorkflowDefinition, node_id: str, *, inputs: Optional[Mapping[str, Any]] = None,
+                     base_dir: Any = None) -> Optional[str]:
+    """
+    The fingerprint of what a node would give now if it were live, or ``None`` when it cannot be told: what goes in
+    ``origin.fingerprint`` of a snapshot made from a table that is known to be that one. The arguments are those of
+    :func:`snapshot_states`.
+    """
+    if not any(node["id"] == node_id for node in workflow.nodes):
+        raise WorkflowError("unknown_node", f"There is no node '{node_id}'", node_id)
+    return _now(workflow, [node_id], inputs, None if base_dir is None else Path(base_dir)).of(node_id)
+
+
 def snapshot_states(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, Any]] = None,
                     base_dir: Any = None) -> Dict[str, SnapshotState]:
     """
@@ -167,16 +193,8 @@ def snapshot_states(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[st
         base_dir: where the relative paths of the workflow start (the folder of its file).
     """
     frozen = [node for node in workflow.nodes if "snapshot" in node]
-    needed = {origin for node in frozen for origin in _before(workflow, node["id"])}
     base = None if base_dir is None else Path(base_dir)
-    sources: Dict[str, Optional[Source]] = {}
-    for node in workflow.nodes:
-        if node["kind"] == "source" and node["id"] in needed:
-            try:
-                sources[node["id"]] = resolve_source(node, inputs or {}, base)
-            except (WorkflowError, KeyError):  # nobody gave it, or it is not there
-                sources[node["id"]] = None
-    now = _Fingerprints(workflow, sources)
+    now = _now(workflow, [node["id"] for node in frozen], inputs, base)
     states = {}
     for node in frozen:
         snapshot = node["snapshot"]

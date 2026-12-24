@@ -499,6 +499,7 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - `take_snapshot(result, node_id, folder, *, base_dir=None)`: Keep what a node gave in a full run as a file of ``folder``, named by its content. Returns what goes in the ``snapshot`` of the node (:func:`set_snapshot`), which also says where the table came from.
 - `set_snapshot(workflow, node_id, snapshot)`: The workflow with a node frozen at ``snapshot`` (see :func:`take_snapshot`), or live again (``None``).
 - `snapshot_states(workflow, *, inputs=None, base_dir=None)`: How the snapshot of each frozen node stands, by node id. Nothing is run, but the files its data would come from are read to tell whether they are the same.
+- `node_fingerprint(workflow, node_id, *, inputs=None, base_dir=None)`: The fingerprint of what a node would give now if it were live, or ``None`` when it cannot be told: what goes in ``origin.fingerprint`` of a snapshot made from a table that is known to be that one. The arguments are those of :func:`snapshot_states`.
 - class `SnapshotState(outdated, missing)`: How the snapshot of a node stands. ``outdated``: the node would give something else now (its own configuration, something before it or a file changed since it was taken); ``None``: it cannot be told, because it comes from a table given in memory, or from data that is not there now. ``missing``: its file is not there.
 
 <!-- reference:end -->
