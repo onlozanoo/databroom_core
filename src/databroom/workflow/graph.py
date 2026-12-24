@@ -8,6 +8,7 @@ from collections import deque
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from databroom.workflow import registry
+from databroom.workflow.components import component_problem
 from databroom.workflow.model import WorkflowDefinition, WorkflowError
 
 SCOPES = ("all", "until", "selection", "branch")
@@ -102,8 +103,12 @@ def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] 
     for node_id, node in nodes.items():
         try:
             inputs, outputs = registry.ports_of(node)
+            changed = component_problem(node) if node_id in checked else None
+            if changed is not None:
+                problems.append(changed)
         except WorkflowError as exc:
-            if node_id in checked:
+            # a node that gives its snapshot does not need its component
+            if node_id in checked and not (exc.code == "unresolved_component" and "snapshot" in node):
                 problems.append(exc)
             fixed = registry.fixed_ports(node)
             if fixed is None:

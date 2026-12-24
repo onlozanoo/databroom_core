@@ -187,7 +187,8 @@ def collapse_to_subpipeline(workflow: WorkflowDefinition, node_ids: Sequence[str
         WorkflowError: ``invalid_request`` (no node, or one that is not there), ``not_linear`` (they are not a chain
             of steps whose only result used outside is the last), ``conflicting_datasets``, ``mixed_engines``
             (some have an engine of their own that is not that of the others), ``own_error_rule`` (one has an
-            ``on_error``), ``frozen_node`` (one gives a snapshot), or the problem of a node that could not run.
+            ``on_error``), ``frozen_node`` (one gives a snapshot), ``live_component`` (one follows the latest version
+            of a component), or the problem of a node that could not run.
     """
     by_id = {node["id"]: node for node in workflow.nodes}
     wanted = set(node_ids)
@@ -203,6 +204,9 @@ def collapse_to_subpipeline(workflow: WorkflowDefinition, node_ids: Sequence[str
         if "snapshot" in node:
             raise WorkflowError("frozen_node", f"Node '{node_id}' gives a snapshot, which a step of a subpipeline "
                                                "cannot; remove its 'snapshot' first", node_id)
+        if node.get("component", {}).get("mode") == "live":
+            raise WorkflowError("live_component", f"Node '{node_id}' follows the latest version of a component, which "
+                                                  "a step of a subpipeline cannot; pin it at one first", node_id)
     validate_graph(workflow, node_ids=members)
     order = _chain(workflow, members)
     engines = {checked_engine(node["config"].get("engine")) for node in members.values()}

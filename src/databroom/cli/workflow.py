@@ -44,6 +44,9 @@ def run_command(
     input_: Optional[List[str]] = typer.Option(None, "--input", "-i", help="Data of a source: NAME=PATH (repeatable)"),
     output: Optional[List[str]] = typer.Option(None, "--output", "-o",
                                                help="File of an output: NODE=PATH (repeatable)"),
+    component: Optional[List[str]] = typer.Option(None, "--component",
+                                                  help="Latest version of a pipeline, function or macro the workflow "
+                                                       "follows: ID=PATH (repeatable)"),
     engine: Optional[str] = typer.Option(None, "--engine", help="pandas, polars or auto, in place of the workflow's"),
     scope: str = typer.Option("all", "--scope", help="all, until, selection or branch"),
     target: Optional[List[str]] = typer.Option(None, "--target", help="Node of the scope (repeatable)"),
@@ -74,6 +77,7 @@ def run_command(
     from databroom.workflow.output import check_targets
 
     inputs, targets = _pairs(input_, "--input"), _pairs(output, "--output")
+    versions = _pairs(component, "--component")
     if cache_dir is None and (memory_mb is not None or disk_mb is not None):
         raise _wrong_option("--memory-mb and --disk-mb are the limits of what --cache-dir keeps: give it too")
     cache = None if cache_dir is None else wf.MemoryCache(disk=wf.DiskCache(cache_dir))
@@ -84,14 +88,16 @@ def run_command(
             plan = wf.plan_nodes(flow, scope=scope, targets=target or ())
             outputs = {node["id"]: node["config"].get("name") for node in flow.nodes
                        if node["kind"] == "output" and node["id"] in plan}
-            check_targets(outputs, targets, overwrite=overwrite, protected_paths=[*inputs.values(), workflow_file])
+            check_targets(outputs, targets, overwrite=overwrite,
+                          protected_paths=[*inputs.values(), *versions.values(), workflow_file])
         if report is not None:
-            _check_report(report, [*inputs.values(), workflow_file, *targets.values()], overwrite)
+            _check_report(report, [*inputs.values(), *versions.values(), workflow_file, *targets.values()], overwrite)
+        components = {key: wf.read_component(path) for key, path in versions.items()}
         _note_histories(flow, inputs)
         with custom.trusted() if trust_code else nullcontext():
             result = wf.run_workflow(flow, inputs=inputs, engine=engine, scope=scope, targets=target or (),
                                      base_dir=workflow_file.parent, error_policy=error_policy, cache=cache,
-                                     limits=limits, keep="results")
+                                     limits=limits, keep="results", components=components)
         _report(result)
         try:
             _publish(result, targets, overwrite, allow_partial, workflow_file)
@@ -171,6 +177,11 @@ def _report(result) -> None:
             taken = f" of {node.snapshot['taken_at']}" if node.snapshot["taken_at"] else ""
             console.print(f"Node '{escape(node.node_id)}': its snapshot{escape(str(taken))} is used, nothing is "
                           "computed", style="cyan", soft_wrap=True)
+    for node in result.nodes.values():
+        if node.component is not None:
+            console.print(f"Node '{escape(node.node_id)}': version {node.component['digest'][:12]} of "
+                          f"'{escape(node.component['name'] or node.component['id'])}' ({node.component['mode']})",
+                          style="dim", soft_wrap=True)
     for node in result.nodes.values():
         for item in node.conversions:
             console.print(f"Node '{escape(node.node_id)}': {item['rows']} rows of "

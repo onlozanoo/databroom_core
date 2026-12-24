@@ -21,6 +21,7 @@ from databroom.core.broom import Broom
 from databroom.core.execution import DEFAULT_SAMPLE_ROWS, StepExecutionError, _apply_at, register_datasets
 from databroom.core.snapshots import file_sha256
 from databroom.workflow.cache import RESERVE_BYTES, Known, MemoryCache, digest, semantic_digest
+from databroom.workflow.components import given_components
 from databroom.workflow.engines import EngineChoice, resolve_engines, working_engine
 from databroom.workflow.graph import input_edges, plan_nodes, validate_graph
 from databroom.workflow.limits import MEMORY, OFF, resolve_cache_policies, resolve_limits
@@ -60,7 +61,8 @@ class NodeRun:
 
     ``failures``: every time it failed (``{"message", "type", "seconds"}``), also when it worked in the end.
     ``fallback``: what was used in its place after failing (``{"kind": "input" | "connection", "node"}``).
-    ``snapshot``: the one it gave instead of computing anything (``{"path", "sha256", "taken_at"}``)."""
+    ``snapshot``: the one it gave instead of computing anything (``{"path", "sha256", "taken_at"}``).
+    ``component``: what it was made from and the version it used (``{"id", "name", "mode", "digest"}``)."""
 
     node_id: str
     status: str
@@ -78,6 +80,7 @@ class NodeRun:
     failures: List[Dict[str, Any]] = field(default_factory=list)
     fallback: Optional[Dict[str, str]] = None
     snapshot: Optional[Dict[str, Any]] = None
+    component: Optional[Dict[str, Any]] = None
     error: Optional[BaseException] = field(default=None, repr=False)  # the last thing raised (not in to_dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -87,7 +90,8 @@ class NodeRun:
                 "conversions": [dict(item) for item in self.conversions], "seconds": self.seconds,
                 "code": self.code, "message": self.message, "failures": [dict(item) for item in self.failures],
                 "fallback": None if self.fallback is None else dict(self.fallback),
-                "snapshot": None if self.snapshot is None else dict(self.snapshot)}
+                "snapshot": None if self.snapshot is None else dict(self.snapshot),
+                "component": None if self.component is None else dict(self.component)}
 
 
 @dataclass
@@ -272,7 +276,8 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
                  base_dir: Any = None, progress: Optional[Callable[[str, str], None]] = None,
                  error_policy: Optional[str] = None, limits: Optional[Mapping[str, Any]] = None,
                  default_limits: Optional[Mapping[str, Any]] = None, keep: str = KEEP_ALL,
-                 interrupt: Optional[Callable[[], None]] = None) -> RunResult:
+                 interrupt: Optional[Callable[[], None]] = None,
+                 components: Optional[Mapping[str, Mapping[str, Any]]] = None) -> RunResult:
     """
     Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
 
@@ -300,6 +305,8 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         error_policy: ``"fail_fast"`` (the first node that fails stops the run) or ``"fail_branch"`` (what does not
             depend on it goes on), in place of the workflow's.
         base_dir: where relative paths in the workflow's definitions start (the folder of its file).
+        components: the latest version of the components that the workflow follows (``component.mode`` ``"live"``), by
+            the id of each one (see :func:`read_component`).
 
     Raises:
         WorkflowError: nothing ran: the graph cannot run, a node kind is not supported, a source cannot be found
@@ -318,6 +325,7 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         raise _request_error(f"'keep' is one of {', '.join(KEEP)}")
     allowed = resolve_limits(workflow, limits=limits, default_limits=default_limits)
     resolve_engines(workflow, engine=engine, default_engine=default_engine)  # a wrong one, before anything else
+    workflow, made_from = given_components(workflow, components)
     plan = plan_nodes(workflow, scope=scope, targets=targets)
     validate_graph(workflow, node_ids=plan)
     nodes = {node["id"]: node for node in workflow.nodes}
@@ -397,6 +405,8 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
     files = tuple(dict.fromkeys([path for source in sources.values() for path in source.files]
                                 + [item["path"] for items in pinned.values() for item in items.values()]))
     for node in asked.nodes:
+        if node["id"] in results and node["id"] in made_from and "snapshot" not in node:
+            results[node["id"]].component = made_from[node["id"]]
         if "snapshot" in node and node["id"] in results:
             results[node["id"]].snapshot = {"path": sources[node["id"]].path, "sha256": node["snapshot"]["sha256"],
                                             "taken_at": node["snapshot"].get("taken_at")}
