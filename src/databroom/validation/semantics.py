@@ -396,9 +396,9 @@ def written(values: pl.Series) -> pl.Series:
     if kind == pl.Time:
         return _hour_text(values)
     if kind.is_temporal():
-        found = time_text(split_time(values), kind == pl.Duration)
+        found: pl.Series = time_text(split_time(values), kind == pl.Duration)
         return pl.Series(found.str.strip_suffix("T00:00:00")) if kind == pl.Date else found
-    return values.cast(pl.String)
+    return pl.Series(values.cast(pl.String))
 
 
 def written_nested(values: pa.Array) -> pl.Series:

@@ -12,9 +12,10 @@ not in [public-api.md](public-api.md) and can change in any version.
 | V02 | Reading datasets; structure, types and profile layers; pairs of columns | done |
 | V03 | Matching records; analysing and suggesting keys | done |
 | V04 | Comparing values, tolerances by level, acceptance rules | done |
-| V05 onwards | Details on disk, partitions, engine, interface, export, code | not started |
+| V05 | Details on disk read by pages; comparing by parts what does not fit in memory | done |
+| V06 onwards | Engine, interface, export, code | not started |
 
-Nothing runs the layers together yet, and the values that differ are counted, not listed.
+Nothing runs the layers together yet.
 
 ## Documents
 
@@ -178,7 +179,9 @@ the `matching` layer of a run. Rows are numbered from 0, in the order of each da
 - `handles` are datasets to read the rows from: `pairs`, `missing`, `extra`, `ambiguous` (with the side and the reason) and
   `groups` (how many rows each key has, and how many match). All but `pairs` hold **values of the keys**, in `key.<column>`,
   written alike on both sides: equal keys are the same there, and only them. When the types are different they can be text, and
-  moments are in UTC. They are in memory; V05 writes them to disk.
+  moments are in UTC. They are in memory, or in the store of the run (see "Details on the disk").
+- `group` also has `group_sums`: what the columns of numbers of each group add up to on each side. They are floats, rounded as
+  floats are: to look at where a group is different, not to decide.
 
 Values are compared exactly whatever their types: whole numbers never go through a float, `-0.0` is `0.0`, a date is its
 midnight, and a moment is the same in any unit or zone. Text is compared letter by letter, without changing case, spaces or
@@ -192,8 +195,8 @@ missing values are not suggested. A key that fails in the working data goes afte
 it. Its `complete` is false when a limit was reached: then an empty list does not mean that there is no key. Nothing is used
 without being asked for.
 
-The columns needed are held in memory. With a budget, the work is refused (`resource_exhausted`) when they are not expected to
-fit; without one there is no limit. Measured once (5 million rows on each side, 4 columns, Parquet; the same machine as above):
+The columns needed are held in memory. With a budget and a store they are compared by parts when they do not fit, and with a
+budget alone the work is refused (`resource_exhausted`); without a budget there is no limit. Measured once (5 million rows on each side, 4 columns, Parquet; the same machine as above):
 
 | Work | Time | Peak of memory |
 |---|---|---|
@@ -254,7 +257,7 @@ For each column: `content.status`, `.compared`, `.exact`, `.accepted`, `.rejecte
 difference from a reference of 0 has an infinite `max_relative`, so a limit rejects it. For the
 layer, the same counts of cells, `content.rows.*` and `content.columns.*`. The order of the rows changes none of them.
 
-One pair of columns is held in memory at a time. V05 adds where the differences are.
+One pair of columns is held in memory at a time, or some of its rows (see "What does not fit in memory").
 
 ### Tolerances and acceptance
 
@@ -282,6 +285,68 @@ Measured once (5 million rows on each side, a key and 3 more columns, Parquet; t
 column within the tolerance and another rejected, after 1.7 s of matching by a whole number. The peak of memory is that of the
 matching, 1.2 GB.
 
+### Details on the disk
+
+An `ExecutionContext` with an `artifact_store` and a `run_id` writes the rows and the values that were found, and the layers have
+an `ArtifactRef` to each detail. Without a store nothing is written.
+
+| Kind | Rows |
+|---|---|
+| `matching.pairs`, `.missing`, `.extra`, `.ambiguous`, `.groups`, `.group_sums` | Those of the `handles` of the matching, that are then read from here. The pairs of `positional` are not written: they are the nth with the nth |
+| `content.differences` | One for each value that is not the same: `column` (of the reference), `reference_row`, `working_row`, `status` (`accepted`, `rejected`), `reference` and `working` as texts that lose nothing (`null` is a missing value), `delta` for numbers, and `key.<column>` with the key as the reference has it |
+| `source.table` | A CSV that `open_dataset(..., context=...)` wrote as Parquet, to read it by blocks |
+
+A detail without rows has no reference: the metrics say that there are none.
+
+`ArtifactStore(root, disk_bytes=None)` is a folder of its own. `write_batches(kind, batches, run_id=...)` and `writer(...)` write;
+`query(ref, filters, order, offset, limit)` gives a page (200 rows unless asked otherwise, 1000 at most) and how many rows there are
+with those filters; `dataset(ref)` reads all of it by blocks; `persist(ref)` keeps a detail; `evict(cache_only=True, run_id=None)`
+deletes the others; `refresh(ref)` says how a reference is now.
+
+- A detail gets its name when it is whole. Cancelling, or a full disk, deletes what was being written and touches nothing else.
+- When there is no room for a detail the comparison goes on: its counts are right, the reference is `omitted` and a
+  `details_omitted` says why. By parts the disk is needed for the work itself, and it is refused.
+- Filters are `{"column", "operator", "value"}` and an order is `{"column", "descending"}`: data, never code. Columns and types are
+  checked (`invalid_spec`). `!=` also finds the missing values. What is equal in the order stays as it was written, so a row is
+  never in two pages.
+- An order holds in memory the rows up to the end of the page: a page far down a detail of many millions takes as much as them.
+- A reference that comes from a file is not trusted to say which file to open: only names that a store gives are.
+- Evicting only deletes files with such names. A detail that is being read stays, in Windows.
+- Details hold values of the data. They are where the store is and nowhere else.
+
+### What does not fit in memory
+
+With a `memory_bytes` and a store, `match_records`, `analyze_key` and `compare_content` work by parts when the columns are not expected
+to fit, or turn out not to. `partitions=` asks `match_records` for so many, whatever the size. The result is the same: metrics,
+diagnostics, and rows in the same order. `partition_pairs` gives the parts, for work of another kind.
+
+- **Rows are put together** by cutting both datasets by a digest of the key (of the whole row for `multiset`). The digest only says
+  in which part a row is; inside it the values are compared as they are.
+- A key with most of the rows is no trouble for `key`, `group` and `multiset`: they count, and hold the different values only.
+  `occurrence` needs all the rows of a key together, and is refused when they do not fit.
+- **Values are compared** by blocks of rows that go together. When the rows are in the same order on both sides nothing is written
+  for it; otherwise both columns are cut on the disk, one pair of columns at a time.
+- A column that fails further down is not compared at all, as in memory.
+- `suggest_keys` still needs to hold each candidate of the reference in memory.
+- Without a budget everything is done in memory, however large. V06 or the interface has to give one.
+- A Parquet file is read in place. A CSV that polars would open is, too, when `open_dataset` has a `context` with a store. Excel, JSON
+  and pickle files are loaded, and so are tables in memory: the budget does not count what was already there.
+
+The budget is a limit to plan with. It counts what the comparison holds, not what the engines take for themselves, which does not
+grow with the data. Measured once (9 million rows on each side, 4 columns, Parquet, 350 MB in all; 12 threads; RAM of the process
+over what it had before):
+
+| Work | Memory | Time (matching + content) | Peak of RAM | Disk |
+|---|---|---|---|---|
+| `key`, rows in another order, 450,000 differences | no limit | 6 + 10 s | 2.0 GB | 83 MB |
+| the same | 200 MB | 10 to 14 + 21 to 24 s | 0.5 to 0.7 GB | 666 MB |
+| `occurrence`, the same | 200 MB | 23 + 26 s | 0.6 GB | 666 MB |
+| `positional`, all the same | 200 MB | 0 + 11 s | 0.4 GB | 292 MB |
+| `multiset`, 4 columns | 200 MB | 22 s | 0.6 GB | 607 MB |
+| `group`, key and 3 columns | 200 MB | 46 s | 0.6 GB | 870 MB |
+
+A page of 200 of those differences, filtered by column and ordered by `delta`, takes less than 0.1 s.
+
 ## Where the next parts go
 
 ### Core
@@ -294,7 +359,7 @@ matching, 1.2 GB.
 | Profile | `core/profiling.py::profile_data` | For the data table. It holds the whole table, turns decimals into floats and counts NaN as missing: `validation/profiling.py` does not |
 | Memory of a table | `core/memory.py::frame_buffers` | |
 | Identity | `core/snapshots.py::file_sha256`, `workflow/sources.py::source_key` | |
-| Results in memory | `workflow/cache.py::MemoryCache` | There is no shared manager of RAM and disk: Pipeline Builder D08 plans it |
+| Results in memory | `workflow/cache.py::MemoryCache` | There is no shared manager of RAM and disk: Pipeline Builder D08 is adding limits; V06 has to turn them into the `ResourceBudget` of a run |
 | Cancel, progress | `cancel=` (a function) and `on_event=` of `workflow/executor.py` | `CancelToken` wraps the same function |
 | Compare by unique keys | operation `reconcile` (`core/ops/validation.py`) | Refuses repeated keys and rounds nothing; kept as it is |
 | Code | `generators/base.py::CodeGenerator`, `generators/emitters/` | Refuses what it cannot translate |
