@@ -115,6 +115,9 @@ class _Moments:
     def total(self) -> Fraction:
         return Fraction(self._sum, 1 << self._SHIFT)
 
+    def mean_square(self) -> Fraction:
+        return Fraction(self._squares, self.count << 2 * self._SHIFT)
+
     def variance(self) -> Optional[Fraction]:
         """Of a sample (divided by the count less one), or ``None`` with fewer than two values."""
         if self.count < 2:

@@ -2,10 +2,12 @@
 
 Under construction (docs/validation-mvp-integration.md): it is not part of the public API yet and can change in any
 version. Today it reads datasets, compares their structure and their types, puts their profiles side by side and matches
-their records. It does not compare values yet.
+their records, compares their values with tolerances and says whether the result is good enough.
 """
 
+from databroom.validation.acceptance import AcceptanceResult, RuleOutcome, evaluate_acceptance
 from databroom.validation.adapters import CAPABILITIES, open_dataset
+from databroom.validation.content import COMPARISON, ValueComparison, compare_content, compare_value
 from databroom.validation.contracts import (ACCEPTANCE, COVERAGE, DESCRIPTIVE_LAYERS, DETAIL_STATES, ENGINES,
                                             EQUIVALENCE, ERROR_CODES, EXACTNESS, EXECUTION, EXECUTION_MODES, FRESHNESS,
                                             KEYED_STRATEGIES, LAYERS, MAX_PAGE_ROWS, NULL_POLICIES, OPERATORS,
@@ -26,12 +28,15 @@ from databroom.validation.schema import (RESULT_FORMAT, RESULT_VERSION, SESSION_
                                          load_result, load_session, load_spec, result_schema, session_schema)
 from databroom.validation.semantics import LOGICAL_TYPES
 from databroom.validation.structure import compare_structure, compare_types
+from databroom.validation.tolerances import effective_profile, resolve_tolerance
 
 __all__ = [
     "open_dataset", "compare_structure", "compare_types", "profile_dataset", "compare_profiles",
     "exact_name_mapping", "resolve_mapping", "suggest_column_maps", "MappingCandidate", "CAPABILITIES", "LOGICAL_TYPES",
     "match_records", "matching_layer", "analyze_key", "suggest_keys", "KeyDiagnostics", "KeyQuality", "KeyCandidate",
     "KeySuggestions",
+    "compare_content", "compare_value", "ValueComparison", "COMPARISON", "resolve_tolerance", "effective_profile",
+    "evaluate_acceptance", "AcceptanceResult", "RuleOutcome",
     "SESSION_FORMAT", "SESSION_VERSION", "SPEC_FORMAT", "SPEC_VERSION", "RESULT_FORMAT", "RESULT_VERSION",
     "load_session", "dump_session", "load_spec", "dump_spec", "load_result", "dump_result", "canonical_digest",
     "session_schema", "result_schema",

@@ -96,6 +96,10 @@ def unreadable(kind: pa.DataType) -> Optional[str]:
     return f"the type {kind} is not supported" if describe(kind)[0] == "other" else None
 
 
+#: What Arrow and polars raise with values that they do not take. A panic of polars is not an ``Exception``.
+ENGINE_FAILURES = (pa.ArrowException, NotImplementedError, pl.exceptions.PolarsError, pl.exceptions.PanicException)
+
+
 def canonical(array: Any) -> pa.Array:
     """An Arrow array in the one form that both engines share: a single block, and text of a single kind."""
     if isinstance(array, pa.ChunkedArray):
@@ -260,7 +264,7 @@ def polars_column(series: pl.Series, name: Dict[str, Any]) -> Tuple[ColumnSpec, 
     try:
         kind = series.clear().to_arrow().type
         reason = unreadable(kind)
-    except (pa.ArrowException, pl.exceptions.PolarsError, TypeError, ValueError, NotImplementedError) as exc:
+    except (*ENGINE_FAILURES, TypeError, ValueError) as exc:
         return _refused(name, physical, "other", f"Arrow cannot hold its values: {exc}", int(series.null_count()))
     logical, details = describe(kind)
     if reason is not None:
@@ -293,10 +297,31 @@ def _unknown_zone(kind: pa.DataType) -> bool:
     return False
 
 
+def entries(values: pa.Array) -> pa.Array:
+    """A map as the list of keys and values that it is."""
+    if not pa.types.is_map(values.type):
+        return values
+    pairs = pa.StructArray.from_arrays([values.keys, values.items], ["key", "value"])
+    places = pa.array(values.offsets.to_numpy())  # a copy: with those of a cut map there can be no nulls
+    return pa.ListArray.from_arrays(places, pairs, mask=pa.array(values.is_null().to_numpy(zero_copy_only=False)))
+
+
 def as_polars(array: pa.Array) -> pa.Array:
     """A block of a file with the Arrow types it has once polars loads it."""
     if _unknown_zone(array.type):
         return canonical(array)
+    if pa.types.is_nested(array.type):  # the oldest polars reads some lists wrongly: it only says their type
+        kind = pl.Series(pl.from_arrow(pa.array([], array.type))).to_arrow().type
+        if not pa.types.is_map(kind):  # new versions have maps
+            array = entries(array)
+        if array.type == kind:
+            return array
+        try:
+            found = array.cast(kind)
+            found.validate()
+            return found
+        except (pa.ArrowException, NotImplementedError):  # such as a map inside a list: its values are the same
+            return array
     return canonical(pl.Series(pl.from_arrow(array)).to_arrow())
 
 
