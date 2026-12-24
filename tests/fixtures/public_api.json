@@ -2572,7 +2572,7 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, cached_in=None, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, failures=<factory>, fallback=None, error=None)"
+      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, cached_in=None, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, failures=<factory>, fallback=None, snapshot=None, error=None)"
      },
      "approximate": {
       "kind": "attribute",
@@ -2621,6 +2621,10 @@
      "seconds": {
       "kind": "attribute",
       "value": "0.0"
+     },
+     "snapshot": {
+      "kind": "attribute",
+      "value": "None"
      },
      "to_dict": {
       "kind": "method",
@@ -2703,6 +2707,16 @@
     "type": "tuple",
     "value": "('all', 'until', 'selection', 'branch')"
    },
+   "SnapshotState": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, outdated, missing)"
+     }
+    }
+   },
    "WorkflowDefinition": {
     "bases": [],
     "kind": "class",
@@ -2781,6 +2795,10 @@
     "kind": "function",
     "signature": "(workflow)"
    },
+   "node_fingerprint": {
+    "kind": "function",
+    "signature": "(workflow, node_id, *, inputs=None, base_dir=None)"
+   },
    "node_ports": {
     "kind": "function",
     "signature": "(node)"
@@ -2824,6 +2842,18 @@
    "semantic_digest": {
     "kind": "function",
     "signature": "(workflow)"
+   },
+   "set_snapshot": {
+    "kind": "function",
+    "signature": "(workflow, node_id, snapshot)"
+   },
+   "snapshot_states": {
+    "kind": "function",
+    "signature": "(workflow, *, inputs=None, base_dir=None)"
+   },
+   "take_snapshot": {
+    "kind": "function",
+    "signature": "(result, node_id, folder, *, base_dir=None)"
    },
    "validate_graph": {
     "kind": "function",

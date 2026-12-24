@@ -110,6 +110,15 @@
         "config": {"type": "object"},
         "bindings": {"type": "object"},
         "cache": {"enum": ["auto", "memory", "disk", "off"]},
+        "snapshot": {
+          "type": "object",
+          "required": ["path", "sha256"],
+          "properties": {
+            "path": {"$ref": "#/$defs/text"},
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "origin": {"type": "object"}
+          }
+        },
         "on_error": {
           "type": "object",
           "properties": {
