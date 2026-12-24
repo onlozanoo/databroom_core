@@ -2590,14 +2590,6 @@
       "kind": "method",
       "signature": "(self, ref)"
      },
-     "details_of": {
-      "kind": "method",
-      "signature": "(self, run_id)"
-     },
-     "discard": {
-      "kind": "method",
-      "signature": "(self, run_id, known)"
-     },
      "evict": {
       "kind": "method",
       "signature": "(self, cache_only=True, *, run_id=None)"

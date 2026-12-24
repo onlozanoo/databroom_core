@@ -494,8 +494,8 @@ def validate(reference: c.DatasetHandle, working: c.DatasetHandle, spec: c.Valid
     The ``context`` has the budget (without one, half of the memory that is free), the store for the details and for
     what does not fit in memory, how to cancel, and ``progress``: a function that takes ``{"run_id", "binding_id",
     "mode", "phase", ...}``. The phases are ``waiting`` (another full run is working), ``planning``, ``layer`` (with
-    ``layer``, ``done``, ``total``), ``reading`` and ``finished``. ``revisions`` are those of the data when who asks knows them;
-    otherwise, for a full run, the identity of each dataset.
+    ``layer``, ``done``, ``total``), ``reading`` and ``finished``. ``revisions`` are those of the data when who asks
+    knows them; otherwise, for a full run, the identity of each dataset.
     """
     c._is(spec, c.ValidationSpec, "spec")
     for side, handle in zip(_SIDES, (reference, working)):
