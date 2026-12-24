@@ -4,9 +4,9 @@ A workflow is a graph of data operations::
 
     {"format": "databroom-workflow", "version": 1, "id": "wf_…", "name": "…",
      "definition": {"parameters": [{"id", "type", "default"?, "nullable"?}],
-                    "nodes": [{"id", "kind", "config", "bindings"?, "on_error"?}],
+                    "nodes": [{"id", "kind", "config", "bindings"?, "on_error"?, "cache"?}],
                     "edges": [{"id", "from": {"node", "port"}, "to": {"node", "port"}, "order"?}]},
-     "execution": {"mode", "error_policy", "engine", "cache_policy"},
+     "execution": {"mode", "error_policy", "engine", "cache_policy", "limits"},
      "presentation": {"positions", "groups", "annotations", "viewport"},
      "export_preferences": {"order_mode", "preferred_order"},
      "metadata": {"description"}}
@@ -37,7 +37,9 @@ FALLBACKS = ("input", "connection")
 MAX_RETRIES = 10
 MAX_WAIT_SECONDS = 300
 ENGINES = ("inherit", "auto", "pandas", "polars")
-CACHE_POLICIES = ("auto",)
+CACHE_POLICIES = ("auto", "memory", "disk", "off")
+LIMITS = ("memory_mb", "disk_mb", "parallel")
+MAX_PARALLEL = 16
 _EXECUTION = {"mode": EXECUTION_MODES, "error_policy": ERROR_POLICIES, "engine": ENGINES,
               "cache_policy": CACHE_POLICIES}
 _SECTIONS = ("execution", "presentation", "export_preferences", "metadata")
@@ -221,6 +223,9 @@ def _checked(document: Any) -> Dict[str, Any]:
         value = document.get("execution", {}).get(key)
         if value is not None and value not in choices:
             raise _invalid(f"'execution.{key}' must be one of {', '.join(choices)}")
+    problem = limits_problem(document.get("execution", {}).get("limits", {}), "'execution.limits'")
+    if problem is not None:
+        raise _invalid(problem)
     _check_presentation(document.get("presentation", {}))
     return document
 
@@ -237,6 +242,8 @@ def _check_definition(definition: Dict[str, Any]) -> None:
         if not isinstance(node.get("bindings", {}), dict):
             raise _invalid(f"Node '{node_id}': 'bindings' must be an object", node_id)
         _check_rule(node_id, node.get("on_error", {}))
+        if "cache" in node and node["cache"] not in CACHE_POLICIES:
+            raise _invalid(f"Node '{node_id}': 'cache' is one of {', '.join(CACHE_POLICIES)}", node_id)
     for edge_id, edge in _items(_list(definition.get("edges"), "'edges'"), "Edge").items():
         for end in ("from", "to"):
             point = edge.get(end)
@@ -260,6 +267,20 @@ def _check_rule(node_id: str, rule: Any) -> None:
         raise _invalid(f"Node '{node_id}': 'on_error.safe_to_repeat' must be true or false", node_id)
     if "fallback" in rule and rule["fallback"] not in FALLBACKS:
         raise _invalid(f"Node '{node_id}': 'on_error.fallback' is one of {', '.join(FALLBACKS)}", node_id)
+
+
+def limits_problem(limits: Any, what: str) -> Optional[str]:
+    """What is wrong with the values of ``limits`` (``memory_mb``, ``disk_mb``, ``parallel``), if anything is."""
+    if not isinstance(limits, Mapping):
+        return f"{what} must be an object"
+    for key in ("memory_mb", "disk_mb"):
+        if limits.get(key) is not None and (not _number(limits[key]) or limits[key] < 0):
+            return f"{what}: '{key}' is a number of megabytes, 0 or more"
+    parallel = limits.get("parallel")
+    if parallel is not None and (not isinstance(parallel, int) or isinstance(parallel, bool)
+                                 or not 1 <= parallel <= MAX_PARALLEL):
+        return f"{what}: 'parallel' is a whole number from 1 to {MAX_PARALLEL}"
+    return None
 
 
 def _is_date(value: str) -> bool:

@@ -56,7 +56,7 @@ def flaky(monkeypatch):
 # -- stop or go on -----------------------------------------------------------------------------------------
 
 def test_the_first_failure_stops_everything_unless_told_otherwise(tmp_path):
-    result = wf.run_workflow(two_branches(), inputs=loans(tmp_path))
+    result = wf.run_workflow(two_branches(), inputs=loans(tmp_path), limits={"parallel": 1})  # "good" would be running
     assert (result.status, result.outputs, result.error_policy) == ("failed", {}, "fail_fast")
     assert statuses(result) == {"s": "success", "bad": "failed", "after": "blocked", "out_bad": "blocked",
                                 "good": "not_run", "out_good": "not_run"}

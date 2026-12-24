@@ -86,33 +86,88 @@ Notes:
 
 ## Workflows
 
-`python benchmarks/workflows.py` (about 20 seconds) measures workflows (docs/workflows.md) on made-up loans, one in
-twenty repeated, and a client for every ten of them, read from Parquet. *Linear* removes duplicates, filters and adds
-up by client. *Branches* cleans loans and clients apart, joins them, and from there gives the total by segment and a
-validation. Each time is the best of 3, on 2026-12-23 with the 1.0.2 development code, Python 3.11.1, pandas 2.3.3 and
-Windows, on the machine of the tables above.
+`python benchmarks/workflows.py` (some minutes; `--only cases` or `--only limits`, one of its two parts) measures
+workflows (docs/workflows.md) on made-up loans, one in twenty repeated, and a client for every ten of them, read from
+Parquet. *Linear* removes duplicates, filters and adds up by client. *Branches* cleans loans and clients apart, joins
+them, and from there gives the total by segment and a validation. Each time is the best of 3, on 2026-12-23 with the
+1.0.2 development code, Python 3.11.1, pandas 2.3.3 and Windows, on the machine of the tables above.
 
 | Loans | Case | pandas | polars | Computed | Cache (pandas / polars) |
 |---:|---|---:|---:|---:|---:|
-| 100,000 | linear, preview | 15 ms | 10 ms | 5 of 5 | 0 / 0 MB |
-| 100,000 | linear, full | 48 ms | 21 ms | 5 of 5 | 7 / 7 MB |
-| 100,000 | branches, preview | 39 ms | 23 ms | 10 of 10 | 0 / 0 MB |
-| 100,000 | branches, full | 198 ms | 46 ms | 10 of 10 | 23 / 14 MB |
-| 100,000 | branches, nothing changed | 4 ms | 3 ms | 2 of 10 | 23 / 14 MB |
-| 100,000 | branches, the last step changed | 20 ms | 6 ms | 3 of 10 | 23 / 14 MB |
-| 100,000 | branches, a step of the loans changed | 157 ms | 28 ms | 6 of 10 | 40 / 24 MB |
-| 1,000,000 | linear, preview | 32 ms | 16 ms | 5 of 5 | 0 / 0 MB |
-| 1,000,000 | linear, full | 367 ms | 136 ms | 5 of 5 | 66 / 66 MB |
-| 1,000,000 | branches, preview | 72 ms | 31 ms | 10 of 10 | 0 / 0 MB |
-| 1,000,000 | branches, full | 1,938 ms | 296 ms | 10 of 10 | 229 / 143 MB |
-| 1,000,000 | branches, nothing changed | 6 ms | 6 ms | 2 of 10 | 229 / 143 MB |
-| 1,000,000 | branches, the last step changed | 120 ms | 11 ms | 3 of 10 | 229 / 143 MB |
-| 1,000,000 | branches, a step of the loans changed | 1,674 ms | 171 ms | 6 of 10 | 399 / 237 MB |
+| 100,000 | linear, preview | 14 ms | 11 ms | 5 of 5 | 0 / 0 MB |
+| 100,000 | linear, full | 46 ms | 20 ms | 5 of 5 | 7 / 7 MB |
+| 100,000 | branches, preview | 39 ms | 21 ms | 10 of 10 | 0 / 0 MB |
+| 100,000 | branches, full | 179 ms | 38 ms | 10 of 10 | 23 / 9 MB |
+| 100,000 | branches, nothing changed | 6 ms | 5 ms | 2 of 10 | 23 / 9 MB |
+| 100,000 | branches, the last step changed | 20 ms | 8 ms | 3 of 10 | 23 / 9 MB |
+| 100,000 | branches, a step of the loans changed | 146 ms | 28 ms | 6 of 10 | 40 / 14 MB |
+| 1,000,000 | linear, preview | 33 ms | 15 ms | 5 of 5 | 0 / 0 MB |
+| 1,000,000 | linear, full | 342 ms | 123 ms | 5 of 5 | 66 / 66 MB |
+| 1,000,000 | branches, preview | 58 ms | 26 ms | 10 of 10 | 0 / 0 MB |
+| 1,000,000 | branches, full | 1,837 ms | 266 ms | 10 of 10 | 229 / 107 MB |
+| 1,000,000 | branches, nothing changed | 9 ms | 9 ms | 2 of 10 | 229 / 107 MB |
+| 1,000,000 | branches, the last step changed | 108 ms | 13 ms | 3 of 10 | 229 / 107 MB |
+| 1,000,000 | branches, a step of the loans changed | 1,538 ms | 169 ms | 6 of 10 | 399 / 164 MB |
 
 *Computed* counts the nodes not taken from the cache; the two outputs always count, and only pass on what they receive.
 When a step of the loans changes, the clients are not read or cleaned again: most of what remains is the join, which is
-also most of the first run. The cache is the size of the tables it holds, and keeps the results of before a change
-until it needs the room.
+also most of the first run. The cache is the size of the tables it holds, with the columns that several of them share
+counted once, and keeps the results of before a change until it needs the room.
+
+### Limits
+
+The rest is with 1,000,000 loans.
+
+**Branches at the same time.** The time of a complete run with nothing in the cache, by how many nodes run at once.
+*Four branches of a table* sort and add up the same loans, once without the repeated ones; *four CSV files* are read,
+cleaned and added up apart.
+
+| At once | joined branches, pandas | joined branches, polars | four branches of a table, pandas | four branches of a table, polars | four CSV files, pandas | four CSV files, polars |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 2,047 ms | 401 ms | 1,139 ms | 321 ms | 2,009 ms | 645 ms |
+| 2 | 2,214 ms | 310 ms | 776 ms | 268 ms | 1,182 ms | 487 ms |
+| 4 | 2,249 ms | 285 ms | 727 ms | 261 ms | 849 ms | 453 ms |
+
+It helps where there is separate work to do. When one step takes most of the time, as the join of the first graph, there
+is nothing to run beside it, and pandas can even take a little longer. polars already uses every core for one node, so it
+gains less. From two to four at once the gain is small, and there are more tables in memory at the same time: two is the
+default.
+
+**A cache without room for everything.** Fifteen edits in a row, by turns of the last step and of a step of the loans, with
+room for a part of what the whole session would keep. The usual rule (the result used longest ago goes first) against
+the one of `MemoryCache` (what takes the least time to have again, for the memory it uses). The median of 3 sessions.
+
+| Room for | Engine | Least recently used | By what it saves |
+|---:|---|---:|---:|
+| 50% (284 MB) | pandas | 7.00 s, 23 computed | 8.75 s, 32 computed |
+| 25% (142 MB) | pandas | 18.44 s, 85 computed | 13.59 s, 59 computed |
+| 50% (111 MB) | polars | 1.01 s, 28 computed | 0.79 s, 23 computed |
+| 25% (55 MB) | polars | 1.41 s, 45 computed | 1.36 s, 41 computed |
+
+With little room it saves a quarter of the time in pandas. It is not always better: with half of the room, pandas was
+faster with the usual rule. Counting also how many times each result was used, as some caches do, made it worse than the
+usual rule in several cases, so it is not counted.
+
+**Results on disk.** The graph with branches: computed, computed with every result written (`cache_policy: "disk"`), and in
+another session, after its last step changed.
+
+| Engine | Computed | Computed and written | After closing, from the disk | On disk |
+|---|---:|---:|---:|---:|
+| pandas | 1,790 ms | 2,779 ms | 447 ms | 27 MB |
+| polars | 252 ms | 435 ms | 44 ms | 18 MB |
+
+Writing all of it takes from half to three quarters of what computing it did, which is why by default only what would take 2 seconds or more
+to have again is written.
+
+**Memory of a run.** The most a new process takes to run the four branches of a table, one at a time.
+
+| Engine | Peak keeping every table | Peak keeping the results |
+|---|---:|---:|
+| pandas | 397 MB | 267 MB |
+| polars | 515 MB | 358 MB |
+
+With `keep="results"`, as in the command line and Databroom GUI, a table is let go when the last node that uses it is
+done.
 
 ## What the automatic engine does
 

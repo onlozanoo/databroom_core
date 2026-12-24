@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from databroom.core import pipeline_io, registry
 from databroom.workflow.engines import checked_engine
 from databroom.workflow.graph import input_edges, validate_graph
+from databroom.workflow.limits import AUTO, resolve_cache_policies, strictest
 from databroom.workflow.model import WorkflowDefinition, WorkflowError, parse_workflow
 from databroom.workflow.registry import RESULT, own_rule, ports_of
 
@@ -180,7 +181,7 @@ def collapse_to_subpipeline(workflow: WorkflowDefinition, node_ids: Sequence[str
                             label: Optional[str] = None) -> Tuple[WorkflowDefinition, str]:
     """
     The workflow with the chain of ``node_ids`` as one subpipeline node, and that node's id. ``workflow`` is not
-    changed. Nothing runs.
+    changed. Nothing runs. Of where their results may be kept (``cache``), the new node takes the strictest.
 
     Raises:
         WorkflowError: ``invalid_request`` (no node, or one that is not there), ``not_linear`` (they are not a chain
@@ -220,6 +221,10 @@ def collapse_to_subpipeline(workflow: WorkflowDefinition, node_ids: Sequence[str
     node = {"id": new_id, "kind": "subpipeline",
             "config": {"pipeline": pipeline_io.build_document(steps, datasets.pinned),
                        **({"engine": engine} if engine else {})}}
+    policies = resolve_cache_policies(workflow)
+    policy = strictest(policies[member] for member in members)
+    if policy != (workflow.document.get("execution", {}).get("cache_policy") or AUTO):
+        node["cache"] = policy
     if label:
         node["label"] = label
 

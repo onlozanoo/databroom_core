@@ -224,6 +224,28 @@ def copy_df(df):
     return df.copy(deep=not _PANDAS_COPY_ON_WRITE)
 
 
+def separate_view(df):
+    """
+    The same data in a DataFrame of its own, to read it in another thread at the same time. Nothing is copied.
+
+    pandas builds tables to look up labels the first time they are needed and every copy of a DataFrame shares them,
+    even while they are half built; this one has its own.
+    """
+    if is_polars(df):
+        return df
+    view = df.copy(deep=False)
+    view.index, view.columns = _separate_index(df.index), _separate_index(df.columns)
+    return view
+
+
+def _separate_index(index: pd.Index) -> pd.Index:
+    if isinstance(index, pd.RangeIndex):
+        return pd.RangeIndex(index.start, index.stop, index.step, name=index.name)
+    if isinstance(index, pd.MultiIndex):
+        return index.copy(deep=True)
+    return pd.Index(index.array, dtype=index.dtype, name=index.name, copy=False)
+
+
 def shape(df) -> Tuple[int, int]:
     """(rows, columns)."""
     return tuple(df.shape)  # type: ignore[return-value]

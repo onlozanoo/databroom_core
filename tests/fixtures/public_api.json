@@ -112,11 +112,15 @@
   ],
   "workflow run": [
    "--allow-partial",
+   "--cache-dir",
+   "--disk-mb",
    "--engine",
    "--error-policy",
    "--input",
+   "--memory-mb",
    "--output",
    "--overwrite",
+   "--parallel",
    "--report",
    "--scope",
    "--target",
@@ -2467,12 +2471,44 @@
    "CACHE_POLICIES": {
     "kind": "constant",
     "type": "tuple",
-    "value": "('auto',)"
+    "value": "('auto', 'memory', 'disk', 'off')"
    },
    "DEFAULT_CACHE_BYTES": {
     "kind": "constant",
     "type": "int",
     "value": "536870912"
+   },
+   "DEFAULT_DISK_BYTES": {
+    "kind": "constant",
+    "type": "int",
+    "value": "2147483648"
+   },
+   "DEFAULT_PARALLEL": {
+    "kind": "constant",
+    "type": "int",
+    "value": "2"
+   },
+   "DiskCache": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, folder, max_bytes=2147483648, secret=None)"
+     },
+     "clear": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "shrink": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "usage": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
    },
    "ENGINES": {
     "kind": "constant",
@@ -2515,9 +2551,13 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, max_bytes=536870912)"
+      "signature": "(self, max_bytes=536870912, disk=None)"
      },
      "clear": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "shrink": {
       "kind": "method",
       "signature": "(self)"
      },
@@ -2532,7 +2572,7 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, failures=<factory>, fallback=None, error=None)"
+      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, cached_in=None, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, failures=<factory>, fallback=None, error=None)"
      },
      "approximate": {
       "kind": "attribute",
@@ -2541,6 +2581,10 @@
      "cached": {
       "kind": "attribute",
       "value": "False"
+     },
+     "cached_in": {
+      "kind": "attribute",
+      "value": "None"
      },
      "code": {
       "kind": "attribute",
@@ -2594,6 +2638,28 @@
     "type": "tuple",
     "value": "('full', 'preview')"
    },
+   "RunLimits": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, memory_mb=None, disk_mb=None, parallel=2)"
+     },
+     "disk_mb": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "memory_mb": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "parallel": {
+      "kind": "attribute",
+      "value": "2"
+     }
+    }
+   },
    "RunResult": {
     "bases": [],
     "kind": "class",
@@ -2613,6 +2679,10 @@
      "error_policy": {
       "kind": "attribute",
       "value": "'fail_fast'"
+     },
+     "kept": {
+      "kind": "method",
+      "signature": "(self, node_id)"
      },
      "seconds": {
       "kind": "attribute",
@@ -2731,13 +2801,21 @@
     "kind": "function",
     "signature": "(result, targets, *, overwrite=False, protected_paths=(), cancel=None, allow_partial=False)"
    },
+   "resolve_cache_policies": {
+    "kind": "function",
+    "signature": "(workflow)"
+   },
    "resolve_engines": {
     "kind": "function",
     "signature": "(workflow, *, engine=None, default_engine=None, dataset_engines=None)"
    },
+   "resolve_limits": {
+    "kind": "function",
+    "signature": "(workflow, *, limits=None, default_limits=None)"
+   },
    "run_workflow": {
     "kind": "function",
-    "signature": "(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None, error_policy=None)"
+    "signature": "(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None, error_policy=None, limits=None, default_limits=None, keep='all', interrupt=None)"
    },
    "save_workflow": {
     "kind": "function",
