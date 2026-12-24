@@ -767,17 +767,17 @@ class ArtifactStore:
                 if not self._running[folder]:
                     del self._running[folder]
 
-    def details_of(self, run_id: str) -> FrozenSet[str]:
+    def _details_of(self, run_id: str) -> FrozenSet[str]:
         """The locators of the details that a run has in the cache."""
         start = f"cache/{_run_folder(run_id)}/"
         with self._lock:
             return frozenset(locator for locator, _ in self._files() if locator.startswith(start))
 
-    def discard(self, run_id: str, known: FrozenSet[str]) -> None:
+    def _discard_new(self, run_id: str, known: FrozenSet[str]) -> None:
         """Delete the details that a run wrote after those that were ``known``: they are of work that did not end. A
         source stays, because somebody may be reading it."""
         with self._lock:
-            for locator in self.details_of(run_id) - known:
+            for locator in self._details_of(run_id) - known:
                 if not locator.split("/")[-1].startswith("source."):
                     _delete(self._root / locator)
             self._details = self._measured()

@@ -334,7 +334,7 @@ class _Run:
     def _layer(self, step: LayerPlan) -> c.LayerResult:
         """A layer, or why there is none. What it wrote before it stopped is deleted."""
         store = self.context.artifact_store
-        before = frozenset() if store is None else store.details_of(self.run_id)
+        before = frozenset() if store is None else store._details_of(self.run_id)
         work = {"structure": self._structure, "types": self._types, "profile": self._profile, "matching": self._match,
                 "content": self._content}
         try:
@@ -355,7 +355,7 @@ class _Run:
             debug_log(f"Layer '{step.layer_id}' failed: {type(exc).__name__}: {exc}", "VALIDATION")
             execution, code, message = "error", "unexpected_error", f"{type(exc).__name__}: {exc}"
         if store is not None:
-            store.discard(self.run_id, before)
+            store._discard_new(self.run_id, before)
         return c.LayerResult(step.layer_id, execution, "not_evaluated", diagnostics=(
             c.Diagnostic(code, message, "info" if execution == "cancelled" else "error"),))
 
@@ -493,8 +493,8 @@ def validate(reference: c.DatasetHandle, working: c.DatasetHandle, spec: c.Valid
 
     The ``context`` has the budget (without one, half of the memory that is free), the store for the details and for
     what does not fit in memory, how to cancel, and ``progress``: a function that takes ``{"run_id", "binding_id",
-    "mode", "phase", ...}``, with the phases ``waiting`` (another full run is working), ``planning``, ``layer`` (``layer``,
-    ``done``, ``total``), ``reading`` and ``finished``. ``revisions`` are those of the data when who asks knows them;
+    "mode", "phase", ...}``. The phases are ``waiting`` (another full run is working), ``planning``, ``layer`` (with
+    ``layer``, ``done``, ``total``), ``reading`` and ``finished``. ``revisions`` are those of the data when who asks knows them;
     otherwise, for a full run, the identity of each dataset.
     """
     c._is(spec, c.ValidationSpec, "spec")
