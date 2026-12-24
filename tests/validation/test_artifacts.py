@@ -136,7 +136,7 @@ def test_cells_are_json(store):
                                                                 []),
     ([{"column": "d", "operator": "==", "value": "much"}], []), ([{"column": "d", "operator": "==", "value": "nan"}],
                                                                  []),
-    ([{"column": "long", "operator": "<", "value": 1e300}], []),
+    ([{"column": "long", "operator": "<", "value": "much"}], []),
     ([], [{"column": "no"}]), ([], ["n"]), ([], [{"column": "n", "descending": 1}]), ([], [{"column": "items"}]),
     ([], [{"column": "n"}, {"column": "n"}])])
 def test_what_cannot_be_asked_is_refused(store, filters, order):

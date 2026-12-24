@@ -58,7 +58,9 @@ def _wrong(message: str, path: str = "") -> c.ValidationError:
 
 def _arrow(table: Table) -> pa.Table:
     if isinstance(table, pl.DataFrame):
-        return table.to_arrow(compat_level=pl.CompatLevel.oldest())  # its texts are a copy with nothing else
+        # its texts are a copy with nothing else. The oldest supported polars stops for ever when two threads ask it
+        # of the same table at once: each one has its own, that shares the values
+        return table.clone().to_arrow(compat_level=pl.CompatLevel.oldest())
     return pa.Table.from_batches([table]) if isinstance(table, pa.RecordBatch) else table
 
 

@@ -4,6 +4,8 @@ were not exact, and texts of values inside lists."""
 import datetime as dt
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 from decimal import Decimal
@@ -160,6 +162,29 @@ def test_evicting_while_others_write(store):
     assert store.used_bytes == 0 and files(store) == []
 
 
+_SAME_TABLE = """
+import sys, threading
+import polars as pl
+from databroom import validation as v
+store, data = v.ArtifactStore(sys.argv[1], min_free_bytes=0), pl.DataFrame({"n": range(100)})
+sys.setswitchinterval(1e-5)
+threads = [threading.Thread(target=lambda: [store.write_batches("x", [data], run_id="r") for _ in range(60)])
+           for _ in range(4)]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join()
+print(len(store.evict()))
+"""
+
+
+def test_the_same_table_from_several_threads(tmp_path):
+    """In a program of its own: the oldest supported polars would never end."""
+    done = subprocess.run([sys.executable, "-c", _SAME_TABLE, str(tmp_path)], capture_output=True, text=True,
+                          timeout=60)
+    assert done.stdout.split() == ["240"], done.stderr
+
+
 def test_a_detail_that_another_program_deleted(store):
     ref, other = written(store, pl.DataFrame({"n": range(10)})), written(store, pl.DataFrame({"n": range(99)}))
     data = store.dataset(ref)
@@ -249,6 +274,7 @@ def test_filters_of_moments_are_exact(store):
             n for n, one in enumerate(values[:4]) if one * per < moments[0]]
         assert found(store, ref, "zone", ">=", "2020-09-13T14:26:40.5+02:00") == [2]
         assert found(store, ref, "for", ">", 1_600_000_000.4) == [2]
+        assert found(store, ref, "for", "<", 1e300) == [0, 1, 2, 3] and found(store, ref, "for", ">", 1e300) == []
 
 
 def test_filters_of_hours_and_days_are_exact(store):
