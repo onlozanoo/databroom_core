@@ -119,6 +119,7 @@ A `subpipeline` node holds a copy of a linear pipeline: changing the file it cam
 - A pinned snapshot's relative path counts from the folder of the workflow file, and its digest is checked. A missing
   file stops the run before it starts (`unresolved_source`).
 - Pipelines have no step that runs another pipeline or a workflow, so subpipelines cannot nest or call themselves.
+- To know which file it came from, or to follow it, make it from a [component](#components).
 
 ```python
 flow, node_id = workflow.collapse_to_subpipeline(flow, ["n_filter", "n_join", "n_total"], label="Totals")
@@ -131,6 +132,54 @@ outside. The comments of the nodes become the one of the new node. What the chai
 the nodes have an engine of their own that is not that of the others, `own_error_rule` when one says what to do when
 it fails, or `conflicting_datasets` when two different
 datasets would get the same name.
+
+## Components
+
+A pipeline, a function or a macro that is kept to be used again is a *component*. A `subpipeline` or `custom` node made
+from one says so in `component`, and how it follows it:
+
+```json
+{"id": "clean", "kind": "subpipeline", "config": {"pipeline": {"format": "databroom-pipeline", "version": 2, "steps": []}},
+ "component": {"id": "pl_4c1f…", "mode": "pinned", "digest": "9c…", "name": "Clean customers"}}
+```
+
+| | The node carries | When the original changes |
+|---|---|---|
+| no `component` | a copy of its own | nothing: nobody knows where it came from |
+| `"mode": "pinned"` | that version, checked with `digest` (`component_changed` when it is another) | nothing, until another version is chosen |
+| `"mode": "live"` | nothing of it; `digest`, optional, is the last version that was reviewed | it uses the new one |
+
+```python
+version = workflow.read_component("clean_customers.json")       # a pipeline or a macro (.json), or a function (.py)
+flow = workflow.use_component(flow, "clean", version, component_id="pl_4c1f", name="Clean customers")
+flow = workflow.use_component(flow, "clean", version, component_id="pl_4c1f", mode="live")
+flow = workflow.use_component(flow, "clean", version)           # an independent copy
+
+result = workflow.run_workflow(flow, inputs=inputs, components={"pl_4c1f": version})     # the latest one
+result.nodes["clean"].component      # {"id": "pl_4c1f", "name": "Clean customers", "mode": "live", "digest": "9c…"}
+```
+
+```bash
+databroom workflow run monthly.json -i loans=loans.csv --component pl_4c1f=clean_customers.json -o out_totals=totals.csv
+```
+
+- A pinned node needs nothing but the workflow file to give the same again. A live one is not run without its latest
+  version (`unresolved_component`): an old one is never used in its place. Every run says which version each node used,
+  so the one of a live node can be pinned later to have that result again.
+- A version is told by its content (`component_digest`): the steps with their comments and the `sha256` of the data
+  they carry, the text of a function, the document of a macro. Where its files are is not part of it. The digest says
+  that the content is that version, not that it can be trusted: the code of a function still needs
+  [permission](#running).
+- `use_component` changes only what comes from the component. The name of the node, its engine, its rules, the values of
+  its fields that are still there and **all its connections** stay: a version that asks for another dataset, or no
+  longer for a connected one, is `missing_input` or `unknown_port` in `check_graph`, and the node does not run until it
+  is corrected. A live node whose latest version lost a field that has a value is `invalid_config`.
+- `resolve_components(flow, components)` gives the workflow with its live nodes pinned at those versions: what a run
+  computes, to check it (`check_graph`), or to send it to someone who does not have the components.
+- `compare_components(before, after)` says what changes between two versions: steps, data they carry, datasets they ask
+  for, fields and lines of code.
+- A frozen node does not need its component. A live one cannot be put in a subpipeline (`live_component`).
+- A component carries all it uses and no step runs another one, so none can be made from itself.
 
 ## Checking and order
 
@@ -273,7 +322,8 @@ A node can also have its own rule, which comes first:
 
 `result.to_dict()` is what was done, as JSON and without data: the `digest` of the workflow, when it started and how
 long it took, `mode`, `scope`, `engine`, `error_policy`, the `sources` (path, size and date of each file, number of steps
-of its history and, in a run with a cache, a `digest` of all its content), every node with its failures, and
+of its history and, in a run with a cache, a `digest` of all its content), every node with its failures and the
+version of its [component](#components), and
 `artifacts`, the files `publish_outputs` wrote. `databroom workflow run … --report run.json` writes it, also when the run
 fails.
 
@@ -431,9 +481,10 @@ change, and running it again does not change the file.
 | Where | Codes |
 |---|---|
 | Reading the file | `invalid_format`, `unsupported_version` (a newer format), `duplicate_id`, `incompatible_type` (a parameter's default) |
-| Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config` |
+| Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config`, `unresolved_component`, `component_changed` |
+| Components | `invalid_component`, `invalid_request`, `unknown_node` |
 | Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
-| Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
+| Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `live_component`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
 | Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result |
 | Taking a snapshot | `invalid_request`, `no_data`, `not_kept`, `fallback_used`, `changed`, `snapshot_failed` |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish`; `publish_table`: `not_publishable`, `no_data`, `not_kept`, `snapshot_failed` |

@@ -5,7 +5,7 @@ A workflow is a graph of data operations::
     {"format": "databroom-workflow", "version": 1, "id": "wf_…", "name": "…",
      "definition": {"parameters": [{"id", "type", "default"?, "nullable"?}],
                     "nodes": [{"id", "kind", "config", "bindings"?, "on_error"?, "cache"?,
-                               "snapshot"?}],
+                               "snapshot"?, "component"?}],
                     "edges": [{"id", "from": {"node", "port"}, "to": {"node", "port"}, "order"?}]},
      "execution": {"mode", "error_policy", "engine", "cache_policy", "limits"},
      "presentation": {"positions", "groups", "annotations", "viewport"},
@@ -40,6 +40,7 @@ MAX_WAIT_SECONDS = 300
 ENGINES = ("inherit", "auto", "pandas", "polars")
 CACHE_POLICIES = ("auto", "memory", "disk", "off")
 LIMITS = ("memory_mb", "disk_mb", "parallel")
+COMPONENT_MODES = ("pinned", "live")
 MAX_PARALLEL = 16
 _EXECUTION = {"mode": EXECUTION_MODES, "error_policy": ERROR_POLICIES, "engine": ENGINES,
               "cache_policy": CACHE_POLICIES}
@@ -248,6 +249,8 @@ def _check_definition(definition: Dict[str, Any]) -> None:
             raise _invalid(f"Node '{node_id}': 'cache' is one of {', '.join(CACHE_POLICIES)}", node_id)
         if "snapshot" in node:
             _check_snapshot(node_id, node["snapshot"])
+        if "component" in node:
+            _check_component(node_id, node["component"])
     for edge_id, edge in _items(_list(definition.get("edges"), "'edges'"), "Edge").items():
         for end in ("from", "to"):
             point = edge.get(end)
@@ -281,6 +284,20 @@ def _check_snapshot(node_id: str, snapshot: Any) -> None:
         raise _invalid(f"Node '{node_id}': 'snapshot' needs the 'sha256' of its file (64 hexadecimal digits)", node_id)
     if not isinstance(snapshot.get("origin", {}), dict):
         raise _invalid(f"Node '{node_id}': 'snapshot.origin' must be an object", node_id)
+
+
+def _check_component(node_id: str, component: Any) -> None:
+    """``component`` of a node: what it was made from, and the version it is at."""
+    if not isinstance(component, dict) or not _text(component.get("id")):
+        raise _invalid(f"Node '{node_id}': 'component' needs the 'id' of what it is made from", node_id)
+    if component.get("mode") not in COMPONENT_MODES:
+        raise _invalid(f"Node '{node_id}': 'component.mode' is one of {', '.join(COMPONENT_MODES)}", node_id)
+    version = component.get("digest")
+    if (version is not None or component["mode"] == "pinned") and not (
+            isinstance(version, str) and _SHA256.fullmatch(version)):
+        raise _invalid(f"Node '{node_id}': 'component.digest' is the version it is at (64 hexadecimal digits)", node_id)
+    if not isinstance(component.get("name", ""), str):
+        raise _invalid(f"Node '{node_id}': 'component.name' must be a text", node_id)
 
 
 def limits_problem(limits: Any, what: str) -> Optional[str]:

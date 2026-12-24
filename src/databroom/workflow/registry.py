@@ -22,6 +22,8 @@ CUSTOM_OPERATIONS = (custom.OPERATION, macros.OPERATION)
 # How much of the history of its data a source goes through, besides {"step": id}
 CURRENT, ORIGINAL = "current", "original"
 SOURCE_STATES = (CURRENT, ORIGINAL)
+# The kinds that can be made from a component: a pipeline, or a function or a macro of the user
+COMPONENT_KINDS = ("subpipeline", "custom")
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,8 @@ def ports_of(node: Dict[str, Any]) -> Tuple[List[Port], List[Port]]:
     elif node["config"].get("engine") not in (None, *ENGINE_CHOICES):
         raise WorkflowError("invalid_config", f"Node '{node['id']}': 'engine' is one of {', '.join(ENGINE_CHOICES)}",
                             node["id"])
+    if "component" in node:
+        _check_component(node)
     inputs, outputs = node_type.ports(node)
     problem = unsafe_retry(node, runs_own_code(node))
     if problem is not None:
@@ -129,6 +133,21 @@ def _check_rule(node: Dict[str, Any]) -> None:
         raise _wrong(node, "an output gives the table it gets, so it has no 'on_error'")
     if node["kind"] == "source" and (node.get("on_error") or {}).get("fallback") == "input":
         raise _wrong(node, "a source has no input to give in its place; use 'fallback': 'connection'")
+
+
+def _check_component(node: Dict[str, Any]) -> None:
+    """A node that follows the latest version of a component has none until it is given."""
+    component = node["component"]
+    if node["kind"] not in COMPONENT_KINDS:
+        raise _wrong(node, f"only {' and '.join(COMPONENT_KINDS)} nodes are made from a 'component'")
+    if component["mode"] != "live":
+        return
+    kwargs = node["config"].get("kwargs")
+    if "pipeline" in node["config"] or "operation" in node["config"] or (
+            isinstance(kwargs, dict) and set(kwargs) - {"params"}):
+        raise _wrong(node, "it follows the latest version of its component, so it carries none of its own")
+    raise _wrong(node, f"it follows the latest version of '{component.get('name') or component['id']}': give that "
+                       f"version as the component '{component['id']}', or pin the node at one", "unresolved_component")
 
 
 def fixed_ports(node: Dict[str, Any]) -> Optional[Tuple[List[Port], List[Port]]]:

@@ -44,11 +44,19 @@ def _alternative(node: Dict[str, Any]) -> Dict[str, Any]:
     return {"fallback": fallback} if fallback else {}
 
 
+def _followed(node: Dict[str, Any]) -> Dict[str, Any]:
+    """A node that follows the latest version of a component is told by it: its configuration has no content. What a
+    pinned one was made from says nothing of what it computes."""
+    component = node.get("component") or {}
+    return {"component": component["id"]} if component.get("mode") == "live" else {}
+
+
 def semantic_digest(workflow: WorkflowDefinition) -> str:
     """Identity of what a workflow computes: its nodes, connections, parameters and engine, and the content of its
     snapshots. Names, positions, notes, groups and export preferences are not part of it."""
     nodes = sorted(([node["id"], node["kind"], node["config"], node.get("bindings") or {}, *_alternative(node).values(),
-                     *([{"snapshot": node["snapshot"]["sha256"]}] if "snapshot" in node else [])]
+                     *([{"snapshot": node["snapshot"]["sha256"]}] if "snapshot" in node else []),
+                     *([_followed(node)] if _followed(node) else [])]
                     for node in workflow.nodes), key=lambda item: item[0])
     edges = sorted([edge["from"]["node"], edge["from"]["port"], edge["to"]["node"], edge["to"]["port"],
                     edge.get("order", 0)] for edge in workflow.edges)
@@ -85,7 +93,7 @@ def node_digests(workflow: WorkflowDefinition) -> Dict[str, str]:
                             for edge in into[node_id])
             found[node_id] = digest({"id": node_id, "kind": node["kind"], "config": node["config"],
                                      "bindings": node.get("bindings") or {}, "inputs": inputs,
-                                     "engine": engine, **_alternative(node)})
+                                     "engine": engine, **_alternative(node), **_followed(node)})
         waiting = [node_id for node_id in waiting if node_id not in found]
     return found
 

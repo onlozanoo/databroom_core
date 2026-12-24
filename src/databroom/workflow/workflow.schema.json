@@ -119,6 +119,18 @@
             "origin": {"type": "object"}
           }
         },
+        "component": {
+          "type": "object",
+          "required": ["id", "mode"],
+          "properties": {
+            "id": {"$ref": "#/$defs/text"},
+            "mode": {"enum": ["pinned", "live"]},
+            "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "name": {"type": "string"}
+          },
+          "if": {"properties": {"mode": {"const": "pinned"}}},
+          "then": {"required": ["digest"]}
+        },
         "on_error": {
           "type": "object",
           "properties": {
