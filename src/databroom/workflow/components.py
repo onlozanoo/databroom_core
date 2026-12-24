@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from databroom.core import custom, macros, pipeline_io
 from databroom.core.registry import OperationError
+from databroom.workflow.bindings import takes
 from databroom.workflow.cache import digest
 from databroom.workflow.model import COMPONENT_MODES, WorkflowDefinition, WorkflowError, parse_workflow
 from databroom.workflow.registry import COMPONENT_KINDS, ports_of
@@ -112,6 +113,18 @@ def component_problem(node: Mapping[str, Any]) -> Optional[WorkflowError]:
                          "make it an independent copy", node["id"])
 
 
+def changed_components(workflow: WorkflowDefinition) -> List[WorkflowError]:
+    """:func:`component_problem` of the pipelines that take values in their steps."""
+    found = []
+    for node in workflow.nodes:
+        if node["kind"] == "subpipeline" and node.get("bindings") and "component" in node:
+            try:
+                found.append(component_problem(node))
+            except WorkflowError:  # what it carries is wrong, which its own check says
+                continue
+    return [problem for problem in found if problem is not None]
+
+
 def _fields(definition: Any) -> Dict[str, Dict[str, Any]]:
     return {param["name"]: param for param in definition.spec().describe()["params"]}
 
@@ -136,6 +149,14 @@ def _placed(node: Dict[str, Any], content: Mapping[str, Any], component: Optiona
     if kind != PIPELINE and (values is not None or "kwargs" in config):
         config["kwargs"] = {**config.get("kwargs", {}), "params": values or {}}
     node["config"] = config
+    if drop and node.get("bindings"):
+        carried = copy.deepcopy(dict(content))
+        if kind != PIPELINE:
+            carried["kwargs"] = {**carried.get("kwargs", {}), "params": values or {}}
+        found = takes({"kind": node["kind"], "config": carried})
+        if found is not None:  # the fields and the names in expressions that the version has
+            node["bindings"] = {target: source for target, source in node["bindings"].items()
+                                if target in found.params or target in found.names}
     node.pop("component", None)
     if component is not None:
         node["component"] = {key: value for key, value in component.items() if value is not None}

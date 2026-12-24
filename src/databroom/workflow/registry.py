@@ -10,6 +10,8 @@ from dataclasses import asdict, dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from databroom.core import custom, guides, macros, pipeline_io, registry
+from databroom.core.ops.aggregation import NUMERIC_AGGS
+from databroom.workflow.bindings import accepted_types, names_in, takes
 from databroom.workflow.model import ENGINES as ENGINE_CHOICES
 from databroom.workflow.model import PARAMETER_TYPES, WorkflowError
 
@@ -24,6 +26,12 @@ CURRENT, ORIGINAL = "current", "original"
 SOURCE_STATES = (CURRENT, ORIGINAL)
 # The kinds that can be made from a component: a pipeline, or a function or a macro of the user
 COMPONENT_KINDS = ("subpipeline", "custom")
+# The kinds that can take values from somewhere else ("bindings")
+BOUND_KINDS = (*OPERATION_KINDS, *COMPONENT_KINDS)
+# The node that takes one value out of a table: how, besides taking the only one there is
+VALUE = "value"
+ONLY = "only"
+MEASURES = (ONLY, "min", "max", "sum", "mean", "median", "std", "var", "first", "last", "count", "nunique", "size")
 
 
 @dataclass(frozen=True)
@@ -74,9 +82,8 @@ def ports_of(node: Dict[str, Any]) -> Tuple[List[Port], List[Port]]:
     if node_type is None:
         raise WorkflowError("unsupported_node", f"Node '{node['id']}': '{node['kind']}' nodes are not supported",
                             node["id"])
-    if node.get("bindings"):
-        raise WorkflowError("unsupported_capability", f"Node '{node['id']}': parameters bound to other values are "
-                                                      "not supported yet", node["id"])
+    if node.get("bindings") and node["kind"] not in BOUND_KINDS:
+        raise _wrong(node, f"a '{node['kind']}' node takes no values from other places ('bindings')")
     _check_rule(node)
     if node["kind"] == "output":
         if node["config"].get("engine") not in (None, "inherit"):
@@ -131,6 +138,8 @@ def unsafe_retry(node: Dict[str, Any], own_code: bool) -> Optional[WorkflowError
 def _check_rule(node: Dict[str, Any]) -> None:
     if node["kind"] == "output" and own_rule(node):
         raise _wrong(node, "an output gives the table it gets, so it has no 'on_error'")
+    if node["kind"] == VALUE and (node.get("on_error") or {}).get("fallback"):
+        raise _wrong(node, "it gives a value, so no table can take its place: it has no 'fallback'")
     if node["kind"] == "source" and (node.get("on_error") or {}).get("fallback") == "input":
         raise _wrong(node, "a source has no input to give in its place; use 'fallback': 'connection'")
 
@@ -161,6 +170,8 @@ def fixed_ports(node: Dict[str, Any]) -> Optional[Tuple[List[Port], List[Port]]]
         return [Port("input")], []
     if kind in ("custom", "subpipeline"):
         return [Port("input")] + other, [RESULT]
+    if kind == VALUE and config.get("type") in PARAMETER_TYPES:
+        return [Port("input")], [Port(VALUE, config["type"])]
     name = config.get("operation")
     if kind in OPERATION_KINDS and isinstance(name, str) and registry.exists(name):
         spec = registry.get(name)
@@ -228,13 +239,21 @@ def _left_out(spec: registry.OperationSpec, param: registry.Param) -> Optional[s
 
 
 def _check_values(node: Dict[str, Any], spec: registry.OperationSpec, args: list, kwargs: dict) -> Dict[str, Any]:
-    """Check the parameters as far as it can be done without data, and give them by name."""
+    """Check the parameters as far as it can be done without data, and give them by name. Those that come from
+    somewhere else, and the expressions with names that do, are checked when their values are known."""
     bound = spec.bind(args, kwargs)
+    elsewhere = set(node.get("bindings") or {})
     for param in spec.params:
         left_out = _left_out(spec, param)
         if left_out is not None:
-            if param.name in bound:
+            if param.name in bound or param.name in elsewhere:
                 raise _wrong(node, left_out)
+        elif param.name in elsewhere:
+            if param.name in bound:
+                raise _wrong(node, f"'{param.name}' has a value of its own and another that comes from somewhere else: "
+                                   "leave one")
+        elif elsewhere and param.name in bound and names_in(spec, param.name, bound[param.name]) & elsewhere:
+            continue
         elif param.name not in bound:
             if param.required:
                 raise _wrong(node, f"'{spec.name}' needs '{param.name}'")
@@ -338,6 +357,24 @@ def _subpipeline_ports(node):
     return [Port("input")] + [Port(f"ref:{alias}") for alias in _external_datasets(node, document)], [RESULT]
 
 
+def measure_types(measure: str) -> Tuple[str, ...]:
+    """The types of value that a measure can give."""
+    return ("float", "integer") if measure in NUMERIC_AGGS or measure in ("count", "nunique", "size") else (
+        PARAMETER_TYPES)
+
+
+def _value_ports(node):
+    config = node["config"]
+    measure, kind = config.get("measure"), config.get("type")
+    if measure not in MEASURES:
+        raise _wrong(node, f"'measure' is one of {', '.join(MEASURES)}")
+    if measure != "size":  # how many rows there are
+        _named(node, "column")
+    if kind not in measure_types(measure):
+        raise _wrong(node, f"'type' is one of {', '.join(measure_types(measure))} with the measure '{measure}'")
+    return [Port("input")], [Port(VALUE, kind)]
+
+
 for _name in ("dataset", *PARAMETER_TYPES):
     # a whole number is a valid decimal one; nothing else is converted
     register_port_type(_name, ("integer",) if _name == "float" else ())
@@ -347,6 +384,7 @@ for _kind in OPERATION_KINDS:
     register_node_type(NodeType(_kind, _operation_ports(_kind)))
 register_node_type(NodeType("custom", _custom_ports, ("runs_code",)))
 register_node_type(NodeType("subpipeline", _subpipeline_ports))
+register_node_type(NodeType(VALUE, _value_ports))
 register_node_type(NodeType("output", _output_ports, ("writes_file",)))
 
 
@@ -358,6 +396,19 @@ def node_ports(node: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     """``{"inputs": [...], "outputs": [...]}`` of a configured node: some ports depend on its ``config``."""
     inputs, outputs = ports_of(node)
     return {"inputs": [asdict(port) for port in inputs], "outputs": [asdict(port) for port in outputs]}
+
+
+def node_bindings(node: Dict[str, Any]) -> Dict[str, List[Any]]:
+    """What a node can take from somewhere else with ``bindings``: ``params`` (``{"name", "types"}``), of its operation,
+    function or macro, and ``names``: those its expressions use, which are columns unless they are bound. Nothing when
+    the node takes no values or what it does cannot be read."""
+    found = takes(node) if node["kind"] in BOUND_KINDS else None
+    if found is None:
+        return {"params": [], "names": []}
+    params = [] if found.spec is None else [{"name": name, "types": list(accepted_types(found.spec, param))}
+                                            for name, param in found.params.items()
+                                            if _left_out(found.spec, param) is None]
+    return {"params": [item for item in params if item["types"]], "names": sorted(found.names)}
 
 
 def port_types() -> List[Dict[str, Any]]:
@@ -403,5 +454,9 @@ def describe_nodes() -> List[Dict[str, Any]]:
             item.update(inputs=[asdict(Port("input"))], outputs=[])
         elif node_type.kind in ("custom", "subpipeline"):
             item.update(inputs=[asdict(Port("input"))], outputs=[asdict(RESULT)])
+        elif node_type.kind == VALUE:  # the type of its output is the one it is configured with
+            item.update(inputs=[asdict(Port("input"))], outputs=[asdict(Port(VALUE, PARAMETER_TYPES[0]))], measures=[
+                {"name": measure, "types": list(measure_types(measure)), "column": measure != "size"}
+                for measure in MEASURES])
         found.append(item)
     return found

@@ -20,22 +20,25 @@ from databroom.core import memory, registry
 from databroom.core.broom import Broom
 from databroom.core.execution import DEFAULT_SAMPLE_ROWS, StepExecutionError, _apply_at, register_datasets
 from databroom.core.snapshots import file_sha256
+from databroom.workflow.bindings import with_values
 from databroom.workflow.cache import RESERVE_BYTES, Known, MemoryCache, digest, semantic_digest
-from databroom.workflow.components import given_components
+from databroom.workflow.components import changed_components, given_components
 from databroom.workflow.engines import EngineChoice, resolve_engines, working_engine
-from databroom.workflow.graph import input_edges, plan_nodes, validate_graph
+from databroom.workflow.graph import dependencies, incoming, plan_nodes, validate_graph
 from databroom.workflow.limits import MEMORY, OFF, resolve_cache_policies, resolve_limits
 from databroom.workflow.model import ERROR_POLICIES, WorkflowDefinition, WorkflowError
-from databroom.workflow.registry import FALLBACK, ports_of, runs_own_code, unsafe_retry
+from databroom.workflow.parameters import parameter_values, put_values
+from databroom.workflow.registry import FALLBACK, ONLY, VALUE, ports_of, runs_own_code, unsafe_retry
 from databroom.workflow.scheduler import run_plan
 from databroom.workflow.snapshots import as_it_runs, given_in
 from databroom.workflow.sources import (RunCancelled, Source, load_source, pinned_datasets, resolve_sources,
                                        source_key, utc)
+from databroom.workflow.values import take_value, value_table
 
 RUN_MODES = ("full", "preview")
 KEEP_ALL, KEEP_RESULTS = "all", "results"
 KEEP = (KEEP_ALL, KEEP_RESULTS)
-RUNNABLE_KINDS = ("source", "operation", "combine", "validation", "custom", "subpipeline", "output")
+RUNNABLE_KINDS = ("source", "operation", "combine", "validation", "custom", "subpipeline", VALUE, "output")
 
 SUCCESS = "success"
 PARTIAL = "partial"      # of a run: something failed, and what did not depend on it got to its end
@@ -62,7 +65,9 @@ class NodeRun:
     ``failures``: every time it failed (``{"message", "type", "seconds"}``), also when it worked in the end.
     ``fallback``: what was used in its place after failing (``{"kind": "input" | "connection", "node"}``).
     ``snapshot``: the one it gave instead of computing anything (``{"path", "sha256", "taken_at"}``).
-    ``component``: what it was made from and the version it used (``{"id", "name", "mode", "digest"}``)."""
+    ``component``: what it was made from and the version it used (``{"id", "name", "mode", "digest"}``).
+    ``values``: the ones that its bindings put in it, by where they go. ``value``: the one that a ``value`` node gave.
+    A date is a text (``YYYY-MM-DD``) in both."""
 
     node_id: str
     status: str
@@ -81,6 +86,8 @@ class NodeRun:
     fallback: Optional[Dict[str, str]] = None
     snapshot: Optional[Dict[str, Any]] = None
     component: Optional[Dict[str, Any]] = None
+    values: Dict[str, Any] = field(default_factory=dict)
+    value: Any = None
     error: Optional[BaseException] = field(default=None, repr=False)  # the last thing raised (not in to_dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -91,7 +98,8 @@ class NodeRun:
                 "code": self.code, "message": self.message, "failures": [dict(item) for item in self.failures],
                 "fallback": None if self.fallback is None else dict(self.fallback),
                 "snapshot": None if self.snapshot is None else dict(self.snapshot),
-                "component": None if self.component is None else dict(self.component)}
+                "component": None if self.component is None else dict(self.component),
+                "values": dict(self.values), "value": self.value}
 
 
 @dataclass
@@ -101,7 +109,9 @@ class RunResult:
     ``success``, ``partial`` (something failed and, with ``error_policy`` ``fail_branch``, what did not depend on it got
     to its end), ``failed`` or ``cancelled``. ``sources``: for each source node, and each one that gave a snapshot,
     its ``files`` (path, bytes, when they were modified), how many ``steps`` they went through and the ``digest`` of all
-    that, when it is known (a run with a cache). ``artifacts``: the files :func:`publish_outputs` wrote."""
+    that, when it is known (a run with a cache). ``artifacts``: the files :func:`publish_outputs` wrote. ``parameters``:
+    what each parameter of the workflow was worth, ``{"id", "type", "value", "level"}``, and where it came from: the
+    ``"run"``, the ``"workflow"``, the ``"project"``, ``"global"`` (the computer) or nowhere (``None``)."""
 
     run_id: str
     workflow_id: str
@@ -119,6 +129,7 @@ class RunResult:
     engine: str = eng.AUTO
     sources: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     artifacts: List[Dict[str, str]] = field(default_factory=list)
+    parameters: List[Dict[str, Any]] = field(default_factory=list)
     _tables: Dict[str, Any] = field(default_factory=dict, init=False, repr=False)
     _keys: Dict[str, str] = field(default_factory=dict, init=False, repr=False)
     _cache: Optional[MemoryCache] = field(default=None, init=False, repr=False)
@@ -158,6 +169,7 @@ class RunResult:
                 "seconds": self.seconds, "outputs": dict(self.outputs), "started_at": self.started_at,
                 "error_policy": self.error_policy, "engine": self.engine,
                 "sources": copy.deepcopy(self.sources), "artifacts": [dict(item) for item in self.artifacts],
+                "parameters": [dict(item) for item in self.parameters],
                 "nodes": [node.to_dict() for node in self.nodes.values()]}
 
 
@@ -198,6 +210,13 @@ def _run_operation(node: Dict[str, Any], inputs: Inputs) -> Tuple[Any, bool]:
     return broom.get_df(), sample
 
 
+def _run_value(node: Dict[str, Any], inputs: Inputs, engine: str) -> Tuple[Any, bool, Any]:
+    """The table with the value the node takes out of its input, whether that is a sample, and the value."""
+    _, table, sample = inputs[0]
+    value = take_value(table, node["config"], sample)
+    return value_table(value, node["config"]["type"], engine), sample, value
+
+
 def _run_subpipeline(node: Dict[str, Any], inputs: Inputs, pinned: Dict[str, Dict[str, Any]],
                      cancel: Optional[Callable[[], bool]]) -> Tuple[Any, bool]:
     """The steps of the node's pipeline on its input, with the connected datasets and the snapshots it carries."""
@@ -215,6 +234,8 @@ def _identity(node: Dict[str, Any], pinned: Dict[str, Dict[str, Any]]) -> Option
     """What a node does, for the cache; ``None`` when it runs a user's own code, which may give something else each
     time and has to be allowed each time."""
     config = node["config"]
+    if node["kind"] == VALUE:
+        return {"value": [config["measure"], config.get("column"), config["type"]]}
     if node["kind"] == "subpipeline":
         document = pipeline_io.migrate(config["pipeline"])
         if any(step["function"] == custom.OPERATION for step in document["steps"]):
@@ -233,7 +254,7 @@ def _looks_at_other_rows(node: Dict[str, Any], source: Optional[Source]) -> bool
         steps = source.steps if source is not None else []
     elif node["kind"] == "subpipeline":
         steps = pipeline_io.migrate(config["pipeline"])["steps"]
-    elif node["kind"] == "combine":
+    elif node["kind"] in ("combine", VALUE):
         return True
     else:
         steps = [{"function": config["operation"], "args": config.get("args", []), "kwargs": config.get("kwargs", {})}]
@@ -277,7 +298,10 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
                  error_policy: Optional[str] = None, limits: Optional[Mapping[str, Any]] = None,
                  default_limits: Optional[Mapping[str, Any]] = None, keep: str = KEEP_ALL,
                  interrupt: Optional[Callable[[], None]] = None,
-                 components: Optional[Mapping[str, Mapping[str, Any]]] = None) -> RunResult:
+                 components: Optional[Mapping[str, Mapping[str, Any]]] = None,
+                 parameters: Optional[Mapping[str, Any]] = None,
+                 project_parameters: Optional[Sequence[Mapping[str, Any]]] = None,
+                 global_parameters: Optional[Sequence[Mapping[str, Any]]] = None) -> RunResult:
     """
     Run a workflow, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`).
 
@@ -307,10 +331,15 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         base_dir: where relative paths in the workflow's definitions start (the folder of its file).
         components: the latest version of the components that the workflow follows (``component.mode`` ``"live"``), by
             the id of each one (see :func:`read_component`).
+        parameters: the values of parameters for this run, by id, in place of the ones they have. The workflow does not
+            change.
+        project_parameters, global_parameters: declarations of parameters whose ``default`` is used for those of the
+            same id that have none in the workflow, the project's first (see :func:`parameter_values`).
 
     Raises:
-        WorkflowError: nothing ran: the graph cannot run, a node kind is not supported, a source cannot be found
-            or the request is wrong. A node that fails while running is reported in the result instead.
+        WorkflowError: nothing ran: the graph cannot run, a node kind is not supported, a source cannot be found,
+            a parameter that is needed has no value or the request is wrong. A node that fails while running is
+            reported in the result instead.
     """
     started = time.perf_counter()
     if mode not in RUN_MODES:
@@ -326,18 +355,27 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
     allowed = resolve_limits(workflow, limits=limits, default_limits=default_limits)
     resolve_engines(workflow, engine=engine, default_engine=default_engine)  # a wrong one, before anything else
     workflow, made_from = given_components(workflow, components)
+    known = parameter_values(workflow, parameters=parameters, project_parameters=project_parameters,
+                             global_parameters=global_parameters)
     plan = plan_nodes(workflow, scope=scope, targets=targets)
-    validate_graph(workflow, node_ids=plan)
+    changed = next((problem for problem in changed_components(workflow) if problem.node_id in plan), None)
+    if changed is not None:  # it cannot be told once the values are in place
+        raise changed
+    workflow, given, wrong = put_values(workflow, known)
     nodes = {node["id"]: node for node in workflow.nodes}
+    for problem in wrong:  # a node that gives its snapshot uses none of its values
+        if problem.node_id in plan and "snapshot" not in nodes[problem.node_id]:
+            raise problem
+    validate_graph(workflow, node_ids=plan)
     for node_id in plan:
         if nodes[node_id]["kind"] not in RUNNABLE_KINDS:
             raise WorkflowError("unsupported_capability",
                                 f"Node '{node_id}': '{nodes[node_id]['kind']}' nodes cannot run yet", node_id)
     sources = resolve_sources(workflow, plan, inputs, base_dir, policy == "fail_branch")
     for node_id, source in sources.items():
-        problem = unsafe_retry(nodes[node_id], source.runs_functions())
-        if problem is not None:
-            raise problem
+        unsafe = unsafe_retry(nodes[node_id], source.runs_functions())
+        if unsafe is not None:
+            raise unsafe
     pinned = pinned_datasets(workflow, plan, base_dir)
     engines = resolve_engines(workflow, engine=engine, default_engine=default_engine,
                               dataset_engines={node_id: source.engine for node_id, source in sources.items()})
@@ -349,7 +387,8 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
     if cache is not None:
         cache._work_within(allowed)
     run = _Run(workflow, plan, sources, pinned, engines, None if mode == "full" else sample_rows, cache, cancel,
-               progress)
+               progress, {node["id"]: node["config"]["type"] for node in asked.nodes
+                          if node["kind"] == VALUE and node["id"] in plan})
     started_at = utc(time.time())
     run.survey(targets, keep)
 
@@ -396,7 +435,7 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
     results = {node_id: done[node_id] for node_id in plan}
     if status == SUCCESS and run.given_up():  # given up while the last node ran
         status = CANCELLED
-    fed = {edge["from"]["node"] for edge in workflow.edges if edge["to"]["node"] in results}
+    fed = {edge["from"]["node"] for edge in dependencies(workflow) if edge["to"]["node"] in results}
     if status == FAILED and policy == "fail_branch" and any(
             result.status == SUCCESS and node_id not in fed for node_id, result in results.items()):
         status = PARTIAL
@@ -405,6 +444,8 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
     files = tuple(dict.fromkeys([path for source in sources.values() for path in source.files]
                                 + [item["path"] for items in pinned.values() for item in items.values()]))
     for node in asked.nodes:
+        if node["id"] in results and "snapshot" not in node:
+            results[node["id"]].values = {**given.get(node["id"], {}), **run.values.get(node["id"], {})}
         if node["id"] in results and node["id"] in made_from and "snapshot" not in node:
             results[node["id"]].component = made_from[node["id"]]
         if "snapshot" in node and node["id"] in results:
@@ -416,7 +457,7 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
                        next((name for name in (engine, execution.get("engine"), default_engine)
                              if name not in (None, "inherit")), eng.AUTO),
                        {node_id: {**item, "digest": run.read_digest(results[node_id])}
-                        for node_id, item in run.described.items()})
+                        for node_id, item in run.described.items()}, parameters=[item.to_dict() for item in known])
     result._tables = {node_id: table for node_id, table in run.tables.items() if results[node_id].status == SUCCESS}
     result._cache = cache
     result._ran = asked, {node_id: replace(source, data=None) for node_id, source in sources.items()}
@@ -442,8 +483,11 @@ class _Run:
     def __init__(self, workflow: WorkflowDefinition, plan: Sequence[str], sources: Dict[str, Source],
                  pinned: Dict[str, Dict[str, Dict[str, Any]]], engines: Dict[str, EngineChoice],
                  sample_rows: Optional[int], cache: Optional[MemoryCache], cancel: Optional[Callable[[], bool]],
-                 progress: Optional[Callable[[str, str], None]] = None):
+                 progress: Optional[Callable[[str, str], None]] = None,
+                 value_types: Optional[Mapping[str, str]] = None):
         self.plan = plan
+        self.value_types = value_types or {}  # of the nodes that give a value, also from a snapshot
+        self.values: Dict[str, Dict[str, Any]] = {}  # those that each node was given by others
         self.nodes = {node["id"]: node for node in workflow.nodes}
         self.sources = sources
         self.pinned = pinned
@@ -453,7 +497,8 @@ class _Run:
         self.cancel = cancel
         self.progress = progress
         self.policies = resolve_cache_policies(workflow)
-        self.edges = {node_id: input_edges(workflow, node_id) for node_id in plan}
+        into = incoming(workflow)
+        self.edges = {node_id: into[node_id] for node_id in plan}
         self.reads: Dict[str, List[str]] = {  # every node it takes a table from, its alternative too
             node_id: list(dict.fromkeys(edge["from"]["node"] for edges in self.edges[node_id].values()
                                         for edge in edges)) for node_id in plan}
@@ -530,7 +575,8 @@ class _Run:
                 if found is not None:
                     self.tables[node_id] = found[0]
             if where is None:
-                self.needed.update(origin for _, origin in self.origins(self.nodes[node_id]))
+                # a value is known without its table
+                self.needed.update(origin for _, origin in self.tables_into(self.nodes[node_id]))
 
     def let_go(self, node_id: str, status: str) -> None:
         """A node is done: the tables that nothing else needs go, but what a failed one was given stays to be seen."""
@@ -567,7 +613,8 @@ class _Run:
         while True:
             tried = time.perf_counter()
             try:
-                made = self._output(node) if node["kind"] == "output" else self._computed(node)
+                self.values[node_id] = {target: self.made[origin][1].value for target, origin in self.bound(node)}
+                made = self._output(node) if node["kind"] == "output" else self._valued(node_id, self._computed(node))
                 break
             except RunCancelled:
                 return ended(CANCELLED if self.given_up() else NOT_RUN)
@@ -600,7 +647,7 @@ class _Run:
         return ended(SUCCESS, rows=known.rows, columns=[dict(column) for column in known.columns],
                      sample=known.sample, approximate=self.approximate[node_id], cached=made.cached,
                      cached_in=made.cached_in, engine=known.engine, seconds=time.perf_counter() - started,
-                     fallback=fallback, error=error)
+                     fallback=fallback, error=error, value=known.value if node_id in self.value_types else None)
 
     def read_digest(self, result: NodeRun) -> Optional[str]:
         """What identifies the data a source gave, when it gave its own."""
@@ -622,7 +669,7 @@ class _Run:
         """What a node that failed gives: its main input or the table connected as its alternative, in the engine it
         works in. What follows is identified by that table, never by this node."""
         node_id = node["id"]
-        inputs = self.origins(node)
+        inputs = self.tables_into(node)
         port, origin = inputs[0] if kind == "input" else self._inputs(node, [FALLBACK])[0]
         if origin not in self.made:
             raise ValueError(f"'{origin}' has no result")
@@ -643,8 +690,32 @@ class _Run:
         return _Made(known, table), {"kind": kind, "node": origin}
 
     def origins(self, node: Dict[str, Any]) -> List[Tuple[str, str]]:
-        """``(port, node it comes from)`` of what a node works on, without its alternative."""
+        """``(port, node it comes from)`` of all a node depends on, without its alternative: tables, and then values."""
+        return self.tables_into(node) + [(f"binding:{target}", origin) for target, origin in self.bound(node)]
+
+    def tables_into(self, node: Dict[str, Any]) -> List[Tuple[str, str]]:
+        """``(port, node it comes from)`` of the tables a node works on, without its alternative."""
         return self._inputs(node, [port.name for port in ports_of(node)[0] if port.name != FALLBACK])
+
+    @staticmethod
+    def bound(node: Dict[str, Any]) -> List[Tuple[str, str]]:
+        """``(where it goes, node it comes from)`` of the values a node is given by others."""
+        return [(target, source["node"]) for target, source in (node.get("bindings") or {}).items() if "node" in source]
+
+    def _with_values(self, node: Dict[str, Any]) -> Dict[str, Any]:
+        """The node with the values that others gave it in their place."""
+        return with_values(node, {target: (self.value_types[origin], self.made[origin][1].value)
+                                  for target, origin in self.bound(node)})
+
+    def _valued(self, node_id: str, made: _Made) -> _Made:
+        """What a node gives, with its value when it is one that gives it and only its table is there: a snapshot."""
+        if node_id not in self.value_types or made.known.value is not None:
+            return made
+        table = self.table(node_id) if made.table is None else made.table
+        value = take_value(table, {"measure": ONLY, "column": VALUE, "type": self.value_types[node_id]})
+        key, known = self.made[node_id][0], replace(made.known, value=value)
+        self.made[node_id] = key, known
+        return replace(made, known=known)
 
     def _inputs(self, node: Dict[str, Any], ports: Sequence[str]) -> List[Tuple[str, str]]:
         """``(port, node it comes from)`` of every connection into the node, in the order they are used."""
@@ -660,7 +731,7 @@ class _Run:
         """For a node made from a sample."""
         if any(self.approximate[origin] for _, origin in self.origins(node)):
             return True
-        return node["kind"] != "output" and _looks_at_other_rows(node, self.sources.get(node["id"]))
+        return node["kind"] != "output" and _looks_at_other_rows(self._with_values(node), self.sources.get(node["id"]))
 
     def _output(self, node: Dict[str, Any]) -> _Made:
         origin = self._inputs(node, ["input"])[0][1]
@@ -709,9 +780,8 @@ class _Run:
         if node["kind"] == "source":
             key = self._source_key(node_id, engine) if self.cache is not None else None
             return engine, key if kept else None
-        origins = self.origins(node)
-        engine = working_engine(engine, [made[origin][1].engine for _, origin in origins])
-        made_from = [[port, made[origin][0]] for port, origin in origins]
+        engine = working_engine(engine, [made[origin][1].engine for _, origin in self.tables_into(node)])
+        made_from = [[port, made[origin][0]] for port, origin in self.origins(node)]
         if not kept or any(item[1] is None for item in made_from):
             return engine, None
         identity = _identity(node, self.pinned.get(node_id, {}))
@@ -734,7 +804,7 @@ class _Run:
                            engine)
         else:
             self._note(node_id, [(port, origin, self.made[origin][1].engine, self.made[origin][1].rows)
-                                 for port, origin in self.origins(node)], engine)
+                                 for port, origin in self.tables_into(node)], engine)
         held = self.tables.pop(node_id, None)
         if before is not None and before[0] == key:
             if held is not None or node_id not in self.needed:
@@ -778,8 +848,12 @@ class _Run:
         origins = [] if node["kind"] == "source" else self.origins(node)
         if engine is None:
             engine = self._identified(node, self.made)[0]
-        inputs = [(port, eng.convert(self.table(origin), engine), self.made[origin][1].sample)
-                  for port, origin in origins]
+        inputs = [] if node["kind"] == "source" else [
+            (port, eng.convert(self.table(origin), engine), self.made[origin][1].sample)
+            for port, origin in self.tables_into(node)]
+        # a value taken from the first rows makes what uses it as uncertain as they are
+        guessed = any(self.made[origin][1].sample for _, origin in self.bound(node))
+        node, value = self._with_values(node), None
         started = time.perf_counter()
         if node["kind"] == "source":
             source, files = self.sources[node_id], _signature(self.sources[node_id])
@@ -790,15 +864,18 @@ class _Run:
                 raise self._changed(node_id)
         elif node["kind"] == "subpipeline":
             table, sample = _run_subpipeline(node, inputs, self.pinned.get(node_id, {}), self.stopped)
+        elif node["kind"] == VALUE:
+            table, sample, value = _run_value(node, inputs, engine)
         else:
             table, sample = _run_operation(node, inputs)
+        sample = sample or guessed
         seconds = time.perf_counter() - started
         if key is None:
             size = sum(memory.frame_buffers(table).values())
-            return _Made(Known.of(table, sample, size=size, seconds=seconds, cost=seconds), table)
+            return _Made(Known.of(table, sample, size=size, seconds=seconds, cost=seconds, value=value), table)
         cost = seconds + sum(self._cost(origin) for origin in {origin for _, origin in origins})
-        return _Made(self.cache._put(key, table, sample, seconds=seconds, cost=cost, policy=self.policies[node_id]),
-                     table)
+        return _Made(self.cache._put(key, table, sample, seconds=seconds, cost=cost, policy=self.policies[node_id],
+                                     value=value), table)
 
     def _cost(self, node_id: str) -> float:
         """Seconds to have the table of a node again: none that count when it is on disk."""

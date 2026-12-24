@@ -207,3 +207,64 @@ def test_it_says_which_nodes_give_their_snapshot(tmp_path):
     snapshot = next(node for node in kept.nodes if node["id"] == "joined")["snapshot"]
     over = run(tmp_path / "flow.json", "-o", f"out_totals={tmp_path / snapshot['path']}", "--overwrite")
     assert over.exit_code == 1 and "protected_path" in over.output  # the results are never written over it
+
+
+def with_a_parameter(tmp_path, **more):
+    from tests.workflow.bound import declared, filtered
+
+    return saved(tmp_path, filtered(declared("min_balance", **more), declared("until", "date", nullable=True),
+                                    declared("exact", "bool", default=False), declared("name", "string", default="x")))
+
+
+def written(tmp_path, *args, **more):
+    inputs, target = files(tmp_path), tmp_path / "out.csv"
+    done = run(with_a_parameter(tmp_path, **more), "--input", f"loans={inputs['loans']}", "--output", f"out={target}",
+               "--overwrite", *args)
+    return done, list(pd.read_csv(target)["loan_id"]) if done.exit_code == 0 else None
+
+
+def test_parameters_are_given_by_their_name(tmp_path):
+    assert written(tmp_path, "--param", "min_balance=150")[1] == [2, 3]
+    assert written(tmp_path, "--param", "min_balance=-1.5e0", "--param", "until=2024-01-31", "--param", "exact=true",
+                   "--param", "name=a=b")[1] == [1, 2, 3]
+    done, rows = written(tmp_path, "--param", "until=null", "--param", "name=150", default=250)
+    assert rows == [3] and "min_balance" in done.output and "250" in done.output
+
+
+def test_parameters_are_given_in_a_file(tmp_path):
+    values = tmp_path / "may.json"
+    values.write_text(json.dumps({"min_balance": 150, "until": "2024-05-31"}), encoding="utf-8")
+    assert written(tmp_path, "--params-file", str(values))[1] == [2, 3]
+    # the option is nearer
+    assert written(tmp_path, "--params-file", str(values), "--param", "min_balance=250")[1] == [3]
+    before = values.read_text(encoding="utf-8")
+    done = run(with_a_parameter(tmp_path, default=1), "--input", f"loans={tmp_path / 'loans.csv'}", "--output",
+               f"out={values}", "--params-file", values, "--overwrite")
+    assert done.exit_code != 0 and values.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("args, said", [
+    ([], "missing_parameter"), (["--param", "min_balance"], "--param"),
+    (["--param", "min_balance=abc"], "incompatible_type"),
+    (["--param", "min_balance=nan"], "incompatible_type"), (["--param", "nope=1"], "unknown_parameter"),
+    (["--param", "min_balance=1", "--param", "min_balance=2"], "--param"),
+    (["--param", "min_balance=1", "--param", "exact=yes"], "incompatible_type"),
+    (["--param", "min_balance=1", "--param", "until=31/01/2024"], "incompatible_type"),
+    (["--param", "min_balance=null"], "incompatible_type"),
+])
+def test_a_wrong_value_ends_with_an_error(tmp_path, args, said):
+    done, _ = written(tmp_path, *args)
+    assert done.exit_code != 0 and said in done.output, done.output
+
+
+def test_a_file_that_does_not_hold_values_is_refused(tmp_path):
+    values = tmp_path / "may.json"
+    for text in ("[1]", "{", '{"min_balance": "150"}'):
+        values.write_text(text, encoding="utf-8")
+        assert written(tmp_path, "--params-file", str(values))[0].exit_code != 0
+
+
+def test_the_report_says_the_values(tmp_path):
+    written(tmp_path, "--param", "min_balance=150", "--report", str(tmp_path / "run.json"))
+    report = json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))
+    assert report["parameters"][0] == {"id": "min_balance", "type": "float", "value": 150, "level": "run"}

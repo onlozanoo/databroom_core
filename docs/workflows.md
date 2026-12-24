@@ -53,8 +53,9 @@ workflow.save_workflow(flow, "monthly.json")    # written apart, then moved into
 | `metadata` | a description |
 
 - Ids of nodes, edges and parameters are unique; labels and positions can change without breaking a connection.
-- A parameter has a fixed `type` (`float`, `integer`, `string`, `bool`, `date` as `YYYY-MM-DD`). Its `default` is never
-  converted: `"1000"` is not a `float`. A whole number is a valid `float`. `null` needs `"nullable": true`.
+- A [parameter](#parameters) has a fixed `type` (`float`, `integer`, `string`, `bool`, `date` as `YYYY-MM-DD`). Its
+  `default` is never converted: `"1000"` is not a `float`. A whole number is a valid `float`. `null` needs
+  `"nullable": true`.
 - Sections other than `definition` are optional, and reading and writing a file changes nothing in it: unknown keys are
   kept. The file holds no data, credentials, permissions or run state.
 - The JSON Schema is `databroom.workflow.workflow_schema()`; the checks in Python also cover unique ids and parameter
@@ -85,6 +86,7 @@ What a canvas draws besides the nodes. It computes nothing: it creates no connec
 | `validation` | the same, with `validate` or `reconcile` | `input` and one `ref:<alias>` per referential check; `left`, `right` (reconcile) | `result` |
 | `custom` | `operation` (`custom_function` or `macro`), `kwargs`: one of [your own operations](custom-operations.md), carried whole | `input` | `result` |
 | `subpipeline` | `pipeline`: a [pipeline document](pipelines.md), kept inside the node | `input` and one `ref:<alias>` per dataset it needs | `result` |
+| `value` | `measure`, `column`, `type`: [one value](#values-of-other-nodes) taken out of a table | `input` | `value` |
 | `output` | `name`: the name of the result | `input` | none |
 
 - An operation is the catalog's, with the parameters it has everywhere else. A parameter that names another dataset is
@@ -97,17 +99,119 @@ What a canvas draws besides the nodes. It computes nothing: it creates no connec
 - Every output can feed several connections. An input takes one, except a variadic one (`concat`), which takes two or
   more, each with its own `order`: the position of the nodes on the canvas means nothing.
 - Port types: `dataset` and the scalar types `float`, `integer`, `string`, `bool`, `date`. An `integer` can go where a
-  `float` is taken; nothing else is converted. `bindings` are refused (`unsupported_capability`) until parameters can
-  be bound.
+  `float` is taken; nothing else is converted. A scalar does not go through a connection: the node that uses it says so
+  in its [`bindings`](#bindings).
 
 ```python
 workflow.describe_nodes()          # node kinds; operations with their ports, configurable params, engines and translations
 workflow.port_types()              # [{"name": "float", "accepts": ["float", "integer"]}, ...]
 workflow.node_ports(node)          # the ports of a configured node (some depend on its config)
+workflow.node_bindings(node)       # what it can take from somewhere else: its parameters, with types, and names
 ```
 
 An operation's `params` are the ones its node is configured with: the parameters that name other datasets come from
 connections, and `output` is the node's `result` port. Their types and texts are in the operation registry.
+
+## Parameters
+
+A parameter is a value of a fixed type with a name: nodes use it, and a run can change it without changing the workflow.
+
+```json
+{"id": "min_balance", "type": "float", "default": 1000, "min": 0, "description": "Smaller loans are left out"}
+```
+
+| Key | What it says |
+|---|---|
+| `id`, `type` | its name and its type, which does not change with its value |
+| `default` | the value it has when nobody gives another |
+| `nullable` | it can be `null`, and is when no one gives it a value |
+| `required` | with `nullable`: someone has to say that it is `null` |
+| `min`, `max` | limits, both included, of a `float`, an `integer` or a `date` |
+| `choices` | the only values it can have (not for `bool`) |
+| `locked` | a run cannot change it |
+| `description` | what it is for |
+
+```python
+result = workflow.run_workflow(flow, inputs=inputs, parameters={"min_balance": 5000},
+                               project_parameters=[{"id": "min_balance", "type": "float", "default": 2000}],
+                               global_parameters=[{"id": "cutoff", "type": "date", "default": "2026-12-31"}])
+result.parameters          # [{"id": "min_balance", "type": "float", "value": 5000, "level": "run"}, …]
+result.nodes["n"].values   # {"low": 5000}: the values the bindings of each node gave it
+```
+
+```bash
+databroom workflow run monthly.json --param min_balance=5000 --param cutoff=2026-12-31
+databroom workflow run monthly.json --params-file december.json      # {"min_balance": 5000, "cutoff": "2026-12-31"}
+```
+
+The value is the nearest one there is: the one of the run, the `default` of the workflow, the one of the project and
+the one of the computer (`"global"`). The last two are lists of declarations that whoever runs the workflow gives, and
+are only read.
+
+- The workflow declares every parameter it uses. One that only the project has does not exist for it
+  (`unknown_parameter`): declare it without a `default` to take its value from outside.
+- The declaration of the workflow is the rule for the value, wherever it comes from: it has to be of its type
+  (`incompatible_type`) and within its limits (`invalid_value`). It is never converted.
+- When a node that is going to run uses one without a value, nothing runs (`missing_parameter`).
+- `parameter_values(flow, …)` says what each one is worth, or why it cannot be used, and `resolve_parameters(flow, …)`
+  gives the workflow with the values in its nodes: what a run with them computes. They take the same arguments.
+- Changing a value makes old only the nodes that use it and what depends on them.
+- Values are written in the workflow and in the record of each run: a password is not a parameter.
+
+### Bindings
+
+`bindings` says which values of a node come from somewhere else, by where they go:
+
+```json
+{"id": "n", "kind": "operation",
+ "config": {"operation": "filter_rows", "kwargs": {"where": "balance > low and balance < high"}},
+ "bindings": {"low": {"parameter": "min_balance"}, "high": {"expression": "min_balance * 10"}}}
+```
+
+| From | What it is |
+|---|---|
+| `{"value": 1000}` | a constant. A date says its type: `{"value": "2026-12-31", "type": "date"}` |
+| `{"parameter": "min_balance"}` | a parameter of the workflow |
+| `{"node": "n_max"}` | the [value another node gives](#values-of-other-nodes) |
+| `{"expression": "min_balance * 1.1"}` | an [expression](operations.md#expression-language) whose names are parameters; it has no columns nor values of nodes |
+
+It goes to one of two places:
+
+- **A parameter of the operation** that holds one value: a number, a text, a column, an option, true or false. Also a
+  field of a function or a macro. It is left out of `kwargs`: a value and a binding for the same thing are a problem
+  (`invalid_config`).
+- **A name in the expressions of the node**: in a condition, in the formulas of `derive`, in the rules of `case_when`
+  and `validate`, in any `{"expr": …}`, and in all of those of the steps of a subpipeline. There, that name is the value
+  and not a column. `` `low` `` and `col("low")` are always the column. In the structured form of a condition, names are
+  only read inside `{"expr": …}`.
+
+A value is always a value. A text goes into an expression as a text between quotes, whatever it says, so it cannot
+change what the expression does; a whole condition, a formula, a list or an object cannot come from a binding.
+
+- An `integer` can go where a `float` is taken, and nothing else changes of type. A `date` goes into expressions, and
+  where the operation makes a formula of the value. When an expression gives a number without decimals, it can be an
+  `integer`.
+- A binding that nothing uses is a problem (`invalid_config`), and so is one of a source, a `value` node or an output.
+- A name says nothing by itself: a parameter is used only where a binding says so.
+- A node with bindings cannot be put in a subpipeline (`bound_values`).
+
+### Values of other nodes
+
+A `value` node takes one value out of a table, for others to use:
+
+```json
+{"id": "n_max", "kind": "value", "config": {"measure": "max", "column": "balance", "type": "float"}}
+```
+
+- `measure`: `only` (the one of a table with one row), `min`, `max`, `sum`, `mean`, `median`, `std`, `var`, `first`,
+  `last`, `count` (those that are not missing), `nunique` or `size` (how many rows there are, without a `column`).
+- The value has to be of its `type`. When it is not, or there is none (an empty table), the node fails and what uses it
+  does not run.
+- The node that uses it depends on it as on any other: it goes after it, it is old when it changes, and they can make a
+  `cycle`. It is not in `edges`: only the binding says it.
+- `result.nodes["n_max"].value` is the value, and `result.data("n_max")` the table of one row that holds it. In a
+  preview it comes from the first rows, so what uses it is `approximate` too.
+- It can be [frozen](#snapshots). It has no `fallback`: no table can take the place of a value.
 
 ## Subpipelines
 
@@ -192,6 +296,7 @@ workflow.descendants(flow, ["n_filter"])  # what depends on a node
 ```
 
 - A file can be saved while its graph still has problems; it cannot run.
+- That a source has no data or a parameter no value is not a problem of the graph: it is said when it runs.
 - The connections of a node whose `config` is still wrong (an operation without its parameters) are checked too,
   on the ports its operation has whatever they are.
 - `plan_nodes` scopes: `all`; `until` and `selection` (the targets and what they need); `branch` (the targets,
@@ -480,11 +585,12 @@ change, and running it again does not change the file.
 
 | Where | Codes |
 |---|---|
-| Reading the file | `invalid_format`, `unsupported_version` (a newer format), `duplicate_id`, `incompatible_type` (a parameter's default) |
+| Reading the file | `invalid_format`, `unsupported_version` (a newer format), `duplicate_id`, `incompatible_type` and `invalid_value` (a parameter's default) |
 | Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config`, `unresolved_component`, `component_changed` |
 | Components | `invalid_component`, `invalid_request`, `unknown_node` |
+| Parameters and bindings | `unknown_parameter`, `missing_parameter`, `locked_parameter`, `incompatible_type`, `invalid_value`, `invalid_config`, `unknown_node`, `unknown_port` |
 | Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
-| Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `live_component`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
+| Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `live_component`, `bound_values`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
 | Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result |
 | Taking a snapshot | `invalid_request`, `no_data`, `not_kept`, `fallback_used`, `changed`, `snapshot_failed` |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish`; `publish_table`: `not_publishable`, `no_data`, `not_kept`, `snapshot_failed` |

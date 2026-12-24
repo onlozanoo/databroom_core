@@ -27,7 +27,7 @@ def names(ports):
 def test_the_catalog_is_json_and_has_the_node_kinds():
     json.dumps([wf.describe_nodes(), wf.port_types()])
     assert set(catalog()) == {"source", "operation", "combine", "validation", "custom",
-                               "subpipeline", "output"}
+                               "subpipeline", "value", "output"}
 
 
 def test_every_catalog_operation_is_in_the_kind_its_registry_kind_says():

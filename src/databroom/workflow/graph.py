@@ -8,8 +8,10 @@ from collections import deque
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from databroom.workflow import registry
+from databroom.workflow.bindings import links
 from databroom.workflow.components import component_problem
 from databroom.workflow.model import WorkflowDefinition, WorkflowError
+from databroom.workflow.parameters import bound_types, own_values, sampled, target_types
 
 SCOPES = ("all", "until", "selection", "branch")
 
@@ -91,19 +93,65 @@ def input_edges(workflow: WorkflowDefinition, node_id: str) -> Dict[str, List[Di
     return found
 
 
+def dependencies(workflow: WorkflowDefinition) -> List[Dict[str, Any]]:
+    """The connections, and with them the bindings of a node to a value that another one gives."""
+    return workflow.edges + links(workflow.nodes)
+
+
+def incoming(workflow: WorkflowDefinition) -> Dict[str, Dict[str, List[Dict[str, Any]]]]:
+    """:func:`input_edges` of every node, with the bindings to the values of others, each one in a port of its own."""
+    found: Dict[str, Dict[str, List[Dict[str, Any]]]] = {node["id"]: {} for node in workflow.nodes}
+    for edge in sorted(dependencies(workflow), key=lambda item: (item.get("order", 0), item["id"])):
+        if edge["to"]["node"] in found:
+            found[edge["to"]["node"]].setdefault(edge["to"]["port"], []).append(edge)
+    return found
+
+
+def _check_links(nodes: Dict[str, Dict[str, Any]], given: Dict[str, Dict[str, registry.Port]],
+                 checked: Set[str]) -> List[WorkflowError]:
+    """What is wrong with the bindings to the values that other nodes give."""
+    problems = []
+    for link in links([node for node_id, node in nodes.items() if node_id in checked]):
+        source, node_id, target = link["from"], link["to"]["node"], link["to"]["port"].partition(":")[2]
+        what = f"Node '{node_id}': the value of '{target}'"
+        try:
+            types = target_types(nodes[node_id], target)
+        except WorkflowError as exc:
+            problems.append(exc)
+            continue
+        if source["node"] not in nodes:
+            problems.append(WorkflowError("unknown_node", f"{what} comes from the node '{source['node']}', which does "
+                                                          "not exist", node_id))
+        elif source["node"] in given and source["port"] not in given[source["node"]]:
+            problems.append(WorkflowError("unknown_port", f"{what}: node '{source['node']}' has no output "
+                                                          f"'{source['port']}'", node_id))
+        elif source["node"] in given and types is not None:
+            kind = given[source["node"]][source["port"]].type
+            if not any(kind in registry.PORT_TYPES[into].accepts for into in types):
+                problems.append(WorkflowError("incompatible_type", f"{what} is a {kind}, and it takes a "
+                                                                   f"{' or a '.join(types)}", node_id))
+    return problems
+
+
 def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] = None) -> List[WorkflowError]:
     """Every problem of the graph, or of ``node_ids`` and the connections into them: nodes that are not supported or
-    badly configured, unknown ports, incompatible types, missing or repeated connections and cycles. An empty list:
-    it can run."""
+    badly configured, unknown ports, incompatible types, missing or repeated connections, values that do not fit where
+    they go and cycles. An empty list: it can run, once its sources have data and its parameters a value."""
+    made_from = {node["id"]: node for node in workflow.nodes if "component" in node}
+    workflow, wrong_values = own_values(workflow)
     nodes = {node["id"]: node for node in workflow.nodes}
     checked = set(nodes) if node_ids is None else set(node_ids)
-    problems: List[WorkflowError] = []
+    problems: List[WorkflowError] = [problem for problem in wrong_values if problem.node_id in checked]
+    declared = {parameter["id"]: parameter["type"] for parameter in workflow.parameters}
+    measured = {node_id: node["config"].get("type") for node_id, node in nodes.items()
+                if node["kind"] == registry.VALUE}
     ports: Dict[str, Tuple[Dict[str, registry.Port], Dict[str, registry.Port]]] = {}
     partial = set()  # nodes wrongly configured: their ref: inputs cannot be told
     for node_id, node in nodes.items():
         try:
-            inputs, outputs = registry.ports_of(node)
-            changed = component_problem(node) if node_id in checked else None
+            inputs, outputs = registry.ports_of(
+                sampled(node, bound_types(node, declared, measured)) if node.get("bindings") else node)
+            changed = component_problem(made_from[node_id]) if node_id in checked and node_id in made_from else None
             if changed is not None:
                 problems.append(changed)
         except WorkflowError as exc:
@@ -164,7 +212,8 @@ def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] 
                 problems.append(WorkflowError("ambiguous_order", f"Give each connection into '{port.name}' of "
                                                                  f"'{node_id}' its own 'order'", node_id))
 
-    cycles = _cycles(_neighbours(nodes, _pairs(workflow.edges)))
+    problems += _check_links(nodes, {node_id: outputs for node_id, (_, outputs) in ports.items()}, checked)
+    cycles = _cycles(_neighbours(nodes, _pairs(dependencies(workflow))))
     return problems + [problem for problem in cycles if problem.node_id in checked]
 
 
@@ -177,7 +226,8 @@ def validate_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str
 
 def descendants(workflow: WorkflowDefinition, node_ids: Iterable[str]) -> frozenset:
     """The nodes that depend on ``node_ids``, directly or not. A node with a snapshot depends on none."""
-    neighbours = _neighbours([node["id"] for node in workflow.nodes], _pairs(workflow.edges, frozen_nodes(workflow)))
+    neighbours = _neighbours([node["id"] for node in workflow.nodes],
+                             _pairs(dependencies(workflow), frozen_nodes(workflow)))
     return frozenset(_reached([node for node in node_ids if node in neighbours], neighbours))
 
 
@@ -190,7 +240,8 @@ def plan_nodes(workflow: WorkflowDefinition, *, scope: str = "all",
     needs nothing, and ``all`` leaves out the nodes that only feed one.
     """
     nodes = [node["id"] for node in workflow.nodes]
-    pairs = _pairs(workflow.edges)
+    edges = dependencies(workflow)
+    pairs = _pairs(edges)
     unknown = sorted({node for pair in pairs for node in pair} - set(nodes))
     if unknown:
         raise WorkflowError("unknown_node", f"A connection names the node '{unknown[0]}', which does not exist")
@@ -203,7 +254,7 @@ def plan_nodes(workflow: WorkflowDefinition, *, scope: str = "all",
 
     frozen = frozen_nodes(workflow)
     wanted = set(nodes) - _idle(_neighbours(nodes, pairs), frozen)
-    pairs = _pairs(workflow.edges, frozen)
+    pairs = _pairs(edges, frozen)
     forward = _neighbours(nodes, pairs)
     if scope != "all":
         wanted = set(targets)

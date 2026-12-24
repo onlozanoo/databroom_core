@@ -26,10 +26,11 @@ from databroom.core import engine as eng
 from databroom.core import pipeline_io
 from databroom.core.snapshots import FILE_TYPE, SUFFIX, SnapshotError, file_sha256, write_snapshot
 from databroom.workflow.cache import digest
-from databroom.workflow.graph import frozen_nodes, input_edges
+from databroom.workflow.graph import frozen_nodes, incoming
 from databroom.workflow.limits import DISK, MEMORY, resolve_cache_policies
 from databroom.workflow.model import WorkflowDefinition, WorkflowError, parse_workflow
-from databroom.workflow.registry import FALLBACK
+from databroom.workflow.parameters import own_values
+from databroom.workflow.registry import FALLBACK, VALUE
 from databroom.workflow.sources import Source, resolve_source, utc
 
 
@@ -93,6 +94,7 @@ class _Fingerprints:
     def __init__(self, workflow: WorkflowDefinition, sources: Mapping[str, Optional[Source]]):
         self.workflow = workflow
         self.nodes = {node["id"]: node for node in workflow.nodes}
+        self.into = incoming(workflow)
         self.sources = sources
         self.found: Dict[str, Optional[str]] = {}
 
@@ -117,13 +119,17 @@ class _Fingerprints:
         config = node["config"]
         if node["kind"] == "source":
             return self._read(self.sources.get(node["id"]))
+        if any("node" not in source for source in (node.get("bindings") or {}).values()):  # a parameter has no value
+            return None
         inputs = [[port, self.given(edge["from"]["node"])]
-                  for port, edges in sorted(input_edges(self.workflow, node["id"]).items()) if port != FALLBACK
+                  for port, edges in sorted(self.into[node["id"]].items()) if port != FALLBACK
                   for edge in edges]
         if not inputs or any(given is None for _, given in inputs):
             return None
         if node["kind"] == "output":  # the table it gets
             return inputs[0][1]
+        if node["kind"] == VALUE:
+            return digest({"value": [config["measure"], config.get("column"), config["type"]], "inputs": inputs})
         if node["kind"] == "subpipeline":
             document = pipeline_io.migrate(config["pipeline"])
             does: Dict[str, Any] = {"steps": _does(document["steps"]), "datasets": {
@@ -150,9 +156,10 @@ class _Fingerprints:
 def _before(workflow: WorkflowDefinition, node_id: str) -> List[str]:
     """The node and all it is made from: nothing of what is before a frozen one."""
     frozen = frozen_nodes(workflow)
+    into = incoming(workflow)
     found, pending = [node_id], [node_id]
     while pending:
-        for port, edges in input_edges(workflow, pending.pop()).items():
+        for port, edges in into.get(pending.pop(), {}).items():
             for origin in (edge["from"]["node"] for edge in edges if port != FALLBACK):
                 if origin not in found:
                     found.append(origin)
@@ -163,7 +170,8 @@ def _before(workflow: WorkflowDefinition, node_id: str) -> List[str]:
 
 def _now(workflow: WorkflowDefinition, node_ids: Sequence[str], inputs: Optional[Mapping[str, Any]],
          base: Optional[Path]) -> _Fingerprints:
-    """The fingerprints of ``node_ids`` with the data there is."""
+    """The fingerprints of ``node_ids`` with the data there is and the values the workflow has by itself."""
+    workflow = own_values(workflow)[0]
     needed = {origin for node_id in node_ids for origin in _before(workflow, node_id)}
     sources: Dict[str, Optional[Source]] = {}
     for node in workflow.nodes:

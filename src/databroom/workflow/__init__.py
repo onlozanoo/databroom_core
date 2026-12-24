@@ -12,9 +12,11 @@ from databroom.workflow.graph import (SCOPES, check_graph, descendants, input_ed
 from databroom.workflow.limits import DEFAULT_PARALLEL, RunLimits, resolve_cache_policies, resolve_limits
 from databroom.workflow.model import (CACHE_POLICIES, COMPONENT_MODES, ENGINES, ERROR_POLICIES, EXECUTION_MODES,
                                       FORMAT_NAME, FORMAT_VERSION, PARAMETER_TYPES, WorkflowDefinition, WorkflowError,
-                                      load_workflow, new_workflow, parse_workflow, save_workflow, workflow_schema)
+                                      load_workflow, new_workflow, parse_parameters, parse_workflow, save_workflow,
+                                      workflow_schema)
 from databroom.workflow.output import publish_outputs
-from databroom.workflow.registry import describe_nodes, node_ports, port_types
+from databroom.workflow.parameters import ParameterValue, parameter_values, resolve_parameters
+from databroom.workflow.registry import describe_nodes, node_bindings, node_ports, port_types
 from databroom.workflow.snapshots import (SnapshotState, node_fingerprint, publish_table, set_snapshot,
                                           snapshot_states, take_snapshot)
 
@@ -28,5 +30,6 @@ __all__ = [
     "RunLimits", "DEFAULT_PARALLEL", "resolve_limits", "resolve_cache_policies",
     "take_snapshot", "set_snapshot", "snapshot_states", "node_fingerprint", "SnapshotState", "publish_table",
     "COMPONENT_MODES", "use_component", "resolve_components", "component_digest", "compare_components",
-    "read_component",
+    "read_component", "ParameterValue", "parameter_values", "resolve_parameters", "parse_parameters",
+    "node_bindings",
 ]
