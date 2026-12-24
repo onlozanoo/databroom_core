@@ -27,6 +27,7 @@ from databroom.workflow.limits import MEMORY, OFF, resolve_cache_policies, resol
 from databroom.workflow.model import ERROR_POLICIES, WorkflowDefinition, WorkflowError
 from databroom.workflow.registry import FALLBACK, ports_of, runs_own_code, unsafe_retry
 from databroom.workflow.scheduler import run_plan
+from databroom.workflow.snapshots import as_it_runs, given_in
 from databroom.workflow.sources import (RunCancelled, Source, load_source, pinned_datasets, resolve_sources,
                                        source_key, utc)
 
@@ -58,7 +59,8 @@ class NodeRun:
     from (``"memory"`` or ``"disk"``), ``None`` when nothing needed them.
 
     ``failures``: every time it failed (``{"message", "type", "seconds"}``), also when it worked in the end.
-    ``fallback``: what was used in its place after failing (``{"kind": "input" | "connection", "node"}``)."""
+    ``fallback``: what was used in its place after failing (``{"kind": "input" | "connection", "node"}``).
+    ``snapshot``: the one it gave instead of computing anything (``{"path", "sha256", "taken_at"}``)."""
 
     node_id: str
     status: str
@@ -75,6 +77,7 @@ class NodeRun:
     message: Optional[str] = None
     failures: List[Dict[str, Any]] = field(default_factory=list)
     fallback: Optional[Dict[str, str]] = None
+    snapshot: Optional[Dict[str, Any]] = None
     error: Optional[BaseException] = field(default=None, repr=False)  # the last thing raised (not in to_dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -83,7 +86,8 @@ class NodeRun:
                 "cached_in": self.cached_in, "engine": self.engine,
                 "conversions": [dict(item) for item in self.conversions], "seconds": self.seconds,
                 "code": self.code, "message": self.message, "failures": [dict(item) for item in self.failures],
-                "fallback": None if self.fallback is None else dict(self.fallback)}
+                "fallback": None if self.fallback is None else dict(self.fallback),
+                "snapshot": None if self.snapshot is None else dict(self.snapshot)}
 
 
 @dataclass
@@ -91,9 +95,9 @@ class RunResult:
     """One run: ``nodes`` in the order they were planned, ``outputs`` (node id -> name) the results that can be
     published and ``source_files`` what was read. ``digest`` is :func:`semantic_digest` of what ran. ``status``:
     ``success``, ``partial`` (something failed and, with ``error_policy`` ``fail_branch``, what did not depend on it got
-    to its end), ``failed`` or ``cancelled``. ``sources``: for each source node, its ``files`` (path, bytes, when they
-    were modified), how many ``steps`` they went through and the ``digest`` of all that, when it is known (a run with a
-    cache). ``artifacts``: the files :func:`publish_outputs` wrote."""
+    to its end), ``failed`` or ``cancelled``. ``sources``: for each source node, and each one that gave a snapshot,
+    its ``files`` (path, bytes, when they were modified), how many ``steps`` they went through and the ``digest`` of all
+    that, when it is known (a run with a cache). ``artifacts``: the files :func:`publish_outputs` wrote."""
 
     run_id: str
     workflow_id: str
@@ -114,6 +118,7 @@ class RunResult:
     _tables: Dict[str, Any] = field(default_factory=dict, init=False, repr=False)
     _keys: Dict[str, str] = field(default_factory=dict, init=False, repr=False)
     _cache: Optional[MemoryCache] = field(default=None, init=False, repr=False)
+    _ran: Any = field(default=None, init=False, repr=False)  # the workflow and its sources, to take a snapshot
 
     def kept(self, node_id: str) -> Optional[str]:
         """Where the rows a node gave are now: ``"result"`` (this run holds them), ``"memory"`` or ``"disk"`` (the
@@ -328,6 +333,11 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
     pinned = pinned_datasets(workflow, plan, base_dir)
     engines = resolve_engines(workflow, engine=engine, default_engine=default_engine,
                               dataset_engines={node_id: source.engine for node_id, source in sources.items()})
+    asked, workflow = workflow, as_it_runs(workflow)
+    nodes = {node["id"]: node for node in workflow.nodes}
+    for node in asked.nodes:
+        if "snapshot" in node and engines.get(node["id"]) and engines[node["id"]].engine == eng.AUTO:
+            engines[node["id"]] = replace(engines[node["id"]], engine=given_in(node["snapshot"]))
     if cache is not None:
         cache._work_within(allowed)
     run = _Run(workflow, plan, sources, pinned, engines, None if mode == "full" else sample_rows, cache, cancel,
@@ -386,7 +396,11 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
                if nodes[node_id]["kind"] == "output" and result.status == SUCCESS}
     files = tuple(dict.fromkeys([path for source in sources.values() for path in source.files]
                                 + [item["path"] for items in pinned.values() for item in items.values()]))
-    result = RunResult(f"run_{uuid.uuid4().hex[:12]}", workflow.id, semantic_digest(workflow), mode, scope,
+    for node in asked.nodes:
+        if "snapshot" in node and node["id"] in results:
+            results[node["id"]].snapshot = {"path": sources[node["id"]].path, "sha256": node["snapshot"]["sha256"],
+                                            "taken_at": node["snapshot"].get("taken_at")}
+    result = RunResult(f"run_{uuid.uuid4().hex[:12]}", workflow.id, semantic_digest(asked), mode, scope,
                        tuple(targets), status, results, outputs if status in (SUCCESS, PARTIAL) else {}, files,
                        time.perf_counter() - started, started_at, policy,
                        next((name for name in (engine, execution.get("engine"), default_engine)
@@ -395,6 +409,7 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
                         for node_id, item in run.described.items()})
     result._tables = {node_id: table for node_id, table in run.tables.items() if results[node_id].status == SUCCESS}
     result._cache = cache
+    result._ran = asked, {node_id: replace(source, data=None) for node_id, source in sources.items()}
     result._keys = {node_id: key for node_id, (key, _) in run.made.items() if key is not None}
     return result
 

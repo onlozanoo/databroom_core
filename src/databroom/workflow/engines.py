@@ -46,7 +46,7 @@ def resolve_engines(workflow: WorkflowDefinition, *, engine: Optional[str] = Non
         engine: the one a run is asked for: it takes the place of the workflow's.
         default_engine: what applies when the workflow sets none.
         dataset_engines: node id of a source -> the engine of the dataset it reads; without one, the one in its
-            ``config.definition``.
+            ``config.definition``. It says nothing of a source that gives a snapshot.
     """
     given = dict(dataset_engines or {})
     own = checked_engine(engine) or checked_engine(workflow.document.get("execution", {}).get("engine"))
@@ -58,7 +58,7 @@ def resolve_engines(workflow: WorkflowDefinition, *, engine: Optional[str] = Non
         node_id, config = node["id"], node["config"]
         levels = [("node", checked_engine(config.get("engine"), f"Node '{node_id}': 'engine'", node_id,
                                           "invalid_config"))]
-        if node["kind"] == "source":
+        if node["kind"] == "source" and "snapshot" not in node:
             definition = config.get("definition")
             value = given[node_id] if node_id in given else (definition.get("engine")
                                                              if isinstance(definition, Mapping) else None)

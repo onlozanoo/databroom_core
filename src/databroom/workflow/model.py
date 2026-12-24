@@ -4,7 +4,8 @@ A workflow is a graph of data operations::
 
     {"format": "databroom-workflow", "version": 1, "id": "wf_…", "name": "…",
      "definition": {"parameters": [{"id", "type", "default"?, "nullable"?}],
-                    "nodes": [{"id", "kind", "config", "bindings"?, "on_error"?, "cache"?}],
+                    "nodes": [{"id", "kind", "config", "bindings"?, "on_error"?, "cache"?,
+                               "snapshot"?}],
                     "edges": [{"id", "from": {"node", "port"}, "to": {"node", "port"}, "order"?}]},
      "execution": {"mode", "error_policy", "engine", "cache_policy", "limits"},
      "presentation": {"positions", "groups", "annotations", "viewport"},
@@ -44,6 +45,7 @@ _EXECUTION = {"mode": EXECUTION_MODES, "error_policy": ERROR_POLICIES, "engine":
               "cache_policy": CACHE_POLICIES}
 _SECTIONS = ("execution", "presentation", "export_preferences", "metadata")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 class WorkflowError(ValueError):
@@ -244,6 +246,8 @@ def _check_definition(definition: Dict[str, Any]) -> None:
         _check_rule(node_id, node.get("on_error", {}))
         if "cache" in node and node["cache"] not in CACHE_POLICIES:
             raise _invalid(f"Node '{node_id}': 'cache' is one of {', '.join(CACHE_POLICIES)}", node_id)
+        if "snapshot" in node:
+            _check_snapshot(node_id, node["snapshot"])
     for edge_id, edge in _items(_list(definition.get("edges"), "'edges'"), "Edge").items():
         for end in ("from", "to"):
             point = edge.get(end)
@@ -267,6 +271,16 @@ def _check_rule(node_id: str, rule: Any) -> None:
         raise _invalid(f"Node '{node_id}': 'on_error.safe_to_repeat' must be true or false", node_id)
     if "fallback" in rule and rule["fallback"] not in FALLBACKS:
         raise _invalid(f"Node '{node_id}': 'on_error.fallback' is one of {', '.join(FALLBACKS)}", node_id)
+
+
+def _check_snapshot(node_id: str, snapshot: Any) -> None:
+    """``snapshot`` of a node: the file with the table it gives instead of computing it."""
+    if not isinstance(snapshot, dict) or not _text(snapshot.get("path")):
+        raise _invalid(f"Node '{node_id}': 'snapshot' needs the 'path' of its file", node_id)
+    if not isinstance(snapshot.get("sha256"), str) or not _SHA256.fullmatch(snapshot["sha256"]):
+        raise _invalid(f"Node '{node_id}': 'snapshot' needs the 'sha256' of its file (64 hexadecimal digits)", node_id)
+    if not isinstance(snapshot.get("origin", {}), dict):
+        raise _invalid(f"Node '{node_id}': 'snapshot.origin' must be an object", node_id)
 
 
 def limits_problem(limits: Any, what: str) -> Optional[str]:

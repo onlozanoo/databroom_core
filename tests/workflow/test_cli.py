@@ -193,3 +193,17 @@ def test_the_limits_of_a_folder_need_the_folder(tmp_path):
 def test_an_input_without_a_name_says_how_to_give_it(tmp_path):
     done = run(saved(tmp_path, chain()), "--input", "loans.csv")
     assert done.exit_code == 2 and "--input 'loans.csv'" in done.output and "NAME=PATH" in done.output
+
+
+def test_it_says_which_nodes_give_their_snapshot(tmp_path):
+    inputs = files(tmp_path)
+    result = wf.run_workflow(totals(), inputs=inputs)
+    kept = wf.set_snapshot(totals(), "joined", wf.take_snapshot(result, "joined", tmp_path / "kept", base_dir=tmp_path))
+    wf.save_workflow(kept, tmp_path / "flow.json")
+    (tmp_path / "loans.csv").unlink()  # what it was made from is not needed
+    done = run(tmp_path / "flow.json", "-o", f"out_totals={tmp_path / 'totals.csv'}")
+    assert done.exit_code == 0, done.output
+    assert "Node 'joined': its snapshot of 20" in done.output and (tmp_path / "totals.csv").is_file()
+    snapshot = next(node for node in kept.nodes if node["id"] == "joined")["snapshot"]
+    over = run(tmp_path / "flow.json", "-o", f"out_totals={tmp_path / snapshot['path']}", "--overwrite")
+    assert over.exit_code == 1 and "protected_path" in over.output  # the results are never written over it

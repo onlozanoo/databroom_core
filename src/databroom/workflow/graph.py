@@ -60,8 +60,25 @@ def _cycles(neighbours: Dict[str, List[str]]) -> List[WorkflowError]:
     return problems
 
 
-def _pairs(edges: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
-    return [(edge["from"]["node"], edge["to"]["node"]) for edge in edges]
+def _pairs(edges: List[Dict[str, Any]], without: Iterable[str] = ()) -> List[Tuple[str, str]]:
+    """``(from, to)`` of every connection, but of those into ``without``."""
+    return [(edge["from"]["node"], edge["to"]["node"]) for edge in edges if edge["to"]["node"] not in without]
+
+
+def frozen_nodes(workflow: WorkflowDefinition) -> Set[str]:
+    """The nodes that give a snapshot: they depend on nothing, whatever is connected to them."""
+    return {node["id"] for node in workflow.nodes if "snapshot" in node}
+
+
+def _idle(targets: Dict[str, List[str]], frozen: Set[str]) -> Set[str]:
+    """The nodes that only feed frozen ones: nobody would use what they give."""
+    found: Set[str] = set()
+    while True:
+        more = {node for node, used_by in targets.items()
+                if node not in found and used_by and all(user in frozen or user in found for user in used_by)}
+        if not more:
+            return found
+        found |= more
 
 
 def input_edges(workflow: WorkflowDefinition, node_id: str) -> Dict[str, List[Dict[str, Any]]]:
@@ -154,8 +171,8 @@ def validate_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str
 
 
 def descendants(workflow: WorkflowDefinition, node_ids: Iterable[str]) -> frozenset:
-    """The nodes that depend on ``node_ids``, directly or not."""
-    neighbours = _neighbours([node["id"] for node in workflow.nodes], _pairs(workflow.edges))
+    """The nodes that depend on ``node_ids``, directly or not. A node with a snapshot depends on none."""
+    neighbours = _neighbours([node["id"] for node in workflow.nodes], _pairs(workflow.edges, frozen_nodes(workflow)))
     return frozenset(_reached([node for node in node_ids if node in neighbours], neighbours))
 
 
@@ -164,7 +181,8 @@ def plan_nodes(workflow: WorkflowDefinition, *, scope: str = "all",
     """The nodes to run, each after those it depends on; ties go by id, so the order does not depend on the file.
 
     ``scope``: ``all`` (no ``targets``); ``until`` or ``selection``: the ``targets`` and what they need;
-    ``branch``: the ``targets``, everything that depends on them and what all of that needs.
+    ``branch``: the ``targets``, everything that depends on them and what all of that needs. A node with a snapshot
+    needs nothing, and ``all`` leaves out the nodes that only feed one.
     """
     nodes = [node["id"] for node in workflow.nodes]
     pairs = _pairs(workflow.edges)
@@ -178,8 +196,10 @@ def plan_nodes(workflow: WorkflowDefinition, *, scope: str = "all",
         if target not in nodes:
             raise WorkflowError("unknown_node", f"There is no node '{target}'", target)
 
+    frozen = frozen_nodes(workflow)
+    wanted = set(nodes) - _idle(_neighbours(nodes, pairs), frozen)
+    pairs = _pairs(workflow.edges, frozen)
     forward = _neighbours(nodes, pairs)
-    wanted = set(nodes)
     if scope != "all":
         wanted = set(targets)
         if scope == "branch":

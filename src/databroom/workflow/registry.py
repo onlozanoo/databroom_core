@@ -19,6 +19,9 @@ OPERATION_KINDS = {"operation": registry.TRANSFORM, "combine": registry.INTEGRAT
                    "validation": registry.VALIDATION}
 # What a "custom" node runs: a user's function (its code) or a macro (operations of the catalog)
 CUSTOM_OPERATIONS = (custom.OPERATION, macros.OPERATION)
+# How much of the history of its data a source goes through, besides {"step": id}
+CURRENT, ORIGINAL = "current", "original"
+SOURCE_STATES = (CURRENT, ORIGINAL)
 
 
 @dataclass(frozen=True)
@@ -77,6 +80,8 @@ def ports_of(node: Dict[str, Any]) -> Tuple[List[Port], List[Port]]:
         if node["config"].get("engine") not in (None, "inherit"):
             raise WorkflowError("invalid_config", f"Node '{node['id']}': an output gives the table it gets, so it has "
                                                   "no 'engine'", node["id"])
+        if "snapshot" in node:
+            raise _wrong(node, "an output gives the table it gets, so it has no 'snapshot'; freeze the node before it")
     elif node["config"].get("engine") not in (None, *ENGINE_CHOICES):
         raise WorkflowError("invalid_config", f"Node '{node['id']}': 'engine' is one of {', '.join(ENGINE_CHOICES)}",
                             node["id"])
@@ -165,6 +170,11 @@ def _named(node: Dict[str, Any], key: str) -> str:
 
 def _source_ports(node):
     _named(node, "source")
+    state = node["config"].get("state")
+    if state not in (None, *SOURCE_STATES) and not (
+            isinstance(state, dict) and isinstance(state.get("step"), str) and state["step"]):
+        raise _wrong(node, f"'state' is one of {', '.join(SOURCE_STATES)}, or {{'step': the id of the last step of its "
+                           "history that is applied}")
     return [], [Port("dataset")]
 
 
