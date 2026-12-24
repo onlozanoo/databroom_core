@@ -27,15 +27,20 @@ from databroom.validation.matching import (KeyCandidate, KeyDiagnostics, KeyQual
                                            match_records, matching_layer, suggest_keys)
 from databroom.validation.partitioning import PartitionPair, partition_pairs
 from databroom.validation.profiling import compare_profiles, profile_dataset
+from databroom.validation.revisions import Freshness, StateResolver, cache_key
 from databroom.validation.schema import (RESULT_FORMAT, RESULT_VERSION, SESSION_FORMAT, SESSION_VERSION, SPEC_FORMAT,
                                          SPEC_VERSION, canonical_digest, dump_result, dump_session, dump_spec,
                                          load_result, load_session, load_spec, result_schema, session_schema)
 from databroom.validation.semantics import LOGICAL_TYPES
+from databroom.validation.sessions import (CHANGES, COLUMN_CHANGES, DETAIL_KINDS, DetailChange, HistoryComparison,
+                                           MetricChange, SessionManager, binding_spec, compare_history)
 from databroom.validation.structure import compare_structure, compare_types
 from databroom.validation.tolerances import effective_profile, resolve_tolerance
 
 __all__ = [
     "validate", "plan_validation", "ExecutionPlan", "LayerPlan", "ACTIONS", "budget_from_limits",
+    "SessionManager", "StateResolver", "ResolvedState", "binding_spec", "cache_key", "Freshness",
+    "compare_history", "HistoryComparison", "MetricChange", "DetailChange", "CHANGES", "COLUMN_CHANGES", "DETAIL_KINDS",
     "open_dataset", "CAPABILITIES", "LOGICAL_TYPES", "suggest_column_maps", "MappingCandidate",
     "analyze_key", "suggest_keys", "KeyDiagnostics", "KeyQuality", "KeyCandidate", "KeySuggestions",
     "resolve_tolerance", "effective_profile", "evaluate_acceptance", "AcceptanceResult", "RuleOutcome",
