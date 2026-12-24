@@ -22,12 +22,18 @@ def _group():
     pass
 
 
+def _wrong_option(message: str) -> typer.Exit:
+    """Not ``typer.BadParameter``: the oldest Typer allowed cannot show it with a recent Click."""
+    typer.echo(f"Error: {message}", err=True)
+    return typer.Exit(2)
+
+
 def _pairs(values: Optional[List[str]], option: str) -> Dict[str, str]:
     found = {}
     for value in values or []:
         name, separator, path = value.partition("=")
         if not separator or not name or not path or name in found:
-            raise typer.BadParameter(f"'{value}': give each one once, as NAME=PATH", param_hint=option)
+            raise _wrong_option(f"{option} '{value}': give each one once, as NAME=PATH")
         found[name] = path
     return found
 
@@ -69,7 +75,7 @@ def run_command(
 
     inputs, targets = _pairs(input_, "--input"), _pairs(output, "--output")
     if cache_dir is None and (memory_mb is not None or disk_mb is not None):
-        raise typer.BadParameter("--memory-mb and --disk-mb are the limits of what --cache-dir keeps: give it too")
+        raise _wrong_option("--memory-mb and --disk-mb are the limits of what --cache-dir keeps: give it too")
     cache = None if cache_dir is None else wf.MemoryCache(disk=wf.DiskCache(cache_dir))
     limits = {"parallel": parallel, "memory_mb": memory_mb, "disk_mb": disk_mb}
     try:

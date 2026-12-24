@@ -187,4 +187,9 @@ def test_a_wrong_limit_is_refused(tmp_path, option):
 def test_the_limits_of_a_folder_need_the_folder(tmp_path):
     inputs = files(tmp_path)
     done = run(saved(tmp_path, chain()), "--input", f"loans={inputs['loans']}", "--disk-mb", "100")
-    assert done.exit_code != 0 and "--cache-dir" in done.output
+    assert done.exit_code == 2 and "--cache-dir" in done.output
+
+
+def test_an_input_without_a_name_says_how_to_give_it(tmp_path):
+    done = run(saved(tmp_path, chain()), "--input", "loans.csv")
+    assert done.exit_code == 2 and "--input 'loans.csv'" in done.output and "NAME=PATH" in done.output
