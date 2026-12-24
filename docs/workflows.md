@@ -289,8 +289,9 @@ after an edit, the nodes whose digest changed are those whose results are old. A
 
 A result that no longer fits leaves the memory, but it is not old: what is known of it (rows, columns, engine) stays,
 and nothing is computed again unless something needs its rows. Then only that part is: from the closest results that are
-there. The first to go is what takes the least time to have again for the memory it uses and how much it is used.
-Tables that share columns count them once. The cache also makes room when the computer has less than 1 GB free.
+there. The first to go is what takes the least time to have again for the memory it uses; what is not used any more goes
+too, in the end ([measured](benchmarks.md#limits)). Tables that share columns count them once. The cache also makes room
+when the computer has less than 1 GB free. `cache.shrink()` applies a lower `max_bytes` at once.
 
 With a `DiskCache`, results are kept as Parquet files too, for another session or for when they left the memory:
 

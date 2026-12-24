@@ -2557,6 +2557,10 @@
       "kind": "method",
       "signature": "(self)"
      },
+     "shrink": {
+      "kind": "method",
+      "signature": "(self)"
+     },
      "size_bytes": {
       "kind": "property"
      }

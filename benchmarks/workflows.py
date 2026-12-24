@@ -2,13 +2,14 @@
 what a second run takes from the cache; then, with the largest size, branches at the same time, a cache without room
 for everything, results read from the disk and the memory a run takes.
 
-    python benchmarks/workflows.py                       # 100,000 and 1,000,000 loans, about a minute
+    python benchmarks/workflows.py                       # 100,000 and 1,000,000 loans, some minutes
     python benchmarks/workflows.py --rows 10000 --repeat 1
     python benchmarks/workflows.py --only limits         # or "cases": one of the two parts
     python benchmarks/workflows.py --json results.json   # the figures too, besides the table
 
 The data is made up and the same every time: loans (one in twenty repeated) and their clients, in Parquet, in a
-temporary folder. Each time is the best of ``--repeat``, each with a cache of its own. ``computed`` counts the nodes
+temporary folder. Each time is the best of ``--repeat`` (the median, for a cache without room), each with a cache of its
+own. ``computed`` counts the nodes
 that were not taken from the cache.
 """
 
@@ -20,6 +21,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from statistics import median
 from typing import Any, Dict, List
 
 import polars as pl
@@ -228,9 +230,12 @@ def limits(rows: int, repeat: int, folder: Path) -> str:
         session(inputs, engine, whole)
         for part in (0.5, 0.25):
             room = int(whole.size_bytes * part)
-            found = [session(inputs, engine, kind(max_bytes=room)) for kind in (LeastRecentlyUsed, wf.MemoryCache)]
+            kinds = (LeastRecentlyUsed, wf.MemoryCache)
+            # what goes depends on what each step took, so one session says little
+            found = [[session(inputs, engine, kind(max_bytes=room)) for kind in kinds] for _ in range(repeat)]
             lines.append(f"| {part:.0%} ({room / 2**20:,.0f} MB) | {engine} | " + " | ".join(
-                f"{item['seconds']:.2f} s, {item['computed']} computed" for item in found) + " |")
+                f"{median(item['seconds'] for item in runs):.2f} s, {median(item['computed'] for item in runs):.0f} "
+                "computed" for runs in zip(*found)) + " |")
     lines += ["", "| Engine | Computed | Computed and written | After closing, from the disk | On disk |",
               "|---|---:|---:|---:|---:|"]
     for engine in ("pandas", "polars"):

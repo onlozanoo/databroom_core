@@ -127,6 +127,17 @@ def test_what_is_not_used_any_more_goes_in_the_end():
     assert cache._where("old") is None
 
 
+def test_a_lower_limit_can_be_applied_at_once(tmp_path):
+    cache = wf.MemoryCache(disk=wf.DiskCache(tmp_path / "kept"))
+    for number in range(3):
+        cache._put(f"n{number}", table(start=number), False, seconds=1.0 + number, policy="disk")
+    cache.max_bytes, cache.disk.max_bytes = SIZE, 0
+    cache.shrink()
+    assert 0 < cache.size_bytes <= SIZE and cache._where("n2") == "memory"
+    assert cache.disk.usage()["results"] == 0
+    wf.MemoryCache().shrink()  # without a disk
+
+
 def test_the_limit_in_force_is_that_of_the_run(tmp_path):
     cache, inputs = wf.MemoryCache(), files(tmp_path)
     wf.run_workflow(totals(), inputs=inputs, cache=cache)

@@ -111,7 +111,6 @@ class _Entry:
     data: Any
     known: Known
     blocks: Dict[Hashable, int]
-    uses: int = 1
     priority: float = 0.0
 
 
@@ -119,7 +118,7 @@ class MemoryCache:
     """Results of nodes, up to ``max_bytes`` of tables in memory and, with a :class:`DiskCache`, on disk. Pass the same
     one to several runs: a node whose inputs and configuration did not change is not computed again. When there is no
     room, or the computer runs short of memory, the results that go first are those that take the least time to have
-    again for the memory they use and how much they are used."""
+    again for the memory they use; what is not used any more goes too, in the end."""
 
     def __init__(self, max_bytes: int = DEFAULT_CACHE_BYTES, disk: "Optional[DiskCache]" = None):
         self.max_bytes = max_bytes
@@ -146,6 +145,12 @@ class MemoryCache:
             self._blocks.clear()
             self._size = 0
             self._clock = 0.0
+
+    def shrink(self) -> None:
+        """Let go now of what is over ``max_bytes``, in memory and on disk: after lowering them."""
+        self._make_room(self.max_bytes)
+        if self.disk is not None:
+            self.disk.shrink()
 
     def _work_within(self, limits: RunLimits) -> None:
         """The limits of a run, in place of the ones the cache was made with, until the next run."""
@@ -186,7 +191,6 @@ class MemoryCache:
         with self._lock:
             entry = self._entries.get(key)
             if entry is not None:
-                entry.uses += 1
                 self._entries.move_to_end(key)
                 self._value(key, entry)
                 return entry.data, entry.known.sample
@@ -249,23 +253,23 @@ class MemoryCache:
                 self._known_results.popitem(last=False)
 
     def _value(self, key: str, entry: _Entry) -> None:
-        """How much keeping it saves, for the room it takes; the clock lets what is not used any more grow old
-        (GreedyDual-Size-Frequency)."""
-        known = entry.known
-        entry.priority = self._clock + entry.uses * known.seconds / max(known.bytes, 1)
+        """What having it again would take, for the room it takes; the clock lets what is not used any more grow old
+        (GreedyDual-Size). Counting the uses too made it worse: docs/benchmarks.md."""
+        entry.priority = self._clock + entry.known.cost / max(entry.known.bytes, 1)
 
     def _allowed(self) -> int:
         return self.max_bytes if self._limit is None else self._limit
 
-    def _make_room(self) -> None:
-        limit = self._allowed()
-        free = memory.available_memory() if self._size > SMALL_BYTES else None
-        if free is not None and free < RESERVE_BYTES:
-            limit = min(limit, max(self._size + free - RESERVE_BYTES, SMALL_BYTES))
-        while self._size > limit and self._entries:
-            key = min(self._entries, key=lambda item: self._entries[item].priority)  # the oldest of the same value
-            self._clock = self._entries[key].priority
-            self._drop(key)
+    def _make_room(self, limit: Optional[int] = None) -> None:
+        with self._lock:
+            limit = self._allowed() if limit is None else limit
+            free = memory.available_memory() if self._size > SMALL_BYTES else None
+            if free is not None and free < RESERVE_BYTES:
+                limit = min(limit, max(self._size + free - RESERVE_BYTES, SMALL_BYTES))
+            while self._size > limit and self._entries:
+                key = min(self._entries, key=lambda item: self._entries[item].priority)  # the oldest of the same value
+                self._clock = self._entries[key].priority
+                self._drop(key)
 
     def _drop(self, key: str) -> None:
         """Take a table out of memory. What is known of it stays."""
