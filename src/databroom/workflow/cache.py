@@ -17,8 +17,10 @@ from typing import TYPE_CHECKING, Any, Dict, Hashable, List, Optional, Tuple
 from databroom.core import engine as eng
 from databroom.core import memory
 from databroom.core.memory import frame_buffers
+from databroom.workflow.bindings import links
 from databroom.workflow.limits import AUTO, DISK, MB, MEMORY, RunLimits
 from databroom.workflow.model import WorkflowDefinition
+from databroom.workflow.parameters import own_values
 
 if TYPE_CHECKING:
     from databroom.workflow.disk import DiskCache
@@ -60,18 +62,22 @@ def semantic_digest(workflow: WorkflowDefinition) -> str:
                     for node in workflow.nodes), key=lambda item: item[0])
     edges = sorted([edge["from"]["node"], edge["from"]["port"], edge["to"]["node"], edge["to"]["port"],
                     edge.get("order", 0)] for edge in workflow.edges)
+    parameters = [{key: value for key, value in parameter.items() if key not in ("description", "locked")}
+                  for parameter in workflow.parameters]
     engine = workflow.document.get("execution", {}).get("engine") or "inherit"
-    return digest({"nodes": nodes, "edges": edges, "parameters": workflow.parameters, "engine": engine})
+    return digest({"nodes": nodes, "edges": edges, "parameters": parameters, "engine": engine})
 
 
 def node_digests(workflow: WorkflowDefinition) -> Dict[str, str]:
     """Identity of what each node computes, by node id: its configuration, its engine and the identity of all it
     depends on. After a change, the nodes with another one (or a new one) are those whose results are old: the changed
     ones and what depends on them. A node with a snapshot is what the snapshot holds, so a change before it reaches
-    nothing after it. The contents of the files are not looked at."""
+    nothing after it. A parameter counts by its value, in the nodes that use it. The contents of the files are not
+    looked at."""
+    workflow = own_values(workflow)[0]
     nodes = {node["id"]: node for node in workflow.nodes}
     into: Dict[str, List[Dict[str, Any]]] = {node_id: [] for node_id in nodes}
-    for edge in workflow.edges:
+    for edge in workflow.edges + links(workflow.nodes):
         if edge["to"]["node"] in into and "snapshot" not in nodes[edge["to"]["node"]]:
             into[edge["to"]["node"]].append(edge)
     shared = workflow.document.get("execution", {}).get("engine") or "inherit"
@@ -101,7 +107,7 @@ def node_digests(workflow: WorkflowDefinition) -> Dict[str, str]:
 @dataclass(frozen=True)
 class Known:
     """What is known of a result without having its rows. ``seconds``: what it took to compute; ``cost``: with what it
-    would take to have its inputs again, when they are not on disk."""
+    would take to have its inputs again, when they are not on disk. ``value``: the one a ``value`` node gives."""
 
     rows: int
     columns: List[Dict[str, str]]
@@ -110,10 +116,12 @@ class Known:
     bytes: int = 0
     seconds: float = 0.0
     cost: float = 0.0
+    value: Any = None
 
     @classmethod
-    def of(cls, data: Any, sample: bool, *, size: int = 0, seconds: float = 0.0, cost: float = 0.0) -> "Known":
-        return cls(eng.shape(data)[0], columns_of(data), eng.detect_backend(data), sample, size, seconds, cost)
+    def of(cls, data: Any, sample: bool, *, size: int = 0, seconds: float = 0.0, cost: float = 0.0,
+           value: Any = None) -> "Known":
+        return cls(eng.shape(data)[0], columns_of(data), eng.detect_backend(data), sample, size, seconds, cost, value)
 
 
 def columns_of(data: Any) -> List[Dict[str, str]]:
@@ -227,11 +235,12 @@ class MemoryCache:
             disk._drop(key)
 
     def _put(self, key: str, data: Any, sample: bool, *, seconds: float = 0.0, cost: Optional[float] = None,
-             policy: str = AUTO) -> Known:
+             policy: str = AUTO, value: Any = None) -> Known:
         """Keep a table, where ``policy`` lets it be; one that does not fit is only remembered."""
         blocks = frame_buffers(data)
         size = sum(blocks.values())
-        known = Known.of(data, sample, size=size, seconds=seconds, cost=seconds if cost is None else cost)
+        known = Known.of(data, sample, size=size, seconds=seconds, cost=seconds if cost is None else cost,
+                         value=value)
         disk = self._on_disk()
         if disk is not None and not sample:
             if policy == MEMORY:

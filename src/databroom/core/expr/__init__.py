@@ -4,6 +4,7 @@ Safe expression engine shared by every operation that needs a formula or a
 condition (filters, derived variables, conditional classification, limits,
 financial presets, validation rules, time windows).
 
+- :mod:`names`: values in the place of names (parameters)
 - :mod:`parser`: string / condition DSL -> IR (whitelisted syntax, no eval)
 - :mod:`evaluate`: IR -> pandas values / polars expressions
 - :mod:`printers`: IR -> pandas, polars, R and T-SQL source code
@@ -20,6 +21,7 @@ from databroom.core.expr.evaluate import (
     with_column,
 )
 from databroom.core.expr.functions import FUNCTIONS, PARSER_FUNCTIONS
+from databroom.core.expr.names import bind_names, free_names
 from databroom.core.expr.nodes import Col, Lit, columns_used
 from databroom.core.expr.parser import (
     DSL_OPERATORS,
@@ -46,7 +48,7 @@ def validate_condition(value):
 
 __all__ = [
     "Col", "Lit", "DSL_OPERATORS", "ExpressionError", "FUNCTIONS", "PARSER_FUNCTIONS",
-    "ZERO_DIVISION_POLICIES", "boolean_mask", "check_columns", "columns_used", "compile_polars",
-    "evaluate_pandas", "filter_rows", "is_boolean", "pandas_column", "parse_condition",
+    "ZERO_DIVISION_POLICIES", "bind_names", "boolean_mask", "check_columns", "columns_used", "compile_polars",
+    "evaluate_pandas", "filter_rows", "free_names", "is_boolean", "pandas_column", "parse_condition",
     "parse_expression", "validate_condition", "validate_expression", "with_column",
 ]

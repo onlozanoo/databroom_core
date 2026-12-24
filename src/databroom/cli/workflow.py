@@ -3,7 +3,7 @@
 import json
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 import typer
 from rich.markup import escape
@@ -28,14 +28,43 @@ def _wrong_option(message: str) -> typer.Exit:
     return typer.Exit(2)
 
 
-def _pairs(values: Optional[List[str]], option: str) -> Dict[str, str]:
+def _pairs(values: Optional[List[str]], option: str, form: str = "NAME=PATH") -> Dict[str, str]:
     found = {}
     for value in values or []:
         name, separator, path = value.partition("=")
         if not separator or not name or not path or name in found:
-            raise _wrong_option(f"{option} '{value}': give each one once, as NAME=PATH")
+            raise _wrong_option(f"{option} '{value}': give each one once, as {form}")
         found[name] = path
     return found
+
+
+def _as_declared(parameter: Mapping[str, Any], text: str) -> Any:
+    """A value written in the command line, read as the type of its parameter. One that is not of it stays as it is, to
+    be refused as any other."""
+    kind = parameter["type"]
+    if text == "null" and (kind != "string" or parameter.get("nullable")):
+        return None
+    if kind == "bool":
+        return {"true": True, "false": False}.get(text, text)
+    try:
+        return {"float": float, "integer": int}.get(kind, str)(text)
+    except ValueError:
+        return text
+
+
+def _values(flow, file: Optional[Path], given: Dict[str, str]) -> Dict[str, Any]:
+    """The values of parameters for this run: those of a file, and in their place the ones of the command line."""
+    found: Dict[str, Any] = {}
+    if file is not None:
+        try:
+            found = json.loads(file.read_text(encoding="utf-8-sig"))
+        except ValueError as exc:
+            raise _wrong_option(f"--params-file '{file}': it is not a JSON file ({exc})") from exc
+        if not isinstance(found, dict):
+            raise _wrong_option(f"--params-file '{file}': it must be a JSON object, {{\"parameter\": value}}")
+    declared = {parameter["id"]: parameter for parameter in flow.parameters}
+    return {**found, **{name: _as_declared(declared[name], text) if name in declared else text
+                        for name, text in given.items()}}
 
 
 @workflow_app.command("run")
@@ -47,6 +76,11 @@ def run_command(
     component: Optional[List[str]] = typer.Option(None, "--component",
                                                   help="Latest version of a pipeline, function or macro the workflow "
                                                        "follows: ID=PATH (repeatable)"),
+    param: Optional[List[str]] = typer.Option(None, "--param", "-p",
+                                              help="Value of a parameter for this run: ID=VALUE (repeatable)"),
+    params_file: Optional[Path] = typer.Option(None, "--params-file", exists=True, dir_okay=False,
+                                               help="JSON file with values of parameters for this run: "
+                                                    '{"id": value}'),
     engine: Optional[str] = typer.Option(None, "--engine", help="pandas, polars or auto, in place of the workflow's"),
     scope: str = typer.Option("all", "--scope", help="all, until, selection or branch"),
     target: Optional[List[str]] = typer.Option(None, "--target", help="Node of the scope (repeatable)"),
@@ -78,29 +112,31 @@ def run_command(
 
     inputs, targets = _pairs(input_, "--input"), _pairs(output, "--output")
     versions = _pairs(component, "--component")
+    values = _pairs(param, "--param", "ID=VALUE")
+    read = [*inputs.values(), *versions.values(), workflow_file, *([] if params_file is None else [params_file])]
     if cache_dir is None and (memory_mb is not None or disk_mb is not None):
         raise _wrong_option("--memory-mb and --disk-mb are the limits of what --cache-dir keeps: give it too")
     cache = None if cache_dir is None else wf.MemoryCache(disk=wf.DiskCache(cache_dir))
     limits = {"parallel": parallel, "memory_mb": memory_mb, "disk_mb": disk_mb}
     try:
         flow = wf.load_workflow(workflow_file)
+        parameters = _values(flow, params_file, values)
         if targets:  # a wrong one should not cost a whole run
             plan = wf.plan_nodes(flow, scope=scope, targets=target or ())
             outputs = {node["id"]: node["config"].get("name") for node in flow.nodes
                        if node["kind"] == "output" and node["id"] in plan}
-            check_targets(outputs, targets, overwrite=overwrite,
-                          protected_paths=[*inputs.values(), *versions.values(), workflow_file])
+            check_targets(outputs, targets, overwrite=overwrite, protected_paths=read)
         if report is not None:
-            _check_report(report, [*inputs.values(), *versions.values(), workflow_file, *targets.values()], overwrite)
+            _check_report(report, [*read, *targets.values()], overwrite)
         components = {key: wf.read_component(path) for key, path in versions.items()}
         _note_histories(flow, inputs)
         with custom.trusted() if trust_code else nullcontext():
             result = wf.run_workflow(flow, inputs=inputs, engine=engine, scope=scope, targets=target or (),
                                      base_dir=workflow_file.parent, error_policy=error_policy, cache=cache,
-                                     limits=limits, keep="results", components=components)
+                                     limits=limits, keep="results", components=components, parameters=parameters)
         _report(result)
         try:
-            _publish(result, targets, overwrite, allow_partial, workflow_file)
+            _publish(result, targets, overwrite, allow_partial, read)
         finally:
             if report is not None:
                 report.write_text(json.dumps(result.to_dict(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -127,7 +163,7 @@ def _check_report(report: Path, others: List, overwrite: bool) -> None:
         raise WorkflowError("file_exists", f"'{report}' already exists")
 
 
-def _publish(result, targets: Dict[str, str], overwrite: bool, allow_partial: bool, workflow_file: Path) -> None:
+def _publish(result, targets: Dict[str, str], overwrite: bool, allow_partial: bool, read: List) -> None:
     """Write what can be written: everything, or with --allow-partial what a partial run did finish."""
     from databroom import workflow as wf
 
@@ -139,7 +175,7 @@ def _publish(result, targets: Dict[str, str], overwrite: bool, allow_partial: bo
     elif result.status != "success":
         return
     if targets:
-        written = wf.publish_outputs(result, targets, overwrite=overwrite, protected_paths=[workflow_file],
+        written = wf.publish_outputs(result, targets, overwrite=overwrite, protected_paths=read,
                                      allow_partial=allow_partial)
         for path in written.values():
             console.print(f"Written: {escape(path)}", style="green", soft_wrap=True)
@@ -169,6 +205,10 @@ def _report(result) -> None:
         table.add_row(escape(node.node_id), node.status, "" if node.rows is None else str(node.rows),
                       node.engine or "")
     console.print(table)
+    for item in result.parameters:
+        if item["level"] is not None:
+            console.print(f"Parameter '{escape(item['id'])}': {escape(json.dumps(item['value'], ensure_ascii=False))} "
+                          f"({item['level']})", style="dim", soft_wrap=True)
     cached = sum(node.cached for node in result.nodes.values())
     if cached:
         console.print(f"Not computed again: {cached} of {len(result.nodes)} nodes", style="dim", soft_wrap=True)
@@ -182,6 +222,10 @@ def _report(result) -> None:
             console.print(f"Node '{escape(node.node_id)}': version {node.component['digest'][:12]} of "
                           f"'{escape(node.component['name'] or node.component['id'])}' ({node.component['mode']})",
                           style="dim", soft_wrap=True)
+    for node in result.nodes.values():
+        if node.value is not None:
+            console.print(f"Node '{escape(node.node_id)}': its value is "
+                          f"{escape(json.dumps(node.value, ensure_ascii=False))}", style="dim", soft_wrap=True)
     for node in result.nodes.values():
         for item in node.conversions:
             console.print(f"Node '{escape(node.node_id)}': {item['rows']} rows of "

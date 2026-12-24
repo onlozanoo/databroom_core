@@ -30,7 +30,8 @@ def literal_text(value: Any) -> str:
         return f"date({value.isoformat()!r})"
     if isinstance(value, float) and value != value:
         raise ValueError("NaN cannot be used as a literal")
-    return repr(value)
+    # the parser takes what is between backticks for a column, inside a text too
+    return repr(value).replace("`", "\\x60") if isinstance(value, str) else repr(value)
 
 
 def value_text(value: Any) -> str:
@@ -56,7 +57,10 @@ def to_text(node: Node) -> str:
     if isinstance(node, ListLit):
         return "[" + ", ".join(literal_text(v) for v in node.values) + "]"
     if isinstance(node, BinOp):
-        return f"({to_text(node.left)} {node.op} {to_text(node.right)})"
+        left = to_text(node.left)
+        if node.op == "**" and left.startswith("-"):  # a negative number: the power goes before the sign
+            left = f"({left})"
+        return f"({left} {node.op} {to_text(node.right)})"
     if isinstance(node, Unary):
         if node.op == "not":
             return f"(not {to_text(node.operand)})"

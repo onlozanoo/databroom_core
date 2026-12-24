@@ -109,8 +109,8 @@ def test_a_scalar_does_not_connect_to_a_dataset(monkeypatch):
     (operation("a", "aggregate", aggs=[], output="r"), "invalid_config"),  # the port is the output
     (join("a", other="clients"), "invalid_config"),  # datasets come from connections
     ({"id": "a", "kind": "operation", "config": {"operation": "drop_duplicates", "args": {}}}, "invalid_config"),
-    ({**operation("a", "filter_rows", where="a > 1"), "bindings": {"where": {"parameter": "p"}}},
-     "unsupported_capability"),
+    ({**operation("a", "filter_rows", where="a > 1"), "bindings": {"where": {"parameter": "p"}}}, "invalid_config"),
+    ({**operation("a", "filter_rows", where="a > b"), "bindings": {"b": {"parameter": "p"}}}, "unknown_parameter"),
     ({"id": "a", "kind": "subpipeline", "config": {}}, "invalid_config"),
     ({"id": "a", "kind": "subpipeline", "config": {"pipeline": {"format": "databroom-pipeline", "version": 2,
                                                                "steps": []}}}, "invalid_config"),

@@ -3,7 +3,8 @@
 A workflow is a graph of data operations::
 
     {"format": "databroom-workflow", "version": 1, "id": "wf_…", "name": "…",
-     "definition": {"parameters": [{"id", "type", "default"?, "nullable"?}],
+     "definition": {"parameters": [{"id", "type", "default"?, "nullable"?, "required"?, "min"?, "max"?, "choices"?,
+                                    "locked"?, "description"?}],
                     "nodes": [{"id", "kind", "config", "bindings"?, "on_error"?, "cache"?,
                                "snapshot"?, "component"?}],
                     "edges": [{"id", "from": {"node", "port"}, "to": {"node", "port"}, "order"?}]},
@@ -41,6 +42,7 @@ ENGINES = ("inherit", "auto", "pandas", "polars")
 CACHE_POLICIES = ("auto", "memory", "disk", "off")
 LIMITS = ("memory_mb", "disk_mb", "parallel")
 COMPONENT_MODES = ("pinned", "live")
+BINDING_SOURCES = ("value", "parameter", "node", "expression")
 MAX_PARALLEL = 16
 _EXECUTION = {"mode": EXECUTION_MODES, "error_policy": ERROR_POLICIES, "engine": ENGINES,
               "cache_policy": CACHE_POLICIES}
@@ -234,16 +236,14 @@ def _checked(document: Any) -> Dict[str, Any]:
 
 
 def _check_definition(definition: Dict[str, Any]) -> None:
-    parameters = _list(definition.get("parameters", []), "'parameters'")
-    for parameter in _items(parameters, "Parameter").values():
-        _check_parameter(parameter)
+    parse_parameters(definition.get("parameters", []))
     for node_id, node in _items(_list(definition.get("nodes"), "'nodes'"), "Node").items():
         if not _text(node.get("kind")):
             raise _invalid(f"Node '{node_id}' needs a 'kind'", node_id)
         if not isinstance(node.get("config"), dict):
             raise _invalid(f"Node '{node_id}': 'config' must be an object", node_id)
-        if not isinstance(node.get("bindings", {}), dict):
-            raise _invalid(f"Node '{node_id}': 'bindings' must be an object", node_id)
+        for target, source in _object(node.get("bindings", {}), f"Node '{node_id}': 'bindings'").items():
+            _check_binding(node_id, target, source)
         _check_rule(node_id, node.get("on_error", {}))
         if "cache" in node and node["cache"] not in CACHE_POLICIES:
             raise _invalid(f"Node '{node_id}': 'cache' is one of {', '.join(CACHE_POLICIES)}", node_id)
@@ -259,6 +259,24 @@ def _check_definition(definition: Dict[str, Any]) -> None:
         order = edge.get("order", 0)
         if not isinstance(order, int) or isinstance(order, bool) or order < 0:
             raise _invalid(f"Edge '{edge_id}': 'order' must be a whole number, 0 or more")
+
+
+def _check_binding(node_id: str, target: str, source: Any) -> None:
+    """Where one value of a node comes from: ``{"value", "type"?}``, ``{"parameter"}``, ``{"node", "port"?}`` or
+    ``{"expression"}``."""
+    what = f"Node '{node_id}': the value of '{target}'"
+    said = [key for key in BINDING_SOURCES if key in source] if isinstance(source, dict) else []
+    if len(said) != 1:
+        raise _invalid(f"{what} comes from one of {', '.join(BINDING_SOURCES)}", node_id)
+    if said[0] != "value":
+        if not _text(source[said[0]]) or not _text(source.get("port", "value")):
+            raise _invalid(f"{what}: '{said[0]}' must be a non-empty string", node_id)
+        return
+    value, kind = source["value"], source.get("type")
+    if value is not None and type_of(value) is None:
+        raise _invalid(f"{what} must be a number, a text, true or false", node_id)
+    if kind is not None and (kind not in PARAMETER_TYPES or value is not None and not is_of_type(value, kind)):
+        raise WorkflowError("incompatible_type", f"{what}: {value!r} is not a {kind}", node_id)
 
 
 def _check_rule(node_id: str, rule: Any) -> None:
@@ -335,21 +353,76 @@ _OF_TYPE = {
 }
 
 
+_WITH_LIMITS = ("float", "integer", "date")  # dates are written so that their order is that of the text
+
+
+def is_of_type(value: Any, kind: str) -> bool:
+    """Whether a JSON value is of a type of parameter."""
+    return bool(_OF_TYPE[kind](value))
+
+
+def type_of(value: Any) -> Optional[str]:
+    """The type of parameter a JSON value is of as it is written, or ``None``. A date is a text."""
+    return next((kind for kind in ("bool", "integer", "float", "string") if _OF_TYPE[kind](value)), None)
+
+
+def value_problem(parameter: Mapping[str, Any], value: Any, what: str) -> Optional[WorkflowError]:
+    """What stops ``value`` from being the one of a declared parameter, if anything does."""
+    name, kind = parameter["id"], parameter["type"]
+    if value is None and parameter.get("nullable", False):
+        return None
+    if value is None or not is_of_type(value, kind):
+        return WorkflowError("incompatible_type", f"Parameter '{name}': {what} {value!r} is not a {kind}"
+                             + (" (YYYY-MM-DD)" if kind == "date" else ""))
+    limits = [f"{word} {parameter[key]}" for key, word, wrong in (
+        ("min", "at least", lambda limit: value < limit), ("max", "at most", lambda limit: value > limit))
+        if parameter.get(key) is not None and wrong(parameter[key])]
+    if parameter.get("choices") is not None and value not in parameter["choices"]:
+        limits.append(f"one of {', '.join(map(str, parameter['choices']))}")
+    if not limits:
+        return None
+    return WorkflowError("invalid_value", f"Parameter '{name}': {what} {value!r} must be {limits[0]}")
+
+
 def _check_parameter(parameter: Dict[str, Any]) -> None:
     name, kind = parameter["id"], parameter.get("type")
     if kind not in PARAMETER_TYPES:
         raise WorkflowError("incompatible_type",
                             f"Parameter '{name}': 'type' must be one of {', '.join(PARAMETER_TYPES)}")
-    for key in ("nullable", "required"):
+    for key in ("nullable", "required", "locked"):
         if not isinstance(parameter.get(key, False), bool):
             raise _invalid(f"Parameter '{name}': '{key}' must be true or false")
-    if "default" not in parameter:
-        return
-    value = parameter["default"]
-    if value is None and parameter.get("nullable", False):
-        return
-    if value is None or not _OF_TYPE[kind](value):
-        raise WorkflowError("incompatible_type", f"Parameter '{name}': the default {value!r} is not a {kind}")
+    if not isinstance(parameter.get("description", ""), str):
+        raise _invalid(f"Parameter '{name}': 'description' must be a text")
+    choices = parameter.get("choices")
+    if choices is not None and (kind == "bool" or not isinstance(choices, list) or not choices):
+        raise _invalid(f"Parameter '{name}': 'choices' must be a list of values" if kind != "bool" else
+                       f"Parameter '{name}': true and false need no 'choices'")
+    limits = [parameter[key] for key in ("min", "max") if parameter.get(key) is not None]
+    if limits and kind not in _WITH_LIMITS:
+        raise _invalid(f"Parameter '{name}': 'min' and 'max' are for {', '.join(_WITH_LIMITS)}")
+    for value in (choices or []) + limits:
+        if not is_of_type(value, kind):
+            raise WorkflowError("incompatible_type", f"Parameter '{name}': {value!r} is not a {kind}")
+    if len(limits) == 2 and limits[0] > limits[1]:
+        raise WorkflowError("invalid_value", f"Parameter '{name}': 'min' is above 'max'")
+    problem = value_problem(parameter, parameter["default"], "the default") if "default" in parameter else None
+    if problem is not None:
+        raise problem
+
+
+def parse_parameters(parameters: Any) -> List[Dict[str, Any]]:
+    """Check a list of declared parameters (those of a workflow, or the ones a project or a computer gives to all of
+    them) and give a copy of it."""
+    try:
+        found = json.loads(json.dumps(_list(parameters, "'parameters'"), allow_nan=False))
+    except (TypeError, ValueError) as exc:
+        if isinstance(exc, WorkflowError):
+            raise
+        raise _invalid(f"Parameters hold JSON values only: {exc}") from exc
+    for parameter in _items(found, "Parameter").values():
+        _check_parameter(parameter)
+    return found
 
 
 def _check_drawn(item: Dict[str, Any], what: str, texts: tuple) -> None:

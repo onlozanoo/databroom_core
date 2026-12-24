@@ -98,8 +98,26 @@
         "id": {"$ref": "#/$defs/text"},
         "type": {"enum": ["float", "integer", "string", "bool", "date"]},
         "nullable": {"type": "boolean"},
-        "required": {"type": "boolean"}
+        "required": {"type": "boolean"},
+        "min": {"type": ["number", "string", "null"]},
+        "max": {"type": ["number", "string", "null"]},
+        "choices": {"type": ["array", "null"], "minItems": 1, "items": {"type": ["number", "string"]}},
+        "locked": {"type": "boolean"},
+        "description": {"type": "string"}
       }
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "value": {"type": ["number", "string", "boolean", "null"]},
+        "type": {"enum": ["float", "integer", "string", "bool", "date"]},
+        "parameter": {"$ref": "#/$defs/text"},
+        "node": {"$ref": "#/$defs/text"},
+        "port": {"$ref": "#/$defs/text"},
+        "expression": {"$ref": "#/$defs/text"}
+      },
+      "oneOf": [{"required": ["value"]}, {"required": ["parameter"]}, {"required": ["node"]},
+                {"required": ["expression"]}]
     },
     "node": {
       "type": "object",
@@ -108,7 +126,7 @@
         "id": {"$ref": "#/$defs/text"},
         "kind": {"$ref": "#/$defs/text"},
         "config": {"type": "object"},
-        "bindings": {"type": "object"},
+        "bindings": {"type": "object", "additionalProperties": {"$ref": "#/$defs/binding"}},
         "cache": {"enum": ["auto", "memory", "disk", "off"]},
         "snapshot": {
           "type": "object",
