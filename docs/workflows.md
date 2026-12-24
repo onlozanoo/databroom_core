@@ -407,6 +407,22 @@ moving it into place: a failure or a cancellation leaves what was there. Several
 `partial_publish` says in `published` which were written. The command line ends with an error code whenever something
 failed, also when `--allow-partial` made it write the rest.
 
+To use a result as data somewhere else, and know later whether it is old, keep it with where it came from:
+
+```python
+kept = workflow.publish_table(result, "out_totals", "data")   # an output or any other node
+# {"path": "…/data/7c….parquet", "sha256": "7c…", "rows": 2, "columns": 2, "engine": "pandas", …,
+#  "origin": {"fingerprint": "51…", "run_id": "run_…"}}
+now = workflow.node_fingerprint(flow, "out_totals", inputs=inputs, base_dir="flows", live=False)
+old = None if now is None else now != kept["origin"]["fingerprint"]
+```
+
+It is a Parquet file named by its content, from the same runs that `publish_outputs` accepts. The fingerprint is that of
+[snapshots](#snapshots), but of what the node gives as it is: with `live=False` a frozen node counts as its snapshot, and
+an output as what reaches it. `origin.fingerprint` is `None` when nobody could tell later whether the table is old:
+something else took the place of a node that failed, or a file it comes from changed after the run. The workflow does not
+change, and running it again does not change the file.
+
 ## Errors
 
 `workflow.WorkflowError` is a `ValueError` with a `code` and, when it is about one of them, its `node_id` and
@@ -420,4 +436,4 @@ failed, also when `--allow-partial` made it write the rest.
 | Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
 | Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result |
 | Taking a snapshot | `invalid_request`, `no_data`, `not_kept`, `fallback_used`, `changed`, `snapshot_failed` |
-| Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish` |
+| Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish`; `publish_table`: `not_publishable`, `no_data`, `not_kept`, `snapshot_failed` |

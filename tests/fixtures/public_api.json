@@ -2797,7 +2797,7 @@
    },
    "node_fingerprint": {
     "kind": "function",
-    "signature": "(workflow, node_id, *, inputs=None, base_dir=None)"
+    "signature": "(workflow, node_id, *, inputs=None, base_dir=None, live=True)"
    },
    "node_ports": {
     "kind": "function",
@@ -2818,6 +2818,10 @@
    "publish_outputs": {
     "kind": "function",
     "signature": "(result, targets, *, overwrite=False, protected_paths=(), cancel=None, allow_partial=False)"
+   },
+   "publish_table": {
+    "kind": "function",
+    "signature": "(result, node_id, folder, *, allow_partial=False)"
    },
    "resolve_cache_policies": {
     "kind": "function",
