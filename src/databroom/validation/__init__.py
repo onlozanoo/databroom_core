@@ -21,6 +21,8 @@ from databroom.validation.contracts import (ACCEPTANCE, COVERAGE, DESCRIPTIVE_LA
                                             SessionSettings, StateRef, ToleranceOverride, ToleranceRule,
                                             ValidationBinding, ValidationError, ValidationProfile, ValidationResult,
                                             ValidationSession, ValidationSpec)
+from databroom.validation.execution import (ACTIONS, ExecutionPlan, LayerPlan, budget_from_limits, plan_validation,
+                                            validate)
 from databroom.validation.mapping import MappingCandidate, exact_name_mapping, resolve_mapping, suggest_column_maps
 from databroom.validation.matching import (KeyCandidate, KeyDiagnostics, KeyQuality, KeySuggestions, analyze_key,
                                            match_records, matching_layer, suggest_keys)
@@ -34,6 +36,7 @@ from databroom.validation.structure import compare_structure, compare_types
 from databroom.validation.tolerances import effective_profile, resolve_tolerance
 
 __all__ = [
+    "validate", "plan_validation", "ExecutionPlan", "LayerPlan", "ACTIONS", "budget_from_limits",
     "open_dataset", "compare_structure", "compare_types", "profile_dataset", "compare_profiles",
     "exact_name_mapping", "resolve_mapping", "suggest_column_maps", "MappingCandidate", "CAPABILITIES", "LOGICAL_TYPES",
     "match_records", "matching_layer", "analyze_key", "suggest_keys", "KeyDiagnostics", "KeyQuality", "KeyCandidate",

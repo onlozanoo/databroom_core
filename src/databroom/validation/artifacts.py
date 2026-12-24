@@ -20,10 +20,11 @@ import shutil
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, FrozenSet, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import polars as pl
@@ -591,6 +592,7 @@ class ArtifactStore:
         self._limit, self._min_free = disk_bytes, min_free_bytes
         self._lock = threading.RLock()  # of the counts, and of moving and deleting files
         self._details, self._working = self._measured(), 0
+        self._running: Dict[str, int] = {}  # the folders of the runs that have not ended
         self._left: Dict[Path, int] = {}  # working files that could not be deleted, and what they take
         self._clean()
 
@@ -751,17 +753,46 @@ class ArtifactStore:
                     raise c.DiskFull(f"The detail '{ref.id}' cannot be kept now: {exc}") from exc
             return self.refresh(ref)
 
+    @contextmanager
+    def running(self, run_id: str) -> Iterator[None]:
+        """While it lasts the details of the run are not evicted from this store: it may need them."""
+        folder = _run_folder(run_id)
+        with self._lock:
+            self._running[folder] = self._running.get(folder, 0) + 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._running[folder] -= 1
+                if not self._running[folder]:
+                    del self._running[folder]
+
+    def details_of(self, run_id: str) -> FrozenSet[str]:
+        """The locators of the details that a run has in the cache."""
+        start = f"cache/{_run_folder(run_id)}/"
+        with self._lock:
+            return frozenset(locator for locator, _ in self._files() if locator.startswith(start))
+
+    def discard(self, run_id: str, known: FrozenSet[str]) -> None:
+        """Delete the details that a run wrote after those that were ``known``: they are of work that did not end. A
+        source stays, because somebody may be reading it."""
+        with self._lock:
+            for locator in self.details_of(run_id) - known:
+                if not locator.split("/")[-1].startswith("source."):
+                    _delete(self._root / locator)
+            self._details = self._measured()
+
     def evict(self, cache_only: bool = True, *, run_id: Optional[str] = None) -> Tuple[str, ...]:
         """Delete the details of the cache, of every run or of one, and give their ids. With ``cache_only=False``,
-        also those that were kept. One that is being read can stay. A run that has not ended needs its own: give the
-        ``run_id`` of another, or wait for it."""
+        also those that were kept. One that is being read can stay. Those of a run that has not ended (:meth:`running`)
+        do."""
         c._flag(cache_only, "cache_only")
         run = None if run_id is None else _run_folder(run_id)
         gone: List[str] = []
         with self._lock:
             for locator, path in list(self._files()):
                 area, folder, name = locator.split("/")
-                if (area == "evidence" and cache_only) or run not in (None, folder):
+                if (area == "evidence" and cache_only) or run not in (None, folder) or folder in self._running:
                     continue
                 if path.exists() and _delete(path):
                     gone.append(name[:-len(".parquet")])

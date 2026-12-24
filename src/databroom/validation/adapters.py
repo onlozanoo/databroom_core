@@ -18,7 +18,7 @@ from databroom.core import engine as eng
 from databroom.core import file_io
 from databroom.core.snapshots import file_sha256
 from databroom.validation import semantics
-from databroom.validation.contracts import ColumnSpec, DatasetHandle, ExecutionContext, ValidationError
+from databroom.validation.contracts import ColumnSpec, DatasetHandle, ExecutionContext, SampleConfig, ValidationError
 from databroom.validation.schema import canonical_digest
 
 #: What a handle can do: ``in_memory`` (its table is loaded), ``streaming`` (it is read from its file, block by block)
@@ -224,6 +224,57 @@ class ParquetDataset(_Dataset):
                 raise ValidationError("unsupported_capability", f"The file '{self._file.path.name}' has columns that "
                                                                 f"cannot be read: {exc}") from exc
         self._file.check()
+
+
+def sample_rows(count: int, sample: SampleConfig) -> np.ndarray:
+    """Which of ``count`` rows are in a sample, in order. The same seed gives the same ones, whatever the version of
+    numpy: the numbers of ``RandomState`` and of ``SeedSequence`` do not change."""
+    rows = min(sample.rows, count)
+    if sample.take != "random":
+        return np.arange(rows, dtype=np.int64) + (count - rows if sample.take == "last" else 0)
+    random = np.random.RandomState(np.random.MT19937(np.random.SeedSequence(sample.seed)))
+    fewer = min(rows, count - rows)  # those that are in, or those that are out
+    found: np.ndarray = np.empty(0, dtype=np.int64)
+    while len(found) < fewer:
+        found = np.union1d(found, random.randint(0, count, size=fewer - len(found), dtype=np.int64))
+    if fewer == rows:
+        return found
+    inside = np.ones(count, dtype=bool)
+    inside[found] = False
+    return np.flatnonzero(inside).astype(np.int64)
+
+
+class RowsDataset(_Dataset):
+    """Some rows of another dataset, that is read only as far as the last of them. ``rows`` are their numbers, in
+    order."""
+
+    capabilities: FrozenSet[str] = frozenset({"streaming"})
+
+    def __init__(self, source: DatasetHandle, rows: np.ndarray):
+        self._source, self._rows = source, rows
+        self.engine, self._columns = source.engine, source.schema()
+
+    def row_count(self) -> Optional[int]:
+        return len(self._rows)
+
+    def identity(self) -> Optional[str]:
+        return None
+
+    def iter_batches(self, columns: Optional[Sequence[str]], batch_rows: int) -> Iterator[pa.RecordBatch]:
+        self._positions(columns, batch_rows)
+        return self._read(columns, batch_rows)
+
+    def _read(self, columns: Optional[Sequence[str]], batch_rows: int) -> Iterator[pa.RecordBatch]:
+        start = taken = 0
+        if not len(self._rows):
+            return
+        for batch in self._source.iter_batches(columns, batch_rows):
+            end = int(np.searchsorted(self._rows, start + batch.num_rows))
+            if end > taken:
+                yield batch.take(pa.array(self._rows[taken:end] - start))
+            start, taken = start + batch.num_rows, end
+            if taken == len(self._rows):
+                return
 
 
 def _parquet(path: Path) -> pq.ParquetFile:
