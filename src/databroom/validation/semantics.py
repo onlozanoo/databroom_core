@@ -397,8 +397,7 @@ def written(values: pl.Series) -> pl.Series:
         return _hour_text(values)
     if kind.is_temporal():
         found = time_text(split_time(values), kind == pl.Duration)
-        day: pl.Series = found.str.strip_suffix("T00:00:00")
-        return day if kind == pl.Date else found
+        return pl.Series(found.str.strip_suffix("T00:00:00")) if kind == pl.Date else found
     return values.cast(pl.String)
 
 

@@ -248,8 +248,9 @@ def test_the_differences_one_by_one(store):
 def test_lists_and_categories(store, monkeypatch, by_blocks):
     left = pl.DataFrame({"id": range(40), "l": [[at, None] for at in range(40)], "c": pl.Series(
         ["a", "b"] * 20, dtype=pl.Categorical), "s": [{"a": at, "b": "x"} for at in range(40)]})
+    changed = pl.when(pl.col("id") == 5).then(pl.lit("z")).otherwise(pl.col("c").cast(pl.String))
     right = left[::-1].with_columns(l=pl.when(pl.col("id") == 3).then(None).otherwise("l"),
-                                    c=pl.when(pl.col("id") == 5).then(pl.lit("z")).otherwise(pl.col("c").cast(pl.String)))
+                                    c=changed)
     found = v.match_records(handle(left), handle(right), v.MatchingConfig("key", ID), None)
     if by_blocks:
         monkeypatch.setattr(content, "_load", lambda *_: (_ for _ in ()).throw(v.ValidationError("resource_exhausted",
