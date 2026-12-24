@@ -22,12 +22,18 @@ def _group():
     pass
 
 
+def _wrong_option(message: str) -> typer.Exit:
+    """Not ``typer.BadParameter``: the oldest Typer allowed cannot show it with a recent Click."""
+    typer.echo(f"Error: {message}", err=True)
+    return typer.Exit(2)
+
+
 def _pairs(values: Optional[List[str]], option: str) -> Dict[str, str]:
     found = {}
     for value in values or []:
         name, separator, path = value.partition("=")
         if not separator or not name or not path or name in found:
-            raise typer.BadParameter(f"'{value}': give each one once, as NAME=PATH", param_hint=option)
+            raise _wrong_option(f"{option} '{value}': give each one once, as NAME=PATH")
         found[name] = path
     return found
 
@@ -49,6 +55,15 @@ def run_command(
                                        help="Write the outputs that finished when other branches failed"),
     report: Optional[Path] = typer.Option(None, "--report",
                                           help="JSON file for what was run and how it went, also when it fails"),
+    parallel: Optional[int] = typer.Option(None, "--parallel", min=1, max=16,
+                                           help="Nodes that can run at once, in place of the workflow's (2 if it says "
+                                                "nothing)"),
+    cache_dir: Optional[Path] = typer.Option(None, "--cache-dir",
+                                             help="Folder for results that take long, so that the next run with it "
+                                                  "does not compute them again. It holds data: use one of yours"),
+    memory_mb: Optional[float] = typer.Option(None, "--memory-mb", min=0,
+                                              help="With --cache-dir: memory for results that may be needed again"),
+    disk_mb: Optional[float] = typer.Option(None, "--disk-mb", min=0, help="With --cache-dir: the most it may take"),
     trust_code: bool = typer.Option(False, "--trust-code",
                                     help="Run the Python functions the workflow carries, in nodes or in histories"),
 ):
@@ -59,6 +74,10 @@ def run_command(
     from databroom.workflow.output import check_targets
 
     inputs, targets = _pairs(input_, "--input"), _pairs(output, "--output")
+    if cache_dir is None and (memory_mb is not None or disk_mb is not None):
+        raise _wrong_option("--memory-mb and --disk-mb are the limits of what --cache-dir keeps: give it too")
+    cache = None if cache_dir is None else wf.MemoryCache(disk=wf.DiskCache(cache_dir))
+    limits = {"parallel": parallel, "memory_mb": memory_mb, "disk_mb": disk_mb}
     try:
         flow = wf.load_workflow(workflow_file)
         if targets:  # a wrong one should not cost a whole run
@@ -71,7 +90,8 @@ def run_command(
         _note_histories(flow, inputs)
         with custom.trusted() if trust_code else nullcontext():
             result = wf.run_workflow(flow, inputs=inputs, engine=engine, scope=scope, targets=target or (),
-                                     base_dir=workflow_file.parent, error_policy=error_policy)
+                                     base_dir=workflow_file.parent, error_policy=error_policy, cache=cache,
+                                     limits=limits, keep="results")
         _report(result)
         try:
             _publish(result, targets, overwrite, allow_partial, workflow_file)
@@ -140,6 +160,9 @@ def _report(result) -> None:
         table.add_row(escape(node.node_id), node.status, "" if node.rows is None else str(node.rows),
                       node.engine or "")
     console.print(table)
+    cached = sum(node.cached for node in result.nodes.values())
+    if cached:
+        console.print(f"Not computed again: {cached} of {len(result.nodes)} nodes", style="dim", soft_wrap=True)
     for node in result.nodes.values():
         for item in node.conversions:
             console.print(f"Node '{escape(node.node_id)}': {item['rows']} rows of "

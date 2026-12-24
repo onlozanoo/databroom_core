@@ -25,7 +25,15 @@
         "mode": {"enum": ["manual", "hybrid", "reactive"]},
         "error_policy": {"enum": ["fail_fast", "fail_branch"]},
         "engine": {"enum": ["inherit", "auto", "pandas", "polars"]},
-        "cache_policy": {"enum": ["auto"]}
+        "cache_policy": {"enum": ["auto", "memory", "disk", "off"]},
+        "limits": {
+          "type": "object",
+          "properties": {
+            "memory_mb": {"type": ["number", "null"], "minimum": 0},
+            "disk_mb": {"type": ["number", "null"], "minimum": 0},
+            "parallel": {"type": ["integer", "null"], "minimum": 1, "maximum": 16}
+          }
+        }
       }
     },
     "presentation": {
@@ -101,6 +109,7 @@
         "kind": {"$ref": "#/$defs/text"},
         "config": {"type": "object"},
         "bindings": {"type": "object"},
+        "cache": {"enum": ["auto", "memory", "disk", "off"]},
         "on_error": {
           "type": "object",
           "properties": {

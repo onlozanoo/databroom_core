@@ -29,7 +29,8 @@ workflow.save_workflow(flow, "monthly.json")    # written apart, then moved into
       {"id": "e_1", "from": {"node": "n_loans", "port": "dataset"}, "to": {"node": "n_output", "port": "input"}}
     ]
   },
-  "execution": {"mode": "hybrid", "error_policy": "fail_fast", "engine": "inherit", "cache_policy": "auto"},
+  "execution": {"mode": "hybrid", "error_policy": "fail_fast", "engine": "inherit", "cache_policy": "auto",
+                "limits": {"memory_mb": 1024, "parallel": 2}},
   "presentation": {
     "positions": {"n_loans": {"x": 0, "y": 0}, "n_output": {"x": 0, "y": 160}},
     "groups": [],
@@ -46,7 +47,7 @@ workflow.save_workflow(flow, "monthly.json")    # written apart, then moved into
 | `format`, `version` | `databroom-workflow`, `1` |
 | `id`, `name` | the workflow's stable id and its name, not empty |
 | `definition` | what runs: `nodes` and `edges` (required) and `parameters` |
-| `execution` | `mode` (`manual`, `hybrid`, `reactive`: when an interface runs it while it is edited; `run_workflow` runs it when it is called), `error_policy` (`fail_fast` or `fail_branch`: [when a node fails](#when-a-node-fails)), `engine` (`inherit`, `auto`, `pandas`, `polars`), `cache_policy` (`auto`) |
+| `execution` | `mode` (`manual`, `hybrid`, `reactive`: when an interface runs it while it is edited; `run_workflow` runs it when it is called), `error_policy` (`fail_fast` or `fail_branch`: [when a node fails](#when-a-node-fails)), `engine` (`inherit`, `auto`, `pandas`, `polars`), `cache_policy` (`auto`, `memory`, `disk`, `off`: [where results may be kept](#cache)), `limits` (`memory_mb`, `disk_mb`, `parallel`: [what a run may use](#limits)) |
 | `presentation` | how it is drawn: the position of each node, [groups and annotations](#groups-and-annotations) and the viewport. It changes no result |
 | `export_preferences` | the order in which code is written for it |
 | `metadata` | a description |
@@ -168,8 +169,13 @@ workflow.publish_outputs(result, {"out_totals": "totals.parquet"}, overwrite=Fal
 - A graph that needs a node of a kind this version cannot run is refused (`unsupported_capability`) before anything
   runs.
 - `scope` and `targets` are those of `plan_nodes`: only what they need is checked, resolved and computed.
-- Nodes run one after another. The first one that fails stops the run, unless the workflow says
+- Each node runs after those it depends on, and two that do not depend on each other can run at the same time
+  ([limits](#limits)). The first one that fails stops the run, unless the workflow says
   [something else](#when-a-node-fails). `cancel=` (a function) gives the run up before the next node, or the next step of a source.
+- `keep="results"` holds only the outputs, the `targets`, the ends of the branches and what a node that failed was
+  given; every other table is let go when the last node that uses it is done. By default (`"all"`) the result holds them
+  all. `result.kept("joined")` says where the rows of a node are (`"result"`, `"memory"`, `"disk"` or `None`), and
+  `result.data` raises `not_kept` when they are nowhere: run up to that node to have them again.
 
 ### The data of a source
 
@@ -221,7 +227,8 @@ function of yours) still converts the table before and after itself, and that is
 `execution.error_policy`, or `error_policy=` / `--error-policy` in its place, says what happens to the rest:
 
 - `fail_fast` (by default): the run stops. What depends on the node is `blocked`, the rest `not_run`, and the run is
-  `failed`, without outputs.
+  `failed`, without outputs. A node that was running at the same time stops before its next step (`not_run`) or, if it
+  has no more, ends as usual.
 - `fail_branch`: what depends on the node is `blocked` and everything else goes on. The run is `partial` when at least
   one branch got to its end (`outputs` has the ones that finished) and `failed` when none did.
 
@@ -278,8 +285,61 @@ A node is identified by its configuration, the engine it works in and everything
 after a change, only the nodes that depend on it are computed again. A source whose history runs your own
 functions or macros, and a node that runs a function, are computed every time. Positions, notes and names change nothing
 (`semantic_digest(flow)`). `node_digests(flow)` gives that identity node by node, without the contents of the files:
-after an edit, the nodes whose digest changed are those whose results are old. A table given in memory has no identity, so nothing made from it is kept. The cache lives
-in memory and drops the least recently used results.
+after an edit, the nodes whose digest changed are those whose results are old. A table given in memory has no identity, so nothing made from it is kept.
+
+A result that no longer fits leaves the memory, but it is not old: what is known of it (rows, columns, engine) stays,
+and nothing is computed again unless something needs its rows. Then only that part is: from the closest results that are
+there. The first to go is what takes the least time to have again for the memory it uses; what is not used any more goes
+too, in the end ([measured](benchmarks.md#limits)). Tables that share columns count them once. The cache also makes room
+when the computer has less than 1 GB free. `cache.shrink()` applies a lower `max_bytes` at once.
+
+With a `DiskCache`, results are kept as Parquet files too, for another session or for when they left the memory:
+
+```python
+cache = workflow.MemoryCache(disk=workflow.DiskCache("folder/of/yours", max_bytes=2 * 1024 ** 3))
+```
+
+`execution.cache_policy`, or `cache` in a node, which comes first, says where a result may be:
+
+| Policy | Where |
+|---|---|
+| `auto` | In memory; on disk too when having it again would take 2 seconds or more, and at least three times what writing it takes |
+| `memory` | Never on disk. If it was there, the next run deletes it |
+| `disk` | Always on disk too |
+| `off` | Nowhere: the node is computed every time, and so is what comes from it. For what does not depend only on its inputs |
+
+- A table comes back from the disk exactly as it was, or it is not written: Parquet changes some pandas types (dates in
+  seconds, columns that mix types, numbers kept as objects), and those are computed again. Previews, and what your own
+  functions give, are never on disk. There is no pickle.
+- Another version of Databroom, pandas, polars or pyarrow does not use what this one wrote. A damaged file counts as if
+  it was not there. When there is no room, the least recently used go first; other files in the folder are not touched.
+- The folder holds copies of your data: keep it where the data may be, and use only folders you trust, or give
+  `DiskCache(…, secret=…)` a key that only you have: what it did not sign is deleted. `cache.disk.clear()`
+  empties it, and it can be deleted at any time.
+- It is only for speed. To keep a table as it is now, use a snapshot (`databroom.core.snapshots`), which is never
+  deleted to make room.
+
+`databroom workflow run … --cache-dir FOLDER` uses one between commands (`--memory-mb`, `--disk-mb`: its limits).
+
+### Limits
+
+`execution.limits`, or `limits=` / `--parallel`, `--memory-mb` and `--disk-mb` in its place, each on its own:
+
+| Key | What it is | Without it |
+|---|---|---|
+| `memory_mb` | Memory for results kept between runs (`0`: none) | The size of the cache (512 MB) |
+| `disk_mb` | Disk for them (`0`: it is neither used nor changed) | The size of the disk cache (2 GB) |
+| `parallel` | How many nodes run at once (1 to 16) | 2 |
+
+- They are what a run plans with, not a wall: an operation takes the memory it needs. When the computer is short of it, a
+  second node waits for the first instead of starting.
+- The result is the same whatever they are, and so is the order of `result.nodes`. How much is gained depends on the
+  operations: [some figures](benchmarks.md#workflows).
+- Nodes with your own functions never run at the same time as each other, and keep the order of the workflow. Two
+  nodes may run in other threads than the one that called `run_workflow`: `cancel=` and `progress=` are called from
+  them, one call at a time.
+- `interrupt=` (a function) is called when a failure stops the run while other nodes are running, to cut short something
+  of yours they wait for.
 
 ### Publishing
 
@@ -301,5 +361,5 @@ failed, also when `--allow-partial` made it write the rest.
 | Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config` |
 | Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
 | Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
-| Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `no_data`; a node that fails is `execution_failed` in the result |
+| Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish` |

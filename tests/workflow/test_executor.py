@@ -145,7 +145,7 @@ def test_a_failing_node_stops_the_run(tmp_path):
         [source("s", "loans"), operation("bad", "filter_rows", where="nope > 1"), output("out"),
          operation("z_later", "drop_duplicates"), output("z_out")],
         [edge("s", "bad"), edge("bad", "out"), edge("s", "z_later"), edge("z_later", "z_out")])
-    result = wf.run_workflow(workflow, inputs=loans(tmp_path))
+    result = wf.run_workflow(workflow, inputs=loans(tmp_path), limits={"parallel": 1})  # "z_later" has not begun
     assert result.status == "failed" and result.outputs == {}
     assert statuses(result) == {"s": "success", "bad": "failed", "out": "blocked", "z_later": "not_run",
                                 "z_out": "not_run"}

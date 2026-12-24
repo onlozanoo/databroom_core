@@ -1,19 +1,35 @@
-"""What identifies a result, and the results kept in memory between runs.
+"""What identifies a result, and the results kept between runs.
 
 A node is identified by what makes it: its own configuration and the identity of every input, down to the contents of
 the files read. So a change gives new identities to the nodes that depend on it, and only to them.
+
+A result that no longer fits leaves the memory, but it is as good as before: what is known of it stays (:class:`Known`),
+so nothing is computed just to find out what it was. Only what a run needs is read from the disk or computed again.
 """
 
 import hashlib
 import json
 import threading
 from collections import OrderedDict
-from typing import Any, Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Dict, Hashable, List, Optional, Tuple
 
+from databroom.core import engine as eng
+from databroom.core import memory
 from databroom.core.memory import frame_buffers
+from databroom.workflow.limits import AUTO, DISK, MB, MEMORY, RunLimits
 from databroom.workflow.model import WorkflowDefinition
 
-DEFAULT_CACHE_BYTES = 512 * 1024 * 1024
+if TYPE_CHECKING:
+    from databroom.workflow.disk import DiskCache
+
+DEFAULT_CACHE_BYTES = 512 * MB
+RESERVE_BYTES = 1024 * MB        # what the cache leaves free for the rest of the computer
+SMALL_BYTES = 64 * MB            # taking less than this away would not help it
+MAX_KNOWN = 10_000               # results known without having them
+DISK_SECONDS = 2.0               # what would take less to have again is not worth writing,
+DISK_GAIN = 3.0                  # nor what would not take this many times longer than being written
+WRITE_BYTES_PER_SECOND = 200e6   # an estimate on the low side, of tables in memory (docs/benchmarks.md)
 
 
 def digest(value: Any) -> str:
@@ -68,45 +84,204 @@ def node_digests(workflow: WorkflowDefinition) -> Dict[str, str]:
     return found
 
 
-class MemoryCache:
-    """Results of nodes, up to ``max_bytes`` of tables; the least recently used go first. Pass the same one to
-    several runs: a node whose inputs and configuration did not change is not computed again."""
+@dataclass(frozen=True)
+class Known:
+    """What is known of a result without having its rows. ``seconds``: what it took to compute; ``cost``: with what it
+    would take to have its inputs again, when they are not on disk."""
 
-    def __init__(self, max_bytes: int = DEFAULT_CACHE_BYTES):
+    rows: int
+    columns: List[Dict[str, str]]
+    engine: str
+    sample: bool
+    bytes: int = 0
+    seconds: float = 0.0
+    cost: float = 0.0
+
+    @classmethod
+    def of(cls, data: Any, sample: bool, *, size: int = 0, seconds: float = 0.0, cost: float = 0.0) -> "Known":
+        return cls(eng.shape(data)[0], columns_of(data), eng.detect_backend(data), sample, size, seconds, cost)
+
+
+def columns_of(data: Any) -> List[Dict[str, str]]:
+    return [{"name": str(name), "dtype": str(dtype)} for name, dtype in zip(eng.columns(data), eng.column_dtypes(data))]
+
+
+@dataclass
+class _Entry:
+    data: Any
+    known: Known
+    blocks: Dict[Hashable, int]
+    priority: float = 0.0
+
+
+class MemoryCache:
+    """Results of nodes, up to ``max_bytes`` of tables in memory and, with a :class:`DiskCache`, on disk. Pass the same
+    one to several runs: a node whose inputs and configuration did not change is not computed again. When there is no
+    room, or the computer runs short of memory, the results that go first are those that take the least time to have
+    again for the memory they use; what is not used any more goes too, in the end."""
+
+    def __init__(self, max_bytes: int = DEFAULT_CACHE_BYTES, disk: "Optional[DiskCache]" = None):
         self.max_bytes = max_bytes
-        self._entries: "OrderedDict[str, Tuple[Any, bool, int]]" = OrderedDict()
+        self.disk = disk
+        self._entries: "OrderedDict[str, _Entry]" = OrderedDict()  # the least recently used first
+        self._known_results: "OrderedDict[str, Known]" = OrderedDict()
+        self._blocks: Dict[Hashable, List[int]] = {}  # address -> [bytes, how many tables use it]
         self._size = 0
-        self._lock = threading.Lock()
+        self._clock = 0.0
+        self._limit: Optional[int] = None  # of the run under way, in place of max_bytes
+        self._disk_off = False
+        self._lock = threading.RLock()
 
     @property
     def size_bytes(self) -> int:
-        """Memory of the tables it holds (tables that share columns are counted each time)."""
+        """Memory of the tables it holds (columns that several tables share are counted once)."""
         return self._size
+
+    def clear(self) -> None:
+        """Forget what is in memory. What is on disk stays (``disk.clear()``)."""
+        with self._lock:
+            self._entries.clear()
+            self._known_results.clear()
+            self._blocks.clear()
+            self._size = 0
+            self._clock = 0.0
+
+    def shrink(self) -> None:
+        """Let go now of what is over ``max_bytes``, in memory and on disk: after lowering them."""
+        self._make_room(self.max_bytes)
+        if self.disk is not None:
+            self.disk.shrink()
+
+    def _work_within(self, limits: RunLimits) -> None:
+        """The limits of a run, in place of the ones the cache was made with, until the next run."""
+        with self._lock:
+            self._limit = None if limits.memory_mb is None else int(limits.memory_mb * MB)
+            self._disk_off = limits.disk_mb == 0
+            if self.disk is not None:
+                self.disk._limit = None if limits.disk_mb is None else int(limits.disk_mb * MB)
+            self._make_room()
+
+    def _on_disk(self) -> "Optional[DiskCache]":
+        return None if self._disk_off else self.disk
+
+    def _where(self, key: str) -> Optional[str]:
+        """``memory``, ``disk`` or ``None``: where the rows are."""
+        with self._lock:
+            if key in self._entries:
+                return MEMORY
+        return DISK if self._saved(key) else None
+
+    def _known(self, key: str) -> Optional[Known]:
+        """What is known of the result, also when its rows are nowhere."""
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is not None:
+                return entry.known
+            if key in self._known_results:
+                self._known_results.move_to_end(key)
+                return self._known_results[key]
+        disk = self._on_disk()
+        known = None if disk is None else disk._known(key)
+        if known is not None:
+            self._remember(key, known)
+        return known
 
     def _get(self, key: str) -> Optional[Tuple[Any, bool]]:
         """``(table, is a sample)`` kept under ``key``, or ``None``. The table must not be changed."""
         with self._lock:
             entry = self._entries.get(key)
-            if entry is None:
-                return None
-            self._entries.move_to_end(key)
-            return entry[0], entry[1]
+            if entry is not None:
+                self._entries.move_to_end(key)
+                self._value(key, entry)
+                return entry.data, entry.known.sample
+        disk, known = self._on_disk(), self._known(key)
+        data = None if disk is None or known is None else disk._get(key)
+        if data is None or known is None:
+            return None
+        self._hold(key, data, known)
+        return data, known.sample
 
-    def _put(self, key: str, data: Any, sample: bool) -> None:
-        """Keep a table. One that does not fit is not kept."""
-        size = sum(frame_buffers(data).values())
+    def _saved(self, key: str) -> bool:
+        """Whether the table is on disk."""
+        disk = self._on_disk()
+        return disk is not None and disk._has(key)
+
+    def _unsave(self, key: str) -> None:
+        """Take a result off the disk: it must not be there any more."""
+        disk = self._on_disk()
+        if disk is not None:
+            disk._drop(key)
+
+    def _put(self, key: str, data: Any, sample: bool, *, seconds: float = 0.0, cost: Optional[float] = None,
+             policy: str = AUTO) -> Known:
+        """Keep a table, where ``policy`` lets it be; one that does not fit is only remembered."""
+        blocks = frame_buffers(data)
+        size = sum(blocks.values())
+        known = Known.of(data, sample, size=size, seconds=seconds, cost=seconds if cost is None else cost)
+        disk = self._on_disk()
+        if disk is not None and not sample:
+            if policy == MEMORY:
+                self._unsave(key)
+            elif policy == DISK or _worth_writing(known):
+                disk._put(key, data, known)
+            else:
+                disk._note(key, known)
+        self._hold(key, data, known, blocks)
+        return known
+
+    def _hold(self, key: str, data: Any, known: Known, blocks: Optional[Dict[Hashable, int]] = None) -> None:
+        blocks = frame_buffers(data) if blocks is None else blocks
         with self._lock:
-            old = self._entries.pop(key, None)
-            if old is not None:
-                self._size -= old[2]
-            if size > self.max_bytes:
+            self._drop(key)
+            self._remember(key, known)
+            if sum(blocks.values()) > self._allowed():
                 return
-            self._entries[key] = (data, sample, size)
-            self._size += size
-            while self._size > self.max_bytes:
-                self._size -= self._entries.popitem(last=False)[1][2]
+            entry = _Entry(data, known, blocks)
+            self._entries[key] = entry
+            for address, size in blocks.items():
+                held = self._blocks.setdefault(address, [0, 0])
+                self._size += max(size - held[0], 0)
+                held[0], held[1] = max(size, held[0]), held[1] + 1
+            self._value(key, entry)
+            self._make_room()
 
-    def clear(self) -> None:
+    def _remember(self, key: str, known: Known) -> None:
         with self._lock:
-            self._entries.clear()
-            self._size = 0
+            self._known_results[key] = known
+            self._known_results.move_to_end(key)
+            while len(self._known_results) > MAX_KNOWN:
+                self._known_results.popitem(last=False)
+
+    def _value(self, key: str, entry: _Entry) -> None:
+        """What having it again would take, for the room it takes; the clock lets what is not used any more grow old
+        (GreedyDual-Size). Counting the uses too made it worse: docs/benchmarks.md."""
+        entry.priority = self._clock + entry.known.cost / max(entry.known.bytes, 1)
+
+    def _allowed(self) -> int:
+        return self.max_bytes if self._limit is None else self._limit
+
+    def _make_room(self, limit: Optional[int] = None) -> None:
+        with self._lock:
+            limit = self._allowed() if limit is None else limit
+            free = memory.available_memory() if self._size > SMALL_BYTES else None
+            if free is not None and free < RESERVE_BYTES:
+                limit = min(limit, max(self._size + free - RESERVE_BYTES, SMALL_BYTES))
+            while self._size > limit and self._entries:
+                key = min(self._entries, key=lambda item: self._entries[item].priority)  # the oldest of the same value
+                self._clock = self._entries[key].priority
+                self._drop(key)
+
+    def _drop(self, key: str) -> None:
+        """Take a table out of memory. What is known of it stays."""
+        with self._lock:
+            entry = self._entries.pop(key, None)
+            for address in () if entry is None else entry.blocks:
+                held = self._blocks[address]
+                held[1] -= 1
+                if not held[1]:
+                    self._size -= held[0]
+                    del self._blocks[address]
+
+
+def _worth_writing(known: Known) -> bool:
+    return known.cost >= max(DISK_SECONDS, DISK_GAIN * known.bytes / WRITE_BYTES_PER_SECOND)

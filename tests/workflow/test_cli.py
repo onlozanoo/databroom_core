@@ -155,3 +155,41 @@ def test_a_step_passed_over_is_said(tmp_path):
     workflow = chain({**operation("bad", "filter_rows", where="nope > 1"), "on_error": {"fallback": "input"}})
     done = run(saved(tmp_path, workflow), "-i", f"loans={files(tmp_path)['loans']}")
     assert done.exit_code == 0 and "failed 1 time, 's' is used in its place" in " ".join(done.output.split())
+
+
+def test_results_are_kept_in_a_folder_between_runs_when_it_is_given(tmp_path):
+    inputs, folder = files(tmp_path), tmp_path / "kept"
+    document = totals().document
+    document["execution"] = {"cache_policy": "disk"}
+    path = saved(tmp_path, wf.parse_workflow(document))
+    given = [path, "--input", f"loans={inputs['loans']}", "--input", f"clients={inputs['clients']}"]
+    assert "Not computed again" not in run(*given).output and not folder.exists()
+    first = run(*given, "--cache-dir", folder, "--parallel", "1")
+    assert first.exit_code == 0 and list(folder.glob("*.parquet")), first.output
+    report = tmp_path / "run.json"
+    again = run(*given, "--cache-dir", folder, "--report", report)
+    assert again.exit_code == 0 and "Not computed again: 6 of 8 nodes" in again.output, again.output
+    nodes = {node["node_id"]: node for node in json.loads(report.read_text(encoding="utf-8"))["nodes"]}
+    assert nodes["by_segment"]["cached_in"] == "disk" and nodes["sLoans"]["cached_in"] is None
+    # without room on disk, nothing is taken from it
+    none = run(*given, "--cache-dir", folder, "--disk-mb", "0")
+    assert none.exit_code == 0 and "Not computed again" not in none.output
+
+
+@pytest.mark.parametrize("option", [("--parallel", "0"), ("--parallel", "99"), ("--memory-mb", "-1"),
+                                    ("--disk-mb", "-1")])
+def test_a_wrong_limit_is_refused(tmp_path, option):
+    inputs = files(tmp_path)
+    done = run(saved(tmp_path, chain()), "--input", f"loans={inputs['loans']}", *option)
+    assert done.exit_code != 0
+
+
+def test_the_limits_of_a_folder_need_the_folder(tmp_path):
+    inputs = files(tmp_path)
+    done = run(saved(tmp_path, chain()), "--input", f"loans={inputs['loans']}", "--disk-mb", "100")
+    assert done.exit_code == 2 and "--cache-dir" in done.output
+
+
+def test_an_input_without_a_name_says_how_to_give_it(tmp_path):
+    done = run(saved(tmp_path, chain()), "--input", "loans.csv")
+    assert done.exit_code == 2 and "--input 'loans.csv'" in done.output and "NAME=PATH" in done.output
