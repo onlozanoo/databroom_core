@@ -24,7 +24,7 @@ import polars as pl
 from databroom.core.debug_logger import debug_log
 from databroom.core.memory import available_memory
 from databroom.validation import contracts as c
-from databroom.validation.acceptance import evaluate_acceptance
+from databroom.validation.acceptance import AcceptanceResult, RuleOutcome, evaluate_acceptance
 from databroom.validation.adapters import RowsDataset, check_file, sample_rows
 from databroom.validation.content import compare_content
 from databroom.validation.mapping import resolve_mapping
@@ -243,7 +243,8 @@ class _Run:
     """One run: what it was asked for, and what is known so far."""
 
     def __init__(self, reference: c.DatasetHandle, working: c.DatasetHandle, spec: c.ValidationSpec,
-                 context: c.ExecutionContext):
+                 context: c.ExecutionContext, data_coverage: str = "full"):
+        self.data_coverage = data_coverage
         self.handles, self.spec = (reference, working), spec
         self.run_id = context.run_id or uuid.uuid4().hex
         self._told = context.progress
@@ -430,12 +431,19 @@ class _Run:
     # -- the result --------------------------------------------------------------------------------
     def result(self, started: datetime, begun: float) -> c.ValidationResult:
         layers = tuple(self.layers.get(name) or c.LayerResult(name, "pending", "not_evaluated") for name in c.LAYERS)
+        if self.data_coverage != "full":
+            layers = tuple(_of_some_rows(layer) for layer in layers)
         failed = any(layer.execution == "error" for layer in layers)
         execution = "cancelled" if self.cancelled else "error" if failed else "completed"
         coverage = _coverage(execution, layers)
         equivalence = _equivalence(coverage, layers)
         accepted = evaluate_acceptance(layers, self.spec.effective_profile)
         diagnostics = [] if self.plan is None else list(self.plan.diagnostics)
+        if self.data_coverage != "full":
+            accepted = _undecided(accepted)
+            diagnostics.append(c.Diagnostic("sampled_data", "The data has only some rows of its source, and that may "
+                                            "be why something is missing or different: compare all the rows to know",
+                                            "warning"))
         diagnostics += accepted.diagnostics
         acceptance = accepted.status
         if acceptance == "passed" and coverage != "full":
@@ -451,8 +459,8 @@ class _Run:
         specification = dump_spec(self.spec)
         sample = self.spec.sample_config
         provenance = {
-            "mode": self.spec.mode, "specification": specification,
-            "versions": {**{name: _version(name) for name in _PACKAGES}, "python": platform.python_version()},
+            "mode": self.spec.mode, "specification": specification, "data_coverage": self.data_coverage,
+            "versions": package_versions(),
             "platform": platform.platform(),
             "engine": {} if self.plan is None else self.plan.engine,
             "budget": {} if self.plan is None else self.plan.budget,
@@ -474,6 +482,25 @@ def _version(package: str) -> Optional[str]:
         return metadata.version(package)
     except metadata.PackageNotFoundError:  # it runs from its source, without being installed
         return None
+
+
+def package_versions() -> Dict[str, Optional[str]]:
+    """The versions that a result was made with."""
+    return {**{name: _version(name) for name in _PACKAGES}, "python": platform.python_version()}
+
+
+def _of_some_rows(layer: c.LayerResult) -> c.LayerResult:
+    """What a layer says when the data was only some rows. A step can make rows, columns and types out of them, so
+    neither what is the same nor what is different is for certain."""
+    return replace(layer, coverage="sampled" if layer.coverage == "full" else layer.coverage, covered=(),
+                   equivalence="undetermined")
+
+
+def _undecided(accepted: AcceptanceResult) -> AcceptanceResult:
+    """No rule is decided by some rows."""
+    outcomes = tuple(one if one.status == "undetermined" else RuleOutcome(one.rule, "undetermined", one.value,
+                                                                          "coverage") for one in accepted.outcomes)
+    return AcceptanceResult("undetermined", outcomes, accepted.diagnostics)
 
 
 def _iso(moment: datetime) -> str:
@@ -531,8 +558,8 @@ def _take_turn_and_work(run: _Run, revisions: Optional[c.Revisions]) -> None:
 
 
 def validate(reference: c.DatasetHandle, working: c.DatasetHandle, spec: c.ValidationSpec, *,
-             context: Optional[c.ExecutionContext] = None, revisions: Optional[c.Revisions] = None
-             ) -> c.ValidationResult:
+             context: Optional[c.ExecutionContext] = None, revisions: Optional[c.Revisions] = None,
+             data_coverage: str = "full") -> c.ValidationResult:
     """Compare ``working`` with ``reference`` as ``spec`` says, and tell what was found, layer by layer.
 
     A ``quick`` run looks at the structure and the types, without reading data; the layers it leaves for later make it
@@ -549,7 +576,8 @@ def validate(reference: c.DatasetHandle, working: c.DatasetHandle, spec: c.Valid
     what does not fit in memory, how to cancel, and ``progress``: a function that takes ``{"run_id", "binding_id",
     "mode", "phase", ...}``. The phases are ``waiting`` (another full run is working), ``planning``, ``layer`` (with
     ``layer``, ``done``, ``total``), ``reading`` and ``finished``. ``revisions`` are those of the data when who asks
-    knows them; otherwise, for a full run, the identity of each dataset.
+    knows them; otherwise, for a full run, the identity of each dataset. ``data_coverage`` is ``sampled`` when one
+    of the datasets has only some rows of its source: then nothing is certified, nor rejected.
     """
     c._is(spec, c.ValidationSpec, "spec")
     for side, handle in zip(_SIDES, (reference, working)):
@@ -557,7 +585,8 @@ def validate(reference: c.DatasetHandle, working: c.DatasetHandle, spec: c.Valid
             raise c.ValidationError("invalid_spec", f"The {side} must be a dataset: open it with 'open_dataset'", side)
     if revisions is not None:
         c._is(revisions, c.Revisions, "revisions")
-    run = _Run(reference, working, spec, context or c.ExecutionContext())
+    c._choice(data_coverage, ("full", "sampled"), "data_coverage")
+    run = _Run(reference, working, spec, context or c.ExecutionContext(), data_coverage)
     store = run.context.artifact_store
     started, begun = datetime.now(timezone.utc), time.perf_counter()
     with nullcontext(run.written) if store is None else store._recording() as run.written:
