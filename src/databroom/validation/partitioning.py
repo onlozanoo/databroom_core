@@ -54,7 +54,7 @@ def _row_size(handle: c.DatasetHandle, ids: Sequence[str]) -> float:
     return 4 * batch.nbytes / len(batch) + 80 if batch is not None and len(batch) else 0.0
 
 
-def _parts_for(size: float, context: c.ExecutionContext) -> int:
+def parts_for(size: float, context: c.ExecutionContext) -> int:
     limit = context.budget.memory_bytes
     if limit is None or size <= limit:
         return 1
@@ -67,8 +67,14 @@ def parts_needed(reference: c.DatasetHandle, working: c.DatasetHandle, pairs: Se
     """In how many parts to cut the columns so that each one fits in the memory of the run. 1 is to hold them whole."""
     if context.budget.memory_bytes is None:
         return 1
-    return _parts_for(sum(_row_size(handle, [pair[at].id for pair in pairs]) * m._count(handle, context)
-                          for at, handle in enumerate((reference, working))), context)
+    return parts_for(memory_needed(reference, working, pairs, context), context)
+
+
+def memory_needed(reference: c.DatasetHandle, working: c.DatasetHandle, pairs: Sequence[Pair],
+                  context: c.ExecutionContext) -> float:
+    """About how much memory holding the columns whole takes, by the first rows of each side."""
+    return sum(_row_size(handle, [pair[at].id for pair in pairs]) * m._count(handle, context)
+               for at, handle in enumerate((reference, working)))
 
 
 # ---------------------------------------------------------------------------
@@ -449,7 +455,7 @@ class _Matcher:
         """By the first of their rows in the reference, and then those that only the working data has."""
         if self.group_rows is None:
             size = 200.0 * sum(self.rows)
-            self.group_rows = _ByPlace(self.scratch, sum(self.rows), _parts_for(size, self.context))
+            self.group_rows = _ByPlace(self.scratch, sum(self.rows), parts_for(size, self.context))
         place = groups["f0"].fill_null(groups["f1"] + self.rows[0])
         found = groups.with_columns(**self.columns.shown(groups, 0)).with_columns(place.alias(_PLACE))
         found = found.with_columns(m.one_zero(found, [f"key.{pair[0].id}" for pair in self.columns.pairs[
@@ -658,7 +664,7 @@ class PairedColumns:
                ) -> Iterator[Tuple[int, int, List[pa.Array]]]:
         """The ``(side, id)`` columns together, block by block, leaving room for those of ``also``."""
         size = sum(_row_size(self.handles[side], [name]) for side, name in (*columns, *also))
-        parts = _parts_for(size * self.count, self.context)
+        parts = parts_for(size * self.count, self.context)
         if self._in_order:  # they already come one after the other
             step = min(max(self.count // max(parts, 1), 1), _rows_at_once(self.context, len(columns)))
             yield from self._side_by_side([self._in_step(side, name, step) for side, name in columns], step, room)
@@ -699,7 +705,7 @@ class PairedColumns:
 
     def cut(self, side: int, column: str, parts: Optional[int] = None) -> "_CutColumn":
         """One column on the disk, by places."""
-        parts = parts or _parts_for(_row_size(self.handles[side], [column]) * self.count, self.context)
+        parts = parts or parts_for(_row_size(self.handles[side], [column]) * self.count, self.context)
         found = _CutColumn(self._scratch, self.count, parts)
         for places, values in self._taken(side, column, _rows_at_once(self.context, 1)):
             found.add(places, values)

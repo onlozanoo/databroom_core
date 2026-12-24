@@ -32,7 +32,7 @@ def compare_structure(reference: c.DatasetHandle, working: c.DatasetHandle, mapp
     places = {column.id: place for place, column in enumerate(right)}
     order = [places[other.id] for _, other in pairs]
     ordered = order == sorted(order)
-    rows: List[Any] = [reference.row_count(), working.row_count()]
+    rows: List[Any] = [None if rows is None else int(rows) for rows in (reference.row_count(), working.row_count())]
 
     def metric(name: str, value: Any, unit: Optional[str] = "columns", **more: Any) -> c.Metric:
         return c.Metric(f"structure.{name}", value, unit=unit, scope=scope, **more)

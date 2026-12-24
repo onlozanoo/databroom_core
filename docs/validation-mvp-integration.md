@@ -1,8 +1,9 @@
 # Validation: contracts and integration points
 
 Working note of the Validation module while it is being built. It says what exists, where the next parts go in the
-real code of both repositories, and what was decided on the way. `databroom.validation` is **not public API yet**: it is
-not in [public-api.md](public-api.md) and can change in any version.
+real code of both repositories, and what was decided on the way. The names in the `__all__` of `databroom.validation` are
+in [public-api.md](public-api.md) since V06; no version was published with them, so until the release they can still change
+on purpose. Each layer on its own (`match_records`, `compare_content`...) and the work by parts are internal.
 
 ## State
 
@@ -13,9 +14,8 @@ not in [public-api.md](public-api.md) and can change in any version.
 | V03 | Matching records; analysing and suggesting keys | done |
 | V04 | Comparing values, tolerances by level, acceptance rules | done |
 | V05 | Details on disk read by pages; comparing by parts what does not fit in memory | done |
-| V06 onwards | Engine, interface, export, code | not started |
-
-Nothing runs the layers together yet.
+| V06 | Running the layers together: plans, quick and full runs, budget, cancelling, samples | done |
+| V07 onwards | Sessions, interface, export, code | not started |
 
 ## Documents
 
@@ -83,6 +83,87 @@ unknown key does count: it might matter to whoever wrote it.
 
 It is not `databroom.workflow.cache.digest`, which tells `1` from `1.0` and turns unknown objects into text; the keys of
 the workflow cache depend on that and stay as they are.
+
+## Running a validation
+
+```python
+from databroom import validation as v
+
+binding = v.ValidationBinding("main", working=v.StateRef("lgd"), reference=v.StateRef("sas"), profile_id="near",
+                              matching=v.MatchingConfig("key", (("id", "id"),)))
+near = v.ValidationProfile("near", global_rule=v.ToleranceOverride(atol=0.0001))
+result = v.validate(v.open_dataset("sas.parquet"), v.open_dataset("lgd.parquet"), v.ValidationSpec(binding, near))
+result.execution, result.coverage, result.equivalence, result.acceptance
+```
+
+`validate(reference, working, spec, context=None, revisions=None)` works out the layers in order and gives one result.
+`plan_validation`, with the same arguments, says what it would do, and why, without doing it: what happens to each layer (`run`, `exclude`,
+`postpone`) and how, the engines, the budget and an estimate of the work. A run makes its own plan and keeps it in
+`provenance`.
+
+- **Each layer is on its own.** One that fails is an `error` with its reason in `diagnostics` (one of `ERROR_CODES`, or
+  `unexpected_error`) and the others go on. The run is then an `error` too, with what the others found: a technical failure is
+  never told as a difference, nor hides one. Without a matching the content stays `pending`. A layer that nobody
+  asked for, or that is impossible (no strategy, no common columns), is `excluded`, which is not a failure. The content
+  needs the matching, so asking only for the content works out both.
+- **`validate` raises** only when there is nothing to run: a mapping with columns that do not exist, something that is not a
+  dataset, a file that changed or went away since it was opened, also for a quick run, or a pinned state that is not that of
+  the data (`missing_state`). What the functions of who asks raise (`progress`, the cancel token) goes through as it is, and
+  then no detail of the run is left.
+- **A quick run** looks at the structure and the types, from the schema and the number of rows: it reads no data, not even to
+  know the identity of a file, unless its state is pinned. The other layers that were asked for are `not_evaluated`
+  (`quick_run`), so it is `partial` and never `passed`; with only those two in `layers` it is `full`.
+- **A full run** looks at every row. The run is `full` when every layer that was asked for is, and only then `exact`,
+  `accepted` or `passed`.
+- **A profile that is `partial`** (the median of a column with too many distinct values) keeps the run `partial`, as every layer
+  does. When it is the only one, `only_profile_partial` says so: with more memory, or leaving the profile out of
+  `layers`, the run can be certified. The equivalence of each layer can be read anyway.
+- **A sample** (`sample_config`) is of the rows that go together: they are matched first, all of them, and then only
+  some are compared. That way no row is `missing` because it is not in the sample, and the details have the numbers of the rows in their
+  dataset. The profile takes a sample of the rows of each side. Those two layers are `sampled`, and nothing is certified. Rows matched by
+  `multiset` or `group` are already compared (`sample_not_used`), so a run of only those layers can be `full`. The `sample` of
+  the provenance says in which `layers` it was used. The same seed gives the same rows with any version of numpy.
+- **Cancelling** gives a result, `cancelled`, with the layers that had ended; the one that was working is `cancelled` and those
+  after it `pending`. What a layer wrote before it stopped, or failed, is deleted; the details of other runs, and those of
+  the same run from before, are not touched.
+- **Progress**: `context.progress` takes `{"run_id", "binding_id", "mode", "phase", ...}`. The phases are `waiting`, `planning`,
+  `layer` (with `layer`, `done`, `total`), `reading` (with the `layer` and what it tells: `side`, `rows`, `column`...) and
+  `finished` (with `execution`).
+- **`revisions`** of the result are the identities of the datasets, or those that who asks gives because it knows them.
+- **`provenance`** has the whole specification, versions, engines, budget, estimate, plan of each layer, sample, times and the
+  outcome of every acceptance rule.
+
+### Memory, disk and turns
+
+- Without a `memory_bytes` a run plans with half of the memory that is free (1 GB when nobody can tell). With one, that is the
+  limit, or what is free if it is less. It is never below 64 MB unless it was given.
+- What does not fit is compared by parts when the context has a store. Without one that layer ends as `resource_exhausted`;
+  the plan warns before (`may_not_fit`).
+- `budget_from_limits` turns the limits of the workflows (`memory_mb`, `disk_mb`) into a budget. There `0` is to keep nothing: here
+  it is the least memory, and no details on the disk.
+- One full run works at a time in each program: the others wait (`waiting`) and can be cancelled. Quick runs do not wait.
+  The runs of workflows do not take turns with them: the GUI has to see to it (V09). A `progress` function can start another
+  full run and wait for it, but not in another thread: that one waits for the turn of the first.
+- Budgets of a few KB work, and are very slow.
+
+Measured once (3 million rows on each side, a key and 3 more columns, Parquet, 5% of one column different;
+Windows, Python 3.11, 12 threads; RAM of the process over what it had before):
+
+| Run | Time | Peak of RAM |
+|---|---|---|
+| Quick | 0.03 s | 2 MB |
+| Full | 18.4 s (profile 9.9, matching 3.2, content 5.2) | 0.9 GB |
+| Full, with a budget of 200 MB | 21.0 s | 0.6 GB |
+| Sample of 10,000 rows | 5.5 s (the matching is of every row) | 0.8 GB |
+- `ArtifactStore.evict()` leaves alone the details of the runs that are working with that store. The Parquet copy of a CSV
+  that `open_dataset` wrote before the run is only safe once it starts, and another program does not know of it.
+
+### Engines
+
+The closest setting wins: the `engine` of the specification, `engine_preference` of the context, and `auto`. It is for opening
+the datasets: one that is open keeps its engine and is validated as it is, and the plan says so when it is not the
+one asked for (`engine_not_used`). Values are compared in one form, with polars, so a dataset of each engine gives the same as two
+of either; only a NaN in a float column of pandas, which is a missing value there, is not the same as in polars (`mixed_engines`).
 
 ## Reading datasets
 
@@ -312,8 +393,8 @@ deletes the others; `refresh(ref)` says how a reference is now.
   never in two pages.
 - An order holds in memory the rows up to the end of the page: a page far down a detail of many millions takes as much as them.
 - A reference that comes from a file is not trusted to say which file to open: only names that a store gives are.
-- Evicting only deletes files with such names. A detail that is being read stays, in Windows. `evict()` does not know which runs
-  have not ended: without the `run_id` of another, it takes away what they need and they fail (`missing_state`). V06 has to see to it.
+- Evicting only deletes files with such names. A detail that is being read stays, in Windows, and so do those of a run
+  that has not ended.
 - A working file that something else holds is counted, and deleted the next time that the store evicts or opens.
 - Details hold values of the data. They are where the store is and nowhere else.
 
@@ -331,7 +412,7 @@ diagnostics, and rows in the same order. `partition_pairs` gives the parts, for 
   for it; otherwise both columns are cut on the disk, one pair of columns at a time.
 - A column that fails further down is not compared at all, as in memory.
 - `suggest_keys` still needs to hold each candidate of the reference in memory.
-- Without a budget everything is done in memory, however large. V06 or the interface has to give one.
+- Without a budget these functions do everything in memory, however large. `validate` always gives them one.
 - A Parquet file is read in place. A CSV that polars would open is, too, when `open_dataset` has a `context` with a store, with the types and values that it
   has when it is loaded: whole numbers in a column with missing values are floats. Excel, JSON
   and pickle files are loaded, and so are tables in memory: the budget does not count what was already there.
@@ -363,7 +444,7 @@ A page of 200 of those differences, filtered by column and ordered by `delta`, t
 | Profile | `core/profiling.py::profile_data` | For the data table. It holds the whole table, turns decimals into floats and counts NaN as missing: `validation/profiling.py` does not |
 | Memory of a table | `core/memory.py::frame_buffers` | |
 | Identity | `core/snapshots.py::file_sha256`, `workflow/sources.py::source_key` | |
-| Results in memory | `workflow/cache.py::MemoryCache` | `workflow/limits.py` has the limits of memory and disk of a pipeline, and `workflow/disk.py` its results on disk. Validation does not share them yet: V06 has to turn those limits into the `ResourceBudget` of a run |
+| Results in memory | `workflow/cache.py::MemoryCache` | `workflow/limits.py` has the limits of memory and disk of a pipeline, and `workflow/disk.py` its results on disk. `budget_from_limits` turns those limits into the `ResourceBudget` of a run |
 | Cancel, progress | `cancel=` (a function) and `on_event=` of `workflow/executor.py` | `CancelToken` wraps the same function |
 | Compare by unique keys | operation `reconcile` (`core/ops/validation.py`) | Refuses repeated keys and rounds nothing; kept as it is |
 | Code | `generators/base.py::CodeGenerator`, `generators/emitters/` | Refuses what it cannot translate |
@@ -394,16 +475,11 @@ Paths of `databroom_gui` at `2efabbe`. V01 changes nothing there.
 `_full_key` uses the modification time and size of the source, not its contents. A pinned revision needs the contents
 (`file_sha256`), as the `identity()` of a file does the first time it is asked for.
 
-### To decide in V06
-
-A run is `full` only when all its layers are (V01). A profile that lost a median for lack of memory is `partial`, so with
-data of many millions of distinct values no run could be `exact`, although the content was compared whole. The engine has to
-settle whether a descriptive layer counts for the coverage of the run.
-
 ## Compatibility and publication
 
 - Only new files: no operation, pipeline JSON v2, workflow document or public name changes.
-- `databroom.validation` enters the public API, with its reference page, when the GUI first needs it.
+- `databroom.validation` is in the public API since V06. Its reference page for users comes with the interface (V14). The GUI
+  has to add it to the list of `tests/test_core_contract.py` when it uses it.
 - The version files are not changed by a stage. Both repositories publish when `main` is **pushed** with a version that
   PyPI does not have, so stages are merged locally and not pushed until the release is authorised.
 
