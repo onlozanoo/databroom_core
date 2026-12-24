@@ -6,24 +6,27 @@ A source is a table given in memory, a file, or a *definition*::
      "steps": [...], "datasets": {"clients": {"path": "clients.csv"}}}
 
 ``steps`` is the history the file goes through (pipeline steps) and ``datasets`` the other files those steps read. It
-is given to the run (``inputs``) or written in the node (``config.definition``).
+is given to the run (``inputs``) or written in the node (``config.definition``). ``config.state`` says how much of the
+history is applied: all of it (``"current"``), nothing (``"original"``) or up to a step (``{"step": its id}``).
+
+A node with a ``snapshot`` is read like a source too: its file, without a history.
 """
 
 import datetime
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from databroom.core import custom
 from databroom.core import engine as eng
-from databroom.core import pipeline_io, registry
+from databroom.core import guides, pipeline_io, registry
 from databroom.core.broom import Broom
 from databroom.core.execution import _apply_at, register_datasets
-from databroom.core.snapshots import SnapshotInfo, file_sha256, verify_snapshot
+from databroom.core.snapshots import FILE_TYPE, SnapshotInfo, file_sha256, verify_snapshot
 from databroom.workflow.cache import digest
 from databroom.workflow.model import WorkflowDefinition, WorkflowError
-from databroom.workflow.registry import own_rule
+from databroom.workflow.registry import CURRENT, ORIGINAL, own_rule
 
 _KEYS = {"path", "file_type", "read_options", "sha256", "steps", "datasets", "engine"}
 
@@ -84,12 +87,13 @@ def _options(given: Any) -> Dict[str, Any]:
     return options
 
 
-def _located(node_id: str, path: Any, base: Optional[Path], needed: bool = True) -> str:
+def _located(node_id: str, path: Any, base: Optional[Path], needed: bool = True, what: str = "the file",
+             code: str = "unresolved_source") -> str:
     target = Path(path)
     if base is not None and not target.is_absolute():
         target = base / target
     if needed and not target.is_file():
-        raise WorkflowError("unresolved_source", f"Node '{node_id}': the file '{target}' was not found", node_id)
+        raise WorkflowError(code, f"Node '{node_id}': {what} '{target}' was not found", node_id)
     return str(target.resolve())
 
 
@@ -98,12 +102,41 @@ def _wrong(node_id: str, code: str) -> WorkflowError:
                                "'read_options'?, 'sha256'?, 'steps'?, 'datasets'?, 'engine'?}", node_id)
 
 
-def _history(node_id: str, value: Mapping[str, Any], base: Optional[Path],
-             code: str, needed: bool = True) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
-    """``(steps, datasets)`` of a definition."""
+def _read_by(steps: Sequence[Any]) -> Optional[Set[str]]:
+    """The datasets that steps name, or ``None`` when one of them cannot be read."""
+    found: Set[str] = set()
+    for step in steps:
+        try:
+            spec = registry.get(step["function"])
+            found.update(guides.datasets_used(spec.name, spec.bind(step.get("args") or [], step.get("kwargs") or {})))
+        except Exception:  # running it says what is wrong
+            return None
+    return found
+
+
+def _up_to(node_id: str, steps: Sequence[Any], state: Any) -> List[Any]:
+    """The steps a source in ``state`` goes through."""
+    if state == ORIGINAL:
+        return []
+    last = next((index for index, step in enumerate(steps)
+                 if isinstance(step, Mapping) and step.get("id") == state["step"]), None)
+    if last is None:  # never the data of another moment in its place
+        raise WorkflowError("unresolved_source", f"Node '{node_id}': the history of its data has no step "
+                                                 f"'{state['step']}', the one it stops at", node_id)
+    return list(steps[:last + 1])
+
+
+def _history(node_id: str, value: Mapping[str, Any], base: Optional[Path], code: str, needed: bool = True,
+             state: Any = None) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    """``(steps, datasets)`` of a definition, as far as ``state`` goes."""
     steps, datasets = value.get("steps") or [], value.get("datasets") or {}
     if not isinstance(steps, (list, tuple)) or not isinstance(datasets, Mapping):
         raise _wrong(node_id, code)
+    if state not in (None, CURRENT):
+        steps = _up_to(node_id, steps, state)
+        used = _read_by(steps)
+        if used is not None:
+            datasets = {alias: other for alias, other in datasets.items() if alias in used}
     found = {}
     for alias, other in datasets.items():
         if isinstance(other, SnapshotInfo):
@@ -114,12 +147,16 @@ def _history(node_id: str, value: Mapping[str, Any], base: Optional[Path],
             raise _wrong(node_id, code)
         found[alias] = {**other, "path": _located(node_id, other["path"], base, needed),
                         "read_options": _options(other.get("read_options"))}
-    return list(steps), found
+    # the id of a step only says which one it is
+    return [{key: item for key, item in step.items() if key != "id"} if isinstance(step, Mapping) else step
+            for step in steps], found
 
 
-def _source(node_id: str, value: Any, base: Optional[Path], code: str, needed: bool = True) -> Source:
+def _source(node_id: str, value: Any, base: Optional[Path], code: str, needed: bool = True,
+            state: Any = None) -> Source:
     """``value`` (see the module) as a :class:`Source`; ``code``: the error when it is none of those."""
     if eng.is_dataframe(value):
+        _history(node_id, {}, base, code, needed, state)  # it has none, so it cannot stop at a step
         return Source(node_id, data=value)
     if isinstance(value, SnapshotInfo):
         value = value.source()
@@ -128,7 +165,7 @@ def _source(node_id: str, value: Any, base: Optional[Path], code: str, needed: b
     if not isinstance(value, Mapping) or not set(value) <= _KEYS or not isinstance(value.get("path"),
                                                                                    (str, os.PathLike)):
         raise _wrong(node_id, code)
-    steps, datasets = _history(node_id, value, base, code, needed)
+    steps, datasets = _history(node_id, value, base, code, needed, state)
     return Source(node_id, path=_located(node_id, value["path"], base, needed),
                   file_type=value.get("file_type"), read_options=_options(value.get("read_options")),
                   sha256=value.get("sha256"), steps=steps,
@@ -146,37 +183,55 @@ def resolve_sources(workflow: WorkflowDefinition, plan: Sequence[str], inputs: O
 
     A file that is not there is refused, unless something was said for when a node fails: a rule of its own, or
     ``may_fail`` (the run goes on without it). It is then that node which fails, when its turn comes.
+
+    A node with a snapshot, of any kind, reads its file and takes no input.
     """
     inputs = dict(inputs or {})
     sources = [node for node in workflow.nodes if node["kind"] == "source"]
-    known = {node["id"] for node in sources} | {node["config"].get("source") for node in sources}
-    unknown = sorted(str(key) for key in set(inputs) - known)
-    if unknown:
-        raise WorkflowError("invalid_request", f"There is no source '{unknown[0]}' in the workflow")
+    live = [node for node in sources if "snapshot" not in node]
+    for given in sorted(map(str, set(inputs) - _names(live))):
+        if given in _names(sources):
+            raise WorkflowError("invalid_request", f"The source '{given}' gives its snapshot and reads nothing else: "
+                                                   "remove the 'snapshot' of its node to give it another input")
+        raise WorkflowError("invalid_request", f"There is no source '{given}' in the workflow")
     base = None if base_dir is None else Path(base_dir)
-    found = {}
-    for node in sources:
-        node_id, config = node["id"], node["config"]
-        if node_id not in plan:
-            continue
-        needed = not (may_fail or own_rule(node))
-        key = next((key for key in (node_id, config["source"]) if key in inputs), None)
-        definition = config.get("definition")
-        if key is not None:
-            source = _source(node_id, inputs[key], None, "invalid_request", needed)
-            if isinstance(definition, Mapping) and not isinstance(inputs[key], Mapping):
-                source.steps, source.datasets = _history(node_id, definition, base, "invalid_config",
-                                                          needed)
-                source.engine = definition.get("engine")
-        elif definition is not None:
-            source = _source(node_id, definition, base, "invalid_config", needed)
-        else:
-            raise WorkflowError("unresolved_source", f"Node '{node_id}': give the input '{config['source']}'",
-                                node_id)
-        if config.get("state") == "original":
-            source.steps = []
-        found[node_id] = source
+    found = {node["id"]: resolve_source(node, inputs, base, not (may_fail or own_rule(node)))
+             for node in live if node["id"] in plan}
+    for node in workflow.nodes:
+        if "snapshot" in node and node["id"] in plan:
+            found[node["id"]] = _frozen(node, base, not may_fail)
     return found
+
+
+def _names(sources: Sequence[Mapping[str, Any]]) -> Set[Any]:
+    """What the input of each source can be given by."""
+    return {node["id"] for node in sources} | {node["config"].get("source") for node in sources}
+
+
+def resolve_source(node: Mapping[str, Any], inputs: Mapping[str, Any], base: Optional[Path],
+                   needed: bool = True) -> Source:
+    """What a source node reads (see :func:`resolve_sources`). ``needed``: a file that is not there is refused."""
+    node_id, config = node["id"], node["config"]
+    state, definition = config.get("state"), config.get("definition")
+    key = next((key for key in (node_id, config["source"]) if key in inputs), None)
+    if key is None:
+        if definition is None:
+            raise WorkflowError("unresolved_source", f"Node '{node_id}': give the input '{config['source']}'", node_id)
+        return _source(node_id, definition, base, "invalid_config", needed, state)
+    if not isinstance(definition, Mapping) or isinstance(inputs[key], Mapping):
+        return _source(node_id, inputs[key], None, "invalid_request", needed, state)
+    source = _source(node_id, inputs[key], None, "invalid_request", needed)
+    source.steps, source.datasets = _history(node_id, definition, base, "invalid_config", needed, state)
+    source.engine = definition.get("engine")
+    return source
+
+
+def _frozen(node: Mapping[str, Any], base: Optional[Path], needed: bool) -> Source:
+    """The table a node gives instead of computing it."""
+    snapshot = node["snapshot"]
+    return Source(node["id"], path=_located(node["id"], snapshot["path"], base, needed, "the file of its snapshot,",
+                                            "snapshot_missing"),
+                  file_type=snapshot.get("file_type") or FILE_TYPE, sha256=snapshot["sha256"])
 
 
 def pinned_datasets(workflow: WorkflowDefinition, plan: Sequence[str],
@@ -186,7 +241,7 @@ def pinned_datasets(workflow: WorkflowDefinition, plan: Sequence[str],
     base = None if base_dir is None else Path(base_dir)
     found: Dict[str, Dict[str, Dict[str, Any]]] = {}
     for node in workflow.nodes:
-        if node["kind"] != "subpipeline" or node["id"] not in plan:
+        if node["kind"] != "subpipeline" or node["id"] not in plan or "snapshot" in node:
             continue
         datasets = pipeline_io.migrate(node["config"]["pipeline"])["datasets"]
         found[node["id"]] = {

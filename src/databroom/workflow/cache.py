@@ -45,9 +45,10 @@ def _alternative(node: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def semantic_digest(workflow: WorkflowDefinition) -> str:
-    """Identity of what a workflow computes: its nodes, connections, parameters and engine. Names, positions, notes,
-    groups and export preferences are not part of it."""
-    nodes = sorted(([node["id"], node["kind"], node["config"], node.get("bindings") or {}, *_alternative(node).values()]
+    """Identity of what a workflow computes: its nodes, connections, parameters and engine, and the content of its
+    snapshots. Names, positions, notes, groups and export preferences are not part of it."""
+    nodes = sorted(([node["id"], node["kind"], node["config"], node.get("bindings") or {}, *_alternative(node).values(),
+                     *([{"snapshot": node["snapshot"]["sha256"]}] if "snapshot" in node else [])]
                     for node in workflow.nodes), key=lambda item: item[0])
     edges = sorted([edge["from"]["node"], edge["from"]["port"], edge["to"]["node"], edge["to"]["port"],
                     edge.get("order", 0)] for edge in workflow.edges)
@@ -58,11 +59,12 @@ def semantic_digest(workflow: WorkflowDefinition) -> str:
 def node_digests(workflow: WorkflowDefinition) -> Dict[str, str]:
     """Identity of what each node computes, by node id: its configuration, its engine and the identity of all it
     depends on. After a change, the nodes with another one (or a new one) are those whose results are old: the changed
-    ones and what depends on them. The contents of the files are not looked at."""
+    ones and what depends on them. A node with a snapshot is what the snapshot holds, so a change before it reaches
+    nothing after it. The contents of the files are not looked at."""
     nodes = {node["id"]: node for node in workflow.nodes}
     into: Dict[str, List[Dict[str, Any]]] = {node_id: [] for node_id in nodes}
     for edge in workflow.edges:
-        if edge["to"]["node"] in into:
+        if edge["to"]["node"] in into and "snapshot" not in nodes[edge["to"]["node"]]:
             into[edge["to"]["node"]].append(edge)
     shared = workflow.document.get("execution", {}).get("engine") or "inherit"
     found: Dict[str, str] = {}
@@ -74,12 +76,16 @@ def node_digests(workflow: WorkflowDefinition) -> Dict[str, str]:
         for node_id in ready or waiting:
             node = nodes[node_id]
             own = node["config"].get("engine") or "inherit"
+            engine = shared if own == "inherit" else own
+            if "snapshot" in node:
+                found[node_id] = digest({"id": node_id, "snapshot": node["snapshot"]["sha256"], "engine": engine})
+                continue
             inputs = sorted([edge["to"]["port"], edge.get("order", 0), edge["id"] if edge.get("order") is None else "",
                              edge["from"]["port"], found.get(edge["from"]["node"], edge["from"]["node"])]
                             for edge in into[node_id])
             found[node_id] = digest({"id": node_id, "kind": node["kind"], "config": node["config"],
                                      "bindings": node.get("bindings") or {}, "inputs": inputs,
-                                     "engine": shared if own == "inherit" else own, **_alternative(node)})
+                                     "engine": engine, **_alternative(node)})
         waiting = [node_id for node_id in waiting if node_id not in found]
     return found
 

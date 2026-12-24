@@ -93,6 +93,7 @@ What a canvas draws besides the nodes. It computes nothing: it creates no connec
 - A `custom` node carries the whole definition (`kwargs`: `name`, `source`, `params` of a function, or `definition`,
   `params` of a macro). Checking it reads the code and never runs it.
 - A node can have a `label`; like positions, it is not part of what the workflow computes.
+- A node can have a `snapshot`: the file with the table it gives [instead of computing it](#snapshots).
 - Every output can feed several connections. An input takes one, except a variadic one (`concat`), which takes two or
   more, each with its own `order`: the position of the nodes on the canvas means nothing.
 - Port types: `dataset` and the scalar types `float`, `integer`, `string`, `bool`, `date`. An `integer` can go where a
@@ -191,8 +192,19 @@ starts (`unresolved_source`). Each one is a table (pandas or polars), a file pat
 
 `steps` is the history the file goes through, as in a [pipeline](pipelines.md), and `datasets` the files those steps
 read. A file, table or snapshot given for a node with a definition goes through that history too, as when you run a
-pipeline on new data; a definition given as input replaces both. A relative path in the document counts from the folder of the workflow file (`base_dir`). `"state": "original"`
-in the node's `config` reads the file without its history. Pickle files are not read from a workflow. A history that
+pipeline on new data; a definition given as input replaces both. A relative path in the document counts from the folder
+of the workflow file (`base_dir`).
+
+`"state"` in the node's `config` says how much of the history is applied:
+
+| `state` | What the source gives |
+|---|---|
+| `"current"`, or nothing | The data after the whole history |
+| `"original"` | The file without its history |
+| `{"step": "st_4"}` | The data after the step with that `id`. The steps after it, and what only they read, do not count; a change in one before it does |
+
+A step that is not in the history stops the run before it starts (`unresolved_source`): the data of another moment is
+never given in its place. Pickle files are not read from a workflow. A history that
 uses your own functions runs them only when your code [allows it](custom-operations.md)
 (`databroom workflow run --trust-code`).
 
@@ -316,10 +328,52 @@ cache = workflow.MemoryCache(disk=workflow.DiskCache("folder/of/yours", max_byte
 - The folder holds copies of your data: keep it where the data may be, and use only folders you trust, or give
   `DiskCache(…, secret=…)` a key that only you have: what it did not sign is deleted. `cache.disk.clear()`
   empties it, and it can be deleted at any time.
-- It is only for speed. To keep a table as it is now, use a snapshot (`databroom.core.snapshots`), which is never
-  deleted to make room.
+- It is only for speed. To keep a table as it is now, [freeze its node](#snapshots): a snapshot is never deleted to
+  make room.
 
 `databroom workflow run … --cache-dir FOLDER` uses one between commands (`--memory-mb`, `--disk-mb`: its limits).
+
+### Snapshots
+
+Connections are live: when a source, an operation or a parameter changes, what depends on it is old, and only that. To
+keep a table as it is now, whatever changes before it, freeze its node:
+
+```python
+result = workflow.run_workflow(flow, inputs=inputs, base_dir="flows")
+snapshot = workflow.take_snapshot(result, "joined", "flows/snapshots", base_dir="flows")
+flow = workflow.set_snapshot(flow, "joined", snapshot)      # None: live again
+workflow.snapshot_states(flow, inputs=inputs, base_dir="flows")
+# {"joined": SnapshotState(outdated=False, missing=False)}
+```
+
+The node gets a `snapshot`, and gives the table of that file instead of computing it:
+
+```json
+{"id": "joined", "kind": "combine", "config": {"operation": "join", "kwargs": {"on": ["client_id"]}},
+ "snapshot": {"path": "snapshots/3f….parquet", "file_type": "parquet", "sha256": "3f…", "rows": 3, "columns": 4,
+              "engine": "pandas", "taken_at": "2026-12-23T19:40:02.120+00:00",
+              "origin": {"fingerprint": "9a…", "run_id": "run_…"}}}
+```
+
+- Any node but an output can have one. Its configuration and its connections stay, to go back to them, and are still
+  checked, but it depends on nothing: what only feeds a frozen node is not run, its files do not have to be there, and
+  an input given to a frozen source is refused.
+- The file is checked with its `sha256` each time: one that is not there (`snapshot_missing`) or is another one is
+  never used. `path` counts from the folder of the workflow file, so the two can be moved together.
+- `result.nodes["joined"].snapshot` says that it was used (`path`, `sha256`, `taken_at`), and so do the command line and
+  the record of the run. A preview reads its first rows, as of any source.
+- It is read in the engine it was taken in, unless the node or the workflow set another. It is a Parquet file: a pandas
+  table can come back with other types (dates in seconds come back in milliseconds).
+- It is taken from a full run where nothing failed on the way to the node, while the files it read are the same
+  (`fallback_used`, `changed`). `on_error` does nothing while the node is frozen, and a frozen node cannot be put in a
+  subpipeline (`frozen_node`).
+
+`snapshot_states` compares the *fingerprint* kept in the snapshot with that of what the node would give now: what it and
+the nodes before it do, and the content of every file they read. `outdated` is `True` when they differ. Names, notes,
+engines, disabled steps and rules for failures do not count. It is `None` when it cannot be told: the data comes from a
+table in memory, was not given or is not there. An outdated snapshot is still used: it is there not to follow its
+origin. Freezing a node, or making it live again, makes what follows it old, because it gets its data from somewhere
+else.
 
 ### Limits
 
@@ -360,6 +414,7 @@ failed, also when `--allow-partial` made it write the rest.
 | Reading the file | `invalid_format`, `unsupported_version` (a newer format), `duplicate_id`, `incompatible_type` (a parameter's default) |
 | Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config` |
 | Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
-| Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
-| Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result |
+| Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
+| Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result |
+| Taking a snapshot | `invalid_request`, `no_data`, `not_kept`, `fallback_used`, `changed`, `snapshot_failed` |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish` |

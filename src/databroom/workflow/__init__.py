@@ -13,6 +13,7 @@ from databroom.workflow.model import (CACHE_POLICIES, ENGINES, ERROR_POLICIES, E
                                       load_workflow, new_workflow, parse_workflow, save_workflow, workflow_schema)
 from databroom.workflow.output import publish_outputs
 from databroom.workflow.registry import describe_nodes, node_ports, port_types
+from databroom.workflow.snapshots import SnapshotState, set_snapshot, snapshot_states, take_snapshot
 
 __all__ = [
     "FORMAT_NAME", "FORMAT_VERSION", "PARAMETER_TYPES", "EXECUTION_MODES", "ERROR_POLICIES", "ENGINES",
@@ -22,4 +23,5 @@ __all__ = [
     "publish_outputs", "semantic_digest", "MemoryCache", "DEFAULT_CACHE_BYTES", "collapse_to_subpipeline",
     "EngineChoice", "resolve_engines", "working_engine", "node_digests", "DiskCache", "DEFAULT_DISK_BYTES",
     "RunLimits", "DEFAULT_PARALLEL", "resolve_limits", "resolve_cache_policies",
+    "take_snapshot", "set_snapshot", "snapshot_states", "SnapshotState",
 ]

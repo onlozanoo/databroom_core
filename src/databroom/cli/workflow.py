@@ -146,7 +146,10 @@ def _note_histories(flow, inputs: Dict[str, str]) -> None:
         definition = config.get("definition")
         given = node["id"] in inputs or config.get("source") in inputs
         steps = definition.get("steps") if isinstance(definition, dict) else None
-        if node["kind"] == "source" and given and steps and config.get("state") != "original":
+        state = config.get("state")
+        if isinstance(state, dict) and steps:  # up to one of them
+            steps = steps[:next((at + 1 for at, step in enumerate(steps) if step.get("id") == state.get("step")), 0)]
+        if node["kind"] == "source" and "snapshot" not in node and given and steps and state != "original":
             count = f"{len(steps)} step{'s' if len(steps) != 1 else ''}"
             console.print(f"Node '{escape(node['id'])}': its history ({count}) runs on the file given",
                           style="dim", soft_wrap=True)
@@ -163,6 +166,11 @@ def _report(result) -> None:
     cached = sum(node.cached for node in result.nodes.values())
     if cached:
         console.print(f"Not computed again: {cached} of {len(result.nodes)} nodes", style="dim", soft_wrap=True)
+    for node in result.nodes.values():
+        if node.snapshot is not None:
+            taken = f" of {node.snapshot['taken_at']}" if node.snapshot["taken_at"] else ""
+            console.print(f"Node '{escape(node.node_id)}': its snapshot{escape(str(taken))} is used, nothing is "
+                          "computed", style="cyan", soft_wrap=True)
     for node in result.nodes.values():
         for item in node.conversions:
             console.print(f"Node '{escape(node.node_id)}': {item['rows']} rows of "
