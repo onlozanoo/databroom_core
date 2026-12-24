@@ -18,7 +18,7 @@ from databroom.core import engine as eng
 from databroom.core import file_io
 from databroom.core.snapshots import file_sha256
 from databroom.validation import semantics
-from databroom.validation.contracts import ColumnSpec, DatasetHandle, ValidationError
+from databroom.validation.contracts import ColumnSpec, DatasetHandle, ExecutionContext, ValidationError
 from databroom.validation.schema import canonical_digest
 
 #: What a handle can do: ``in_memory`` (its table is loaded), ``streaming`` (it is read from its file, block by block)
@@ -178,8 +178,8 @@ class ParquetDataset(_Dataset):
     engine = eng.POLARS
     capabilities = frozenset({"streaming", "identity"})
 
-    def __init__(self, file: _File):
-        self._file = file
+    def __init__(self, file: _File, origin: Optional[_File] = None):
+        self._file, self._origin = file, origin or file
         with pq.ParquetFile(str(file.path)) as parquet:
             fields = list(parquet.schema_arrow)
             self._rows = int(parquet.metadata.num_rows)
@@ -192,7 +192,7 @@ class ParquetDataset(_Dataset):
         return self._rows
 
     def identity(self) -> Optional[str]:
-        return self._file.identity()
+        return self._origin.identity()
 
     def iter_batches(self, columns: Optional[Sequence[str]], batch_rows: int) -> Iterator[pa.RecordBatch]:
         return self._read(self._positions(columns, batch_rows), batch_rows)
@@ -233,12 +233,34 @@ def _streamable(path: Path, options: Mapping[str, Any]) -> bool:
     return kind == "parquet" and not set(options) - {"file_type"}
 
 
-def open_dataset(source: Any, *, read_options: Optional[Mapping[str, Any]] = None, engine: str = eng.AUTO
-                 ) -> DatasetHandle:
+def _csv_by_blocks(path: Path, options: Mapping[str, Any], engine: str, context: Optional[ExecutionContext]
+                   ) -> Optional[ParquetDataset]:
+    """A delimited text as a Parquet file in the store of the run, written without loading it, or ``None`` when it has
+    to be loaded. polars reads it either way, with the same options, so its types are the same."""
+    if context is None or context.artifact_store is None or eng.select_engine(str(path), engine)[0] != eng.POLARS:
+        return None
+    file = _File(path, {"file_type": "csv", "engine": eng.POLARS, "read_options": options})
+    try:
+        translated = file_io.translate_csv_kwargs(file_io._with_default_separator(str(path), dict(options)))
+        translated.setdefault("infer_schema_length", 10000)  # as when it is loaded
+        copy = context.artifact_store.write_file(
+            "source.table", lambda target: pl.scan_csv(str(path), **translated).sink_parquet(str(target)),
+            run_id=context.run_id, size=path.stat().st_size, disk_bytes=context.budget.disk_bytes)
+    except (TypeError, ValueError, pl.exceptions.PolarsError, pl.exceptions.PanicException) as exc:
+        if isinstance(exc, ValidationError):  # no room on the disk
+            raise
+        return None  # an option or an encoding that only the other way has
+    file.check()
+    return ParquetDataset(_File(copy, {}), file)
+
+
+def open_dataset(source: Any, *, read_options: Optional[Mapping[str, Any]] = None, engine: str = eng.AUTO,
+                 context: Optional[ExecutionContext] = None) -> DatasetHandle:
     """A dataset to read, from a table of pandas or polars, a ``Broom`` or the path of a file.
 
     A Parquet file is read in place, by blocks, unless ``engine`` is ``pandas``; other files are loaded, as
-    ``databroom.core.file_io.read_file`` does with the same ``read_options``. Options that can leave rows out are
+    ``databroom.core.file_io.read_file`` does with the same ``read_options``. A large CSV is read by blocks too when
+    the ``context`` has an ``artifact_store``, where it is written as Parquet. Options that can leave rows out are
     refused: the result would pass for the whole file. A table keeps its engine. A pickle needs
     ``trust_pickle``, as everywhere.
     """
@@ -269,6 +291,11 @@ def open_dataset(source: Any, *, read_options: Optional[Mapping[str, Any]] = Non
         with _reading(path):
             return ParquetDataset(file)
     kind = options.pop("file_type", None) or file_io.detect_file_type(str(path))
+    if kind == "csv":
+        with _reading(path):
+            found = _csv_by_blocks(path, options, engine, context)
+        if found is not None:
+            return found
     file = _File(path, {"file_type": kind, "engine": engine, "read_options": options})
     with _reading(path):
         frame, _ = file_io.read_file(str(path), kind, engine=engine, **options)

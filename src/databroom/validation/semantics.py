@@ -6,10 +6,11 @@ column of pandas holds is looked at, value by value: Arrow alone would take a da
 
 import datetime as _dt
 import decimal as _decimal
+import json
 import numbers
 import re
 from dataclasses import replace
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import pandas as pd  # type: ignore[import-untyped]
@@ -27,6 +28,7 @@ NOT_EVALUABLE = "not_evaluable"
 SAME, COMPATIBLE, DIFFERENT, UNKNOWN = "same", "compatible", "different", "not_evaluable"
 
 _FAMILIES = {"integer": "number", "float": "number", "decimal": "number", "date": "date", "datetime": "date"}
+_PER_SECOND = {"ms": 10 ** 3, "us": 10 ** 6, "ns": 10 ** 9}
 #: Details that describe the column and not its type.
 _NOT_TYPE = (NOT_EVALUABLE, "nulls")
 
@@ -340,6 +342,70 @@ def values_of(array: pa.Array) -> pl.Series:
         return pl.Series("value", pl.from_arrow(array))
     except (pa.ArrowException, pl.exceptions.PolarsError) as exc:
         raise ValidationError("unsupported_capability", f"The values cannot be read: {exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# Values as text
+# ---------------------------------------------------------------------------
+
+def split_time(values: pl.Series) -> List[pl.Series]:
+    """A date, a moment or a duration as seconds and nanoseconds: no unit can hold what the others do."""
+    unit = getattr(values.dtype, "time_unit", None)
+    whole = values.to_physical().cast(pl.Int64)
+    if unit is None:  # the days of a date
+        return [whole * 86_400, whole * 0]
+    per = _PER_SECOND[unit]
+    return [whole // per, (whole % per) * (10 ** 9 // per)]
+
+
+def time_text(parts: Sequence[pl.Series], duration: bool) -> pl.Series:
+    """What :func:`split_time` gave, to be read: the same text for the same moment, in UTC."""
+    seconds, rest = pl.col("0"), pl.col("1")
+    back = (seconds < 0) & (rest > 0) & duration  # -2 s and half a second more are -1.5 s
+    whole = pl.when(back).then(seconds + 1).otherwise(seconds)
+    part = pl.when(back).then(10 ** 9 - rest).otherwise(rest)
+    sign = pl.when(back & (whole == 0)).then(pl.lit("-")).otherwise(pl.lit(""))
+    decimals = pl.when(part == 0).then(pl.lit("")).otherwise(
+        pl.lit(".") + part.cast(pl.String).str.zfill(9).str.strip_chars_end("0"))
+    plain = sign + whole.cast(pl.String) + decimals + pl.lit(" s")
+    if not duration:  # polars stops the program with a year it cannot write
+        known = seconds.is_between(-62_135_596_800, 253_402_300_799)
+        date = (pl.when(known).then(seconds).otherwise(0) * 1000).cast(pl.Datetime("ms"))
+        plain = pl.when(known).then(date.dt.strftime("%Y-%m-%dT%H:%M:%S") + decimals).otherwise(
+            plain + pl.lit(" since 1970-01-01"))
+    return pl.DataFrame({"0": parts[0], "1": parts[1]}).select(plain.alias("text")).to_series()
+
+
+def _hour_text(values: pl.Series) -> pl.Series:
+    """polars writes an hour without what is under a second."""
+    whole = values.to_physical().cast(pl.Int64)
+    rest = pl.col("rest")
+    decimals = pl.when(rest == 0).then(pl.lit("")).otherwise(
+        pl.lit(".") + rest.cast(pl.String).str.zfill(9).str.strip_chars_end("0"))
+    return pl.DataFrame({"hour": values.cast(pl.String).str.slice(0, 8), "rest": whole % 10 ** 9}).select(
+        pl.col("hour") + decimals).to_series()
+
+
+def written(values: pl.Series) -> pl.Series:
+    """Values to be read, as texts that lose nothing: ``None`` is a missing one."""
+    kind = values.dtype
+    if kind == pl.String:
+        return values
+    if kind == pl.Binary:
+        return values.bin.encode("hex")
+    if kind == pl.Time:
+        return _hour_text(values)
+    if kind.is_temporal():
+        found = time_text(split_time(values), kind == pl.Duration)
+        day: pl.Series = found.str.strip_suffix("T00:00:00")
+        return day if kind == pl.Date else found
+    return values.cast(pl.String)
+
+
+def written_nested(values: pa.Array) -> pl.Series:
+    """Lists and objects as JSON; what JSON does not have is written as a text."""
+    return pl.Series([None if value is None else json.dumps(value, ensure_ascii=False, default=str)
+                      for value in entries(values).to_pylist()], dtype=pl.String)
 
 
 # ---------------------------------------------------------------------------
