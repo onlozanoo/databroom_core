@@ -11,9 +11,13 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from databroom.core import custom, guides, macros, pipeline_io, registry
 from databroom.core.ops.aggregation import NUMERIC_AGGS
-from databroom.workflow.bindings import accepted_types, names_in, takes
+from databroom.workflow import checks, decisions
+from databroom.workflow.bindings import ASSERT, MEASURING_KINDS, accepted_types, names_in, takes
+from databroom.workflow.branches import ALLOW_SKIPPED, EXPECTED, SELECT, expected_problem
+from databroom.workflow.decisions import DECISION_KINDS, IF, SWITCH
 from databroom.workflow.model import ENGINES as ENGINE_CHOICES
 from databroom.workflow.model import PARAMETER_TYPES, WorkflowError
+from databroom.workflow.parameters import target_types
 
 ENGINES = ("pandas", "polars")
 # The operation registry's kind of each node kind that runs one operation
@@ -27,7 +31,9 @@ SOURCE_STATES = (CURRENT, ORIGINAL)
 # The kinds that can be made from a component: a pipeline, or a function or a macro of the user
 COMPONENT_KINDS = ("subpipeline", "custom")
 # The kinds that can take values from somewhere else ("bindings")
-BOUND_KINDS = (*OPERATION_KINDS, *COMPONENT_KINDS)
+BOUND_KINDS = (*OPERATION_KINDS, *COMPONENT_KINDS, *MEASURING_KINDS)
+# The kinds that give the table they get, in the engine it is in
+PASSING_KINDS = (*DECISION_KINDS, SELECT, ASSERT, "output")
 # The node that takes one value out of a table: how, besides taking the only one there is
 VALUE = "value"
 ONLY = "only"
@@ -84,6 +90,7 @@ def ports_of(node: Dict[str, Any]) -> Tuple[List[Port], List[Port]]:
                             node["id"])
     if node.get("bindings") and node["kind"] not in BOUND_KINDS:
         raise _wrong(node, f"a '{node['kind']}' node takes no values from other places ('bindings')")
+    check_measures(node)
     _check_rule(node)
     if node["kind"] == "output":
         if node["config"].get("engine") not in (None, "inherit"):
@@ -91,6 +98,12 @@ def ports_of(node: Dict[str, Any]) -> Tuple[List[Port], List[Port]]:
                                                   "no 'engine'", node["id"])
         if "snapshot" in node:
             raise _wrong(node, "an output gives the table it gets, so it has no 'snapshot'; freeze the node before it")
+    elif node["kind"] in PASSING_KINDS:
+        if node["config"].get("engine") not in (None, "inherit"):
+            raise _wrong(node, "it gives the table it gets, in the engine it is in, so it has no 'engine'")
+        if "snapshot" in node and node["kind"] != SELECT:
+            raise _wrong(node, "it has to look at the table each time, so it has no 'snapshot'; freeze the node before "
+                               "it")
     elif node["config"].get("engine") not in (None, *ENGINE_CHOICES):
         raise WorkflowError("invalid_config", f"Node '{node['id']}': 'engine' is one of {', '.join(ENGINE_CHOICES)}",
                             node["id"])
@@ -135,7 +148,42 @@ def unsafe_retry(node: Dict[str, Any], own_code: bool) -> Optional[WorkflowError
                         "repeated ('on_error.safe_to_repeat': true)")
 
 
+def measure_problem(measure: Any, column: Any, kind: Any) -> Optional[str]:
+    """What is wrong with a measure of a table, if anything is."""
+    if measure not in MEASURES:
+        return f"'measure' is one of {', '.join(MEASURES)}"
+    if measure != "size" and not (isinstance(column, str) and column.strip()):  # that is how many rows there are
+        return "'column' must be a non-empty string"
+    if kind not in measure_types(measure):
+        return f"'type' is one of {', '.join(measure_types(measure))} with the measure '{measure}'"
+    return None
+
+
+def check_measures(node: Dict[str, Any]) -> None:
+    """Raise what is wrong with the values that a node takes from measures of its table."""
+    for target, source in (node.get("bindings") or {}).items():
+        if "measure" not in source:
+            continue
+        if node["kind"] not in MEASURING_KINDS:
+            raise _wrong(node, f"the value of '{target}' is a measure of its table, which only "
+                               f"{', '.join(MEASURING_KINDS)} nodes take; for others, take it with a 'value' node")
+        problem = measure_problem(source["measure"], source.get("column"), source["type"])
+        if problem is not None:
+            raise _wrong(node, f"the value of '{target}': {problem}")
+        types = target_types(node, target) or ()
+        if source["type"] not in types:
+            raise _wrong(node, f"the value of '{target}' is a {source['type']}, and it takes a {' or a '.join(types)}",
+                         "incompatible_type")
+
+
 def _check_rule(node: Dict[str, Any]) -> None:
+    if node["kind"] in (*DECISION_KINDS, SELECT) and own_rule(node):
+        raise _wrong(node, "no table can take the place of what it chooses, and trying again would choose the same: it "
+                           "has no 'on_error'")
+    if node["kind"] == ASSERT and own_rule(node) and (node["on_error"].get("retries")
+                                                      or node["on_error"].get("fallback") == "input"):
+        raise _wrong(node, "its rules would say the same again, and what it gets is what they refuse: it has no "
+                           "'retries', and its 'fallback' can only be another table ('connection')")
     if node["kind"] == "output" and own_rule(node):
         raise _wrong(node, "an output gives the table it gets, so it has no 'on_error'")
     if node["kind"] == VALUE and (node.get("on_error") or {}).get("fallback"):
@@ -172,6 +220,12 @@ def fixed_ports(node: Dict[str, Any]) -> Optional[Tuple[List[Port], List[Port]]]
         return [Port("input")] + other, [RESULT]
     if kind == VALUE and config.get("type") in PARAMETER_TYPES:
         return [Port("input")], [Port(VALUE, config["type"])]
+    if kind in DECISION_KINDS:
+        return [Port("input")], [Port(name) for name in decisions.outputs_of(node)]
+    if kind == SELECT:
+        return [BRANCHES], [RESULT]
+    if kind == ASSERT:
+        return [Port("input")] + other, ASSERT_OUTPUTS
     name = config.get("operation")
     if kind in OPERATION_KINDS and isinstance(name, str) and registry.exists(name):
         spec = registry.get(name)
@@ -185,6 +239,8 @@ def fixed_ports(node: Dict[str, Any]) -> Optional[Tuple[List[Port], List[Port]]]
 # ---------------------------------------------------------------------------
 
 RESULT = Port("result")
+BRANCHES = Port("inputs", variadic=True, min=2)
+ASSERT_OUTPUTS = [Port(checks.DATA), Port(checks.REPORT)]
 
 
 def _wrong(node: Dict[str, Any], message: str, code: str = "invalid_config") -> WorkflowError:
@@ -225,7 +281,7 @@ def operation_inputs(spec: registry.OperationSpec) -> List[Port]:
     if not datasets:
         return [Port("input")]
     if any(param.kind == "datasets" for param in datasets):  # the current table and the others, in order
-        return [Port("inputs", variadic=True, min=2)]
+        return [BRANCHES]
     return [Port("left"), Port("right", required=datasets[0].required)]
 
 
@@ -285,6 +341,7 @@ def _operation_ports(kind: str):
         args, kwargs = config.get("args", []), config.get("kwargs", {})
         if not isinstance(args, list) or not isinstance(kwargs, dict):
             raise _wrong(node, "'args' must be a list and 'kwargs' an object")
+        _check_omissions(node)
         try:
             references = _references(node, spec, _check_values(node, spec, args, kwargs))
         except registry.OperationError as exc:
@@ -292,6 +349,23 @@ def _operation_ports(kind: str):
         return operation_inputs(spec) + [Port(f"ref:{alias}") for alias in references], [RESULT]
 
     return ports
+
+
+def _check_omissions(node: Dict[str, Any]) -> None:
+    """What a node that joins several tables says of the branches that may not run."""
+    config = node["config"]
+    allowed, expected = config.get(ALLOW_SKIPPED), config.get(EXPECTED)
+    if allowed is None and expected is None:
+        return
+    if config["operation"] != "concat":
+        raise _wrong(node, f"only 'concat' has '{ALLOW_SKIPPED}' and '{EXPECTED}'")
+    if not isinstance(allowed, (bool, type(None))):
+        raise _wrong(node, f"'{ALLOW_SKIPPED}' must be true or false")
+    if expected is not None:
+        problem = expected_problem(expected) if allowed else (
+            f"'{EXPECTED}' is for a concat that goes on without the branches left out ('{ALLOW_SKIPPED}': true)")
+        if problem is not None:
+            raise _wrong(node, problem)
 
 
 def _custom_ports(node):
@@ -365,14 +439,39 @@ def measure_types(measure: str) -> Tuple[str, ...]:
 
 def _value_ports(node):
     config = node["config"]
-    measure, kind = config.get("measure"), config.get("type")
-    if measure not in MEASURES:
-        raise _wrong(node, f"'measure' is one of {', '.join(MEASURES)}")
-    if measure != "size":  # how many rows there are
-        _named(node, "column")
-    if kind not in measure_types(measure):
-        raise _wrong(node, f"'type' is one of {', '.join(measure_types(measure))} with the measure '{measure}'")
-    return [Port("input")], [Port(VALUE, kind)]
+    problem = measure_problem(config.get("measure"), config.get("column"), config.get("type"))
+    if problem is not None:
+        raise _wrong(node, problem)
+    return [Port("input")], [Port(VALUE, config["type"])]
+
+
+def _decision_ports(node):
+    try:
+        decisions.check_decision(node)
+    except ValueError as exc:
+        raise _wrong(node, str(exc)) from exc
+    return [Port("input")], [Port(name) for name in decisions.outputs_of(node)]
+
+
+def _select_ports(node):
+    config = node["config"]
+    if not isinstance(config.get("optional", False), bool):
+        raise _wrong(node, "'optional' must be true or false")
+    problem = expected_problem(config[EXPECTED]) if config.get(EXPECTED) is not None else None
+    if problem is not None:
+        raise _wrong(node, problem)
+    return [BRANCHES], [RESULT]
+
+
+def _assert_ports(node):
+    try:
+        checks.check_checks(node)
+    except ValueError as exc:
+        raise _wrong(node, str(exc)) from exc
+    others = checks.references(node)
+    if not all(registry.valid_alias(alias) for alias in others):
+        raise _wrong(node, "a referential check needs the name of a dataset in 'other' (letters, digits and '_')")
+    return [Port("input")] + [Port(f"ref:{alias}") for alias in others], ASSERT_OUTPUTS
 
 
 for _name in ("dataset", *PARAMETER_TYPES):
@@ -385,6 +484,10 @@ for _kind in OPERATION_KINDS:
 register_node_type(NodeType("custom", _custom_ports, ("runs_code",)))
 register_node_type(NodeType("subpipeline", _subpipeline_ports))
 register_node_type(NodeType(VALUE, _value_ports))
+for _kind in DECISION_KINDS:
+    register_node_type(NodeType(_kind, _decision_ports))
+register_node_type(NodeType(SELECT, _select_ports))
+register_node_type(NodeType(ASSERT, _assert_ports))
 register_node_type(NodeType("output", _output_ports, ("writes_file",)))
 
 
@@ -400,11 +503,14 @@ def node_ports(node: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
 
 def node_bindings(node: Dict[str, Any]) -> Dict[str, List[Any]]:
     """What a node can take from somewhere else with ``bindings``: ``params`` (``{"name", "types"}``), of its operation,
-    function or macro, and ``names``: those its expressions use, which are columns unless they are bound. Nothing when
-    the node takes no values or what it does cannot be read."""
+    function or macro, and ``names``: those its expressions use, which are columns unless they are bound. In a node
+    that decides, and in the rules of an ``assert`` about the whole table, every name has to be bound. Nothing when the
+    node takes no values or what it does cannot be read."""
     found = takes(node) if node["kind"] in BOUND_KINDS else None
     if found is None:
         return {"params": [], "names": []}
+    if node["kind"] == SWITCH and node["config"].get("mode") == decisions.BY_VALUE:
+        return {"params": [{"name": decisions.DATUM, "types": list(found.types)}], "names": []}
     params = [] if found.spec is None else [{"name": name, "types": list(accepted_types(found.spec, param))}
                                             for name, param in found.params.items()
                                             if _left_out(found.spec, param) is None]
@@ -439,6 +545,11 @@ def _operation_entry(spec: registry.OperationSpec) -> Dict[str, Any]:
             "translations": _translations(spec)}
 
 
+def _measures() -> List[Dict[str, Any]]:
+    return [{"name": measure, "types": list(measure_types(measure)), "column": measure != "size"}
+            for measure in MEASURES]
+
+
 def describe_nodes() -> List[Dict[str, Any]]:
     """The node kinds. Those that run an operation list their ``operations`` (parameters and texts are in the
     operation registry); the others give their ports."""
@@ -455,8 +566,18 @@ def describe_nodes() -> List[Dict[str, Any]]:
         elif node_type.kind in ("custom", "subpipeline"):
             item.update(inputs=[asdict(Port("input"))], outputs=[asdict(RESULT)])
         elif node_type.kind == VALUE:  # the type of its output is the one it is configured with
-            item.update(inputs=[asdict(Port("input"))], outputs=[asdict(Port(VALUE, PARAMETER_TYPES[0]))], measures=[
-                {"name": measure, "types": list(measure_types(measure)), "column": measure != "size"}
-                for measure in MEASURES])
+            item.update(inputs=[asdict(Port("input"))], outputs=[asdict(Port(VALUE, PARAMETER_TYPES[0]))],
+                        measures=_measures())
+        elif node_type.kind == SELECT:
+            item.update(inputs=[asdict(BRANCHES)], outputs=[asdict(RESULT)])
+        elif node_type.kind == ASSERT:
+            item.update(inputs=[asdict(Port("input"))], outputs=[asdict(port) for port in ASSERT_OUTPUTS],
+                        measures=_measures(), severities=list(checks.SEVERITIES),
+                        checks=[{"type": name, "keys": checks.check_keys(name)} for name in checks.CHECK_TYPES])
+        elif node_type.kind in DECISION_KINDS:  # a switch has one more output for each of its cases
+            names = decisions.outputs_of({"kind": node_type.kind, "config": {}})
+            item.update(inputs=[asdict(Port("input"))], outputs=[asdict(Port(name)) for name in names],
+                        measures=_measures(), **({"modes": list(decisions.SWITCH_MODES)} if node_type.kind != IF
+                                                 else {}))
         found.append(item)
     return found

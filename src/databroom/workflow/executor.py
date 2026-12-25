@@ -20,35 +20,43 @@ from databroom.core import memory, registry
 from databroom.core.broom import Broom
 from databroom.core.execution import DEFAULT_SAMPLE_ROWS, StepExecutionError, _apply_at, register_datasets
 from databroom.core.snapshots import file_sha256
+from databroom.workflow import checks
 from databroom.workflow.bindings import with_values
+from databroom.workflow.branches import EXPECTED, SELECT, Branches, joins_branches, with_expected, with_places
 from databroom.workflow.cache import RESERVE_BYTES, Known, MemoryCache, digest, semantic_digest
 from databroom.workflow.components import changed_components, given_components
+from databroom.workflow.decisions import CASE, DATUM, DECISION_KINDS, IF, OTHER, constants, decide
 from databroom.workflow.engines import EngineChoice, resolve_engines, working_engine
-from databroom.workflow.graph import dependencies, incoming, plan_nodes, validate_graph
+from databroom.workflow.graph import (decisions_before, dependencies, edges_into, incoming, plan_nodes, validate_graph,
+                                      whole_order)
 from databroom.workflow.limits import MEMORY, OFF, resolve_cache_policies, resolve_limits
 from databroom.workflow.model import ERROR_POLICIES, WorkflowDefinition, WorkflowError
 from databroom.workflow.parameters import parameter_values, put_values
-from databroom.workflow.registry import FALLBACK, ONLY, VALUE, ports_of, runs_own_code, unsafe_retry
+from databroom.workflow.registry import (ASSERT, FALLBACK, ONLY, PASSING_KINDS, VALUE, ports_of, runs_own_code,
+                                         unsafe_retry)
 from databroom.workflow.scheduler import run_plan
 from databroom.workflow.snapshots import as_it_runs, given_in
 from databroom.workflow.sources import (RunCancelled, Source, load_source, pinned_datasets, resolve_sources,
                                        source_key, utc)
-from databroom.workflow.values import take_value, value_table
+from databroom.workflow.values import measure, take_value, value_table
 
 RUN_MODES = ("full", "preview")
 KEEP_ALL, KEEP_RESULTS = "all", "results"
 KEEP = (KEEP_ALL, KEEP_RESULTS)
-RUNNABLE_KINDS = ("source", "operation", "combine", "validation", "custom", "subpipeline", VALUE, "output")
+RUNNABLE_KINDS = ("source", "operation", "combine", "validation", "custom", "subpipeline", VALUE, *DECISION_KINDS,
+                  SELECT, ASSERT, "output")
 
 SUCCESS = "success"
 PARTIAL = "partial"      # of a run: something failed, and what did not depend on it got to its end
 FAILED = "failed"
 BLOCKED = "blocked"      # it depends on a node that failed
+SKIPPED = "skipped"      # a decision chose another branch
 NOT_RUN = "not_run"      # left out because the run stopped at another node's failure
 CANCELLED = "cancelled"
 RUNNING = "running"        # only said to ``progress``, while a node runs
 RETRYING = "retrying"      # only said to ``progress``, while it waits to try again
 DEFAULT_WAIT_SECONDS = 1.0
+CHECKS_FAILED = "checks_failed"  # the code of an "assert" whose table does not meet its rules
 
 
 @dataclass
@@ -67,7 +75,15 @@ class NodeRun:
     ``snapshot``: the one it gave instead of computing anything (``{"path", "sha256", "taken_at"}``).
     ``component``: what it was made from and the version it used (``{"id", "name", "mode", "digest"}``).
     ``values``: the ones that its bindings put in it, by where they go. ``value``: the one that a ``value`` node gave.
-    A date is a text (``YYYY-MM-DD``) in both."""
+    A date is a text (``YYYY-MM-DD``) in both.
+
+    ``decision``: the output that an ``if`` or a ``switch`` chose, and those of the cases that were met too
+    (``{"port", "also"}``). ``omitted_by``: the decision that leaves the node out, and what it chose (``{"node",
+    "port"}``): with the status ``skipped`` it did not run, and in a preview that was asked for that node it ran as if
+    its branch had been chosen. ``branches``: for a node that goes on without the branches left out, the nodes it took
+    its tables from and those that gave none (``{"used", "missing"}``). ``checks``: what each rule of an ``assert``
+    gave (see :func:`databroom.workflow.checks.run_checks`). ``warnings``: what to look at although the node did what
+    it had to (``{"code", "message"}``)."""
 
     node_id: str
     status: str
@@ -88,6 +104,11 @@ class NodeRun:
     component: Optional[Dict[str, Any]] = None
     values: Dict[str, Any] = field(default_factory=dict)
     value: Any = None
+    decision: Optional[Dict[str, Any]] = None
+    omitted_by: Optional[Dict[str, str]] = None
+    branches: Optional[Dict[str, List[str]]] = None
+    checks: Optional[List[Dict[str, Any]]] = None
+    warnings: List[Dict[str, str]] = field(default_factory=list)
     error: Optional[BaseException] = field(default=None, repr=False)  # the last thing raised (not in to_dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -99,7 +120,10 @@ class NodeRun:
                 "fallback": None if self.fallback is None else dict(self.fallback),
                 "snapshot": None if self.snapshot is None else dict(self.snapshot),
                 "component": None if self.component is None else dict(self.component),
-                "values": dict(self.values), "value": self.value}
+                "values": dict(self.values), "value": self.value, "decision": copy.deepcopy(self.decision),
+                "omitted_by": None if self.omitted_by is None else dict(self.omitted_by),
+                "branches": copy.deepcopy(self.branches), "checks": copy.deepcopy(self.checks),
+                "warnings": [dict(item) for item in self.warnings]}
 
 
 @dataclass
@@ -111,7 +135,9 @@ class RunResult:
     its ``files`` (path, bytes, when they were modified), how many ``steps`` they went through and the ``digest`` of all
     that, when it is known (a run with a cache). ``artifacts``: the files :func:`publish_outputs` wrote. ``parameters``:
     what each parameter of the workflow was worth, ``{"id", "type", "value", "level"}``, and where it came from: the
-    ``"run"``, the ``"workflow"``, the ``"project"``, ``"global"`` (the computer) or nowhere (``None``)."""
+    ``"run"``, the ``"workflow"``, the ``"project"``, ``"global"`` (the computer) or nowhere (``None``).
+    ``skipped_outputs`` (node id -> name): those in a branch that was not chosen, which have no result and are not
+    published."""
 
     run_id: str
     workflow_id: str
@@ -130,6 +156,7 @@ class RunResult:
     sources: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     artifacts: List[Dict[str, str]] = field(default_factory=list)
     parameters: List[Dict[str, Any]] = field(default_factory=list)
+    skipped_outputs: Dict[str, str] = field(default_factory=dict)
     _tables: Dict[str, Any] = field(default_factory=dict, init=False, repr=False)
     _keys: Dict[str, str] = field(default_factory=dict, init=False, repr=False)
     _cache: Optional[MemoryCache] = field(default=None, init=False, repr=False)
@@ -142,11 +169,21 @@ class RunResult:
             return "result"
         return self._cache._where(self._keys[node_id]) if self._cache is not None and node_id in self._keys else None
 
-    def data(self, node_id: str, offset: int = 0, limit: Optional[int] = None):
-        """A copy of the rows a node gave, or of ``limit`` of them from ``offset``. ``WorkflowError``: ``no_data``
+    @property
+    def warnings(self) -> List[Dict[str, str]]:
+        """What the nodes say that has to be looked at although they did what they had to: ``{"node_id", "code",
+        "message"}``."""
+        return [{"node_id": node.node_id, **item} for node in self.nodes.values() for item in node.warnings]
+
+    def data(self, node_id: str, offset: int = 0, limit: Optional[int] = None, port: Optional[str] = None):
+        """A copy of the rows a node gave, or of ``limit`` of them from ``offset``. ``port``: by which of its outputs,
+        for an ``assert``, whose ``"report"`` is there also when it failed. ``WorkflowError``: ``no_data``
         (it gave none) or ``not_kept`` (they are nowhere now; run up to that node to have them)."""
         if offset < 0 or (limit is not None and limit < 0):
             raise _request_error("'offset' and 'limit' are 0 or more")
+        if port == checks.REPORT and node_id in self.nodes and self.nodes[node_id].checks is not None:
+            engine = self.nodes[node_id].engine or eng.PANDAS
+            return _part(checks.report_table(self.nodes[node_id].checks or [], engine), offset, limit)
         table = self._tables.get(node_id)
         if table is None and self._cache is not None and node_id in self._keys:
             found = self._cache._get(self._keys[node_id])
@@ -155,12 +192,35 @@ class RunResult:
             if node_id in self.nodes and self.nodes[node_id].status == SUCCESS:
                 raise WorkflowError("not_kept", f"The rows of node '{node_id}' are not kept any more; run up to it to "
                                                 "have them again", node_id)
-            raise WorkflowError("no_data", f"Node '{node_id}' has no data in this run", node_id)
-        table = eng.separate_view(table)
-        if offset or limit is not None:
-            table = (table.slice(offset, limit) if eng.is_polars(table)
-                     else table.iloc[offset:None if limit is None else offset + limit])
-        return eng.copy_df(table)
+            left_out = self.nodes[node_id].omitted_by if node_id in self.nodes else None
+            raise WorkflowError("no_data", f"Node '{node_id}' has no data in this run" + (
+                "" if left_out is None else f": '{left_out['node']}' chose another branch"), node_id)
+        return eng.copy_df(_part(eng.separate_view(table), offset, limit))
+
+    def failing_rows(self, node_id: str, check: int, columns: Optional[str] = None, offset: int = 0,
+                     limit: Optional[int] = None):
+        """The rows that do not meet a rule of an ``assert``: the one at the position ``check``, for one of its
+        ``columns`` when it looks at several. ``WorkflowError``: ``invalid_request`` (it is not a rule about rows, or it
+        could not be checked), ``no_data`` or ``not_kept`` (the table is nowhere now)."""
+        nodes = {node["id"]: node for node in self._ran[0].nodes}
+        node, run = nodes.get(node_id), self.nodes.get(node_id)
+        if node is None or node["kind"] != ASSERT or run is None or run.checks is None:
+            raise _request_error(f"Node '{node_id}' checked no rules in this run")
+        if not 0 <= check < len(node["config"]["checks"]):
+            raise _request_error(f"Node '{node_id}' has no rule {check}")
+        tables = {port: self.data(edges[0]["from"]["node"], port=edges[0]["from"]["port"])
+                  for port, edges in incoming(self._ran[0])[node_id].items() if port != FALLBACK
+                  and not port.startswith("binding:")}
+        engine = eng.detect_backend(tables["input"])
+        types = {target: source.get("type") for target, source in (node.get("bindings") or {}).items()}
+        values = {target: (types.get(target), value) for target, value in run.values.items()}
+        try:
+            found = checks.failing_rows(tables.pop("input"), node, check, values,
+                                        {port[len("ref:"):]: eng.convert(table, engine)
+                                         for port, table in tables.items()}, columns)
+        except Exception as exc:  # engines and operations raise many types
+            raise WorkflowError("invalid_request", f"Node '{node_id}': {exc}", node_id) from exc
+        return _part(found, offset, limit)
 
     def to_dict(self) -> Dict[str, Any]:
         """The run as JSON data, without the tables: the record of what was done, with what and how it went."""
@@ -170,11 +230,33 @@ class RunResult:
                 "error_policy": self.error_policy, "engine": self.engine,
                 "sources": copy.deepcopy(self.sources), "artifacts": [dict(item) for item in self.artifacts],
                 "parameters": [dict(item) for item in self.parameters],
+                "skipped_outputs": dict(self.skipped_outputs),
                 "nodes": [node.to_dict() for node in self.nodes.values()]}
 
 
 def _request_error(message: str) -> WorkflowError:
     return WorkflowError("invalid_request", message)
+
+
+def _part(table: Any, offset: int, limit: Optional[int]) -> Any:
+    if not offset and limit is None:
+        return table
+    if eng.is_polars(table):
+        return table.slice(offset, limit)
+    return table.iloc[offset:None if limit is None else offset + limit]
+
+
+# A result is named by its node; what an "assert" says of its table, which is another one, by the node and this
+_REPORT = "\0report"
+
+
+def _result_of(end: Mapping[str, str], node: Mapping[str, Any]) -> str:
+    """The name of what comes out of a connection."""
+    return end["node"] + _REPORT if node["kind"] == ASSERT and end["port"] == checks.REPORT else end["node"]
+
+
+def _node_of(name: str) -> str:
+    return name[:-len(_REPORT)] if name.endswith(_REPORT) else name
 
 
 Inputs = List[Tuple[str, Any, bool]]  # (port, table, is a sample) of each connection, in the order of the ports
@@ -193,6 +275,24 @@ def _started(inputs: Inputs) -> Tuple[Broom, List[str], bool]:
         if not named:
             aliases.append(alias)
     return broom, aliases, any(sampled for _, _, sampled in inputs)
+
+
+def _join_present(node: Dict[str, Any], inputs: Inputs, places: Sequence[int]) -> Tuple[Any, bool]:
+    """What a ``concat`` gives of the branches that ran. ``places``: the one of each table among all its connections,
+    since the names that ``source_column`` writes are those they have when none is missing."""
+    config = node["config"]
+    params = dict(registry.get("concat").bind(config.get("args", []), config.get("kwargs", {})))
+    column = params.pop("source_column", None)
+    if column and params.get("how") == "horizontal":
+        raise registry.OperationError("source_column only applies to vertical concatenation")
+    if len(inputs) > 1:
+        table, sample = _run_operation({**node, "config": {**config, "args": [], "kwargs": params}}, inputs)
+    else:
+        table, sample = eng.copy_df(inputs[0][1]), inputs[0][2]
+    if column:
+        table = with_places(table, column, [(f"_input{place}" if place else "main", eng.shape(part)[0])
+                                            for place, (_, part, _) in zip(places, inputs)])
+    return table, sample
 
 
 def _run_operation(node: Dict[str, Any], inputs: Inputs) -> Tuple[Any, bool]:
@@ -236,6 +336,14 @@ def _identity(node: Dict[str, Any], pinned: Dict[str, Dict[str, Any]]) -> Option
     config = node["config"]
     if node["kind"] == VALUE:
         return {"value": [config["measure"], config.get("column"), config["type"]]}
+    if node["kind"] in DECISION_KINDS:
+        cases = [[case["id"], case.get("values"), case.get("condition")] for case in config.get("cases") or []]
+        return {"decides": [node["kind"], config.get("condition"), config.get("mode"), cases],
+                "bindings": node.get("bindings") or {}}
+    if node["kind"] == ASSERT:
+        return {"checks": config["checks"], "bindings": node.get("bindings") or {}}
+    if node["kind"] == SELECT:
+        return {"expected": config[EXPECTED]}
     if node["kind"] == "subpipeline":
         document = pipeline_io.migrate(config["pipeline"])
         if any(step["function"] == custom.OPERATION for step in document["steps"]):
@@ -244,12 +352,15 @@ def _identity(node: Dict[str, Any], pinned: Dict[str, Dict[str, Any]]) -> Option
                 "files": {alias: file_sha256(source["path"]) for alias, source in pinned.items()}}
     if config["operation"] == custom.OPERATION:
         return None
-    return {"operation": config["operation"], "args": config.get("args", []), "kwargs": config.get("kwargs", {})}
+    return {"operation": config["operation"], "args": config.get("args", []), "kwargs": config.get("kwargs", {}),
+            **({"expected": config[EXPECTED]} if config.get(EXPECTED) else {})}
 
 
 def _looks_at_other_rows(node: Dict[str, Any], source: Optional[Source]) -> bool:
     """Whether what a node gives for the first rows may not be what it gives for them within all the rows."""
     config = node["config"]
+    if node["kind"] in PASSING_KINDS:
+        return False
     if node["kind"] == "source":
         steps = source.steps if source is not None else []
     elif node["kind"] == "subpipeline":
@@ -309,7 +420,9 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         inputs: the data of the source nodes, by node id or by their ``config.source``: a table, a file path, a
             snapshot or a source definition (``{"path", "file_type"?, "read_options"?, "sha256"?, "steps"?,
             "datasets"?, "engine"?}``). Without one, a source uses its ``config.definition``.
-        mode: ``"full"`` reads every row; ``"preview"`` only the first ``sample_rows`` of each source.
+        mode: ``"full"`` reads every row; ``"preview"`` only the first ``sample_rows`` of each source. A preview of one
+            target shows it also when a decision leaves it out, as if its branch had been chosen
+            (``NodeRun.omitted_by``), and an ``assert`` marks what its rules refuse and lets it go on.
         engine: ``"pandas"``, ``"polars"`` or ``"auto"``, in place of the workflow's; ``None``: the workflow's. The
             nodes and the source definitions that set their own keep it (see :func:`resolve_engines`).
         default_engine: the one used when the workflow sets none (``"inherit"``).
@@ -371,7 +484,10 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         if nodes[node_id]["kind"] not in RUNNABLE_KINDS:
             raise WorkflowError("unsupported_capability",
                                 f"Node '{node_id}': '{nodes[node_id]['kind']}' nodes cannot run yet", node_id)
-    sources = resolve_sources(workflow, plan, inputs, base_dir, policy == "fail_branch")
+    controls, waits = decisions_before(workflow, plan, targets)
+    # what a decision may leave out is not asked for before it is known
+    sources = resolve_sources(workflow, plan, inputs, base_dir,
+                              plan if policy == "fail_branch" else {*controls, *waits})
     for node_id, source in sources.items():
         unsafe = unsafe_retry(nodes[node_id], source.runs_functions())
         if unsafe is not None:
@@ -388,7 +504,9 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
         cache._work_within(allowed)
     run = _Run(workflow, plan, sources, pinned, engines, None if mode == "full" else sample_rows, cache, cancel,
                progress, {node["id"]: node["config"]["type"] for node in asked.nodes
-                          if node["kind"] == VALUE and node["id"] in plan})
+                          if node["kind"] == VALUE and node["id"] in plan},
+               Branches({node["id"]: node for node in asked.nodes}, whole_order(asked), edges_into(asked), plan,
+                        targets, targets[0] if mode == "preview" and len(targets) == 1 else None))
     started_at = utc(time.time())
     run.survey(targets, keep)
 
@@ -398,8 +516,11 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
     def settle(node_id: str) -> bool:
         """What becomes of a node without running it, if that is so."""
         # its alternative is not something it depends on until it fails
-        needs = [done[origin].status for _, origin in run.origins(nodes[node_id])]
-        if status != CANCELLED and (FAILED in needs or BLOCKED in needs):
+        needs = [done[origin].status for origin in [_node_of(name) for _, name in run.origins(nodes[node_id])]
+                 + sorted(controls.get(node_id, ()))]
+        if status != CANCELLED and run.branches.left_out(node_id) is not None:
+            became = SKIPPED
+        elif status != CANCELLED and (FAILED in needs or BLOCKED in needs):
             became = BLOCKED
         elif status == FAILED and policy == "fail_fast":
             became = NOT_RUN
@@ -417,18 +538,24 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
     def finish(node_id: str, result: NodeRun) -> None:
         nonlocal status
         done[node_id] = result
+        if result.status == SUCCESS and result.decision is not None:
+            run.branches.decided(node_id, result.decision["port"])
+        omission = (run.branches.left_out if result.status == SKIPPED else run.branches.not_chosen)(node_id)
+        if omission is not None and result.status != CANCELLED:
+            result.omitted_by = {"node": omission.decision, "port": run.branches.chosen[omission.decision]}
         if result.status == FAILED:
             status = FAILED if status == SUCCESS else status
         elif result.status == CANCELLED:
             status = CANCELLED
-        run.let_go(node_id, result.status)
+        run.let_go(node_id, result.status == FAILED or any(not item["passed"] for item in result.checks or []))
         run.say(node_id, result.status)
         if result.status == FAILED and policy == "fail_fast" and not run.halted.is_set():
             run.halted.set()
             if interrupt is not None and run.working:
                 interrupt()
 
-    run_plan(plan, {node_id: set(run.reads[node_id]) for node_id in plan}, parallel=allowed.parallel, settle=settle,
+    run_plan(plan, {node_id: {*run.reads[node_id], *controls.get(node_id, ()), *waits.get(node_id, ())}
+                    for node_id in plan}, parallel=allowed.parallel, settle=settle,
              work=work, done=finish, room=run.fits, halt=run.halted.set,
              alone={node_id for node_id in plan if runs_own_code(nodes[node_id])
                     or node_id in sources and sources[node_id].runs_functions()})
@@ -457,11 +584,14 @@ def run_workflow(workflow: WorkflowDefinition, *, inputs: Optional[Mapping[str, 
                        next((name for name in (engine, execution.get("engine"), default_engine)
                              if name not in (None, "inherit")), eng.AUTO),
                        {node_id: {**item, "digest": run.read_digest(results[node_id])}
-                        for node_id, item in run.described.items()}, parameters=[item.to_dict() for item in known])
-    result._tables = {node_id: table for node_id, table in run.tables.items() if results[node_id].status == SUCCESS}
+                        for node_id, item in run.described.items()}, parameters=[item.to_dict() for item in known],
+                       skipped_outputs={node_id: nodes[node_id]["config"]["name"] for node_id, item in results.items()
+                                        if nodes[node_id]["kind"] == "output" and item.status == SKIPPED})
+    result._tables = {node_id: table for node_id, table in run.tables.items()
+                      if node_id in results and results[node_id].status == SUCCESS}
     result._cache = cache
     result._ran = asked, {node_id: replace(source, data=None) for node_id, source in sources.items()}
-    result._keys = {node_id: key for node_id, (key, _) in run.made.items() if key is not None}
+    result._keys = {name: key for name, (key, _) in run.made.items() if key is not None and name in results}
     return result
 
 
@@ -476,6 +606,14 @@ class _Made:
     cached_in: Optional[str] = None
 
 
+def _output_name(node: Mapping[str, Any], port: str) -> str:
+    """How to call an output of a node that decides."""
+    case = next((case for case in node["config"].get("cases") or [] if f"{CASE}{case['id']}" == port), None)
+    if node["kind"] == IF or case is None:
+        return f"'{port}'"
+    return f"the case '{case.get('label') or case['id']}'"
+
+
 class _Run:
     """The tables and identities of one run, node by node. The nodes may be in several threads: what they share is
     only added to, and only the thread that asked for the run takes tables away."""
@@ -484,8 +622,10 @@ class _Run:
                  pinned: Dict[str, Dict[str, Dict[str, Any]]], engines: Dict[str, EngineChoice],
                  sample_rows: Optional[int], cache: Optional[MemoryCache], cancel: Optional[Callable[[], bool]],
                  progress: Optional[Callable[[str, str], None]] = None,
-                 value_types: Optional[Mapping[str, str]] = None):
+                 value_types: Optional[Mapping[str, str]] = None, branches: Optional[Branches] = None):
         self.plan = plan
+        self.branches = branches or Branches({}, (), {}, ())
+        self.notes: Dict[str, Dict[str, Any]] = {}  # what the record of a node says besides its table
         self.value_types = value_types or {}  # of the nodes that give a value, also from a snapshot
         self.values: Dict[str, Dict[str, Any]] = {}  # those that each node was given by others
         self.nodes = {node["id"]: node for node in workflow.nodes}
@@ -499,6 +639,7 @@ class _Run:
         self.policies = resolve_cache_policies(workflow)
         into = incoming(workflow)
         self.edges = {node_id: into[node_id] for node_id in plan}
+        self.connected = {(edge["from"]["node"], edge["from"]["port"]) for edge in workflow.edges}
         self.reads: Dict[str, List[str]] = {  # every node it takes a table from, its alternative too
             node_id: list(dict.fromkeys(edge["from"]["node"] for edges in self.edges[node_id].values()
                                         for edge in edges)) for node_id in plan}
@@ -545,12 +686,26 @@ class _Run:
             for node_id in list(self.retained):  # an output is the table it gets
                 if self.nodes[node_id]["kind"] == "output":
                     self.retained.update(self.reads[node_id])
+        expected, self.branches = self.branches, self.branches.undecided()
+        self._look_up()
+        self.needed = set(self.retained)
+        self._look_for_tables()
+        self.branches = expected
+
+    def _look_up(self) -> None:
+        """What is known of the nodes from other runs, and what their decisions will choose, as far as it goes."""
         for node_id in self.plan if self.cache is not None else ():
             node = self.nodes[node_id]
-            if node["kind"] == "output" or any(origin not in self.before for _, origin in self.origins(node)):
+            if (node["kind"] == "output" or self.branches.left_out(node_id) is not None
+                    or any(origin not in self.before for _, origin in self.origins(node))):
                 continue
             if self.given_up():
                 return
+            if node["kind"] in PASSING_KINDS and not node["config"].get(EXPECTED):
+                self._foresee(node)
+                continue
+            if node["kind"] == SELECT and len(self.tables_into(node)) != 1:
+                continue
             try:
                 if self.policies[node_id] in (MEMORY, OFF):  # it may have been written before that was said
                     key = self._identified(node, self.before, although_off=True)[1]
@@ -562,8 +717,36 @@ class _Run:
             known = None if key is None else self.cache._known(key)
             if known is not None:
                 self.before[node_id] = key, known
-        self.needed = set(self.retained)
+
+    def _foresee(self, node: Dict[str, Any]) -> None:
+        """The same, for a node that gives the table it gets."""
+        node_id, tables = node["id"], self.tables_into(node)
+        if node["kind"] == SELECT:
+            if len(tables) == 1:
+                self.before[node_id] = self.before[tables[0][1]]
+            return
+        if self.policies[node_id] in (MEMORY, OFF):
+            key = self._identified(node, self.before, although_off=True)[1]
+            if key is not None:
+                self.cache._unsave(key)
+        key = self._identified(node, self.before)[1]
+        known = None if key is None else self.cache._known(key)
+        if known is None:
+            return
+        origin = tables[0][1]
+        if node["kind"] == ASSERT:
+            if self.sample_rows is not None or checks.stops(known.value["checks"]) is None:
+                self.before[node_id] = self.before[origin]
+                self.before[node_id + _REPORT] = self._report(key, known.value["checks"], self.before[origin][1])[:2]
+        elif known.value["port"] != OTHER or (node_id, OTHER) in self.connected:
+            self.before[node_id] = self.before[origin]
+            self.branches.decided(node_id, known.value["port"])
+
+    def _look_for_tables(self) -> None:
+        """Which tables have to be there, from the last ones back."""
         for node_id in reversed(self.plan):
+            if self.branches.left_out(node_id) is not None:
+                continue
             key = self.before[node_id][0] if node_id in self.before else None
             where = None
             if key is not None:
@@ -578,12 +761,13 @@ class _Run:
                 # a value is known without its table
                 self.needed.update(origin for _, origin in self.tables_into(self.nodes[node_id]))
 
-    def let_go(self, node_id: str, status: str) -> None:
-        """A node is done: the tables that nothing else needs go, but what a failed one was given stays to be seen."""
+    def let_go(self, node_id: str, seen: bool) -> None:
+        """A node is done: the tables that nothing else needs go, but what it was given stays when it has to be
+        ``seen``: it failed, or some of its rules did."""
         self.working.discard(node_id)
         for origin in self.reads[node_id]:
             self.users[origin] -= 1
-            if status == FAILED:
+            if seen:
                 self.retained.add(origin)
             if not self.users[origin] and origin not in self.retained:
                 self.tables.pop(origin, None)
@@ -608,13 +792,19 @@ class _Run:
         fallback, error = None, None
 
         def ended(status: str, **found: Any) -> NodeRun:
-            return NodeRun(node_id, status, conversions=self.conversions.get(node_id, []), failures=failures, **found)
+            return NodeRun(node_id, status, conversions=self.conversions.get(node_id, []), failures=failures,
+                           **self.notes.get(node_id, {}), **found)
 
         while True:
             tried = time.perf_counter()
             try:
                 self.values[node_id] = {target: self.made[origin][1].value for target, origin in self.bound(node)}
-                made = self._output(node) if node["kind"] == "output" else self._valued(node_id, self._computed(node))
+                self.notes[node_id] = {"branches": self._arrived(node)} if joins_branches(node) else {}
+                made = (self._output(node) if node["kind"] == "output" else
+                        self._decided(node) if node["kind"] in DECISION_KINDS else
+                        self._checked(node) if node["kind"] == ASSERT else
+                        self._selected(node) if node["kind"] == SELECT else
+                        self._valued(node_id, self._computed(node)))
                 break
             except RunCancelled:
                 return ended(CANCELLED if self.given_up() else NOT_RUN)
@@ -637,8 +827,8 @@ class _Run:
                     break
                 except Exception as exc:
                     message = f"{message}. Its alternative could not be used: {exc}"
-            return ended(FAILED, seconds=time.perf_counter() - started, code="execution_failed", message=message,
-                         error=error)
+            return ended(FAILED, seconds=time.perf_counter() - started, message=message, error=error,
+                         code=CHECKS_FAILED if isinstance(error, checks.ChecksFailed) else "execution_failed")
         known = made.known
         self.approximate[node_id] = (self.approximate[fallback["node"]] if fallback
                                      else known.sample and self._approximate(node))
@@ -670,31 +860,36 @@ class _Run:
         works in. What follows is identified by that table, never by this node."""
         node_id = node["id"]
         inputs = self.tables_into(node)
-        port, origin = inputs[0] if kind == "input" else self._inputs(node, [FALLBACK])[0]
-        if origin not in self.made:
-            raise ValueError(f"'{origin}' has no result")
-        table, engine = self.table(origin), self.engines[node_id].engine
+        found = inputs if kind == "input" else self._inputs(node, [FALLBACK])
+        if not found or found[0][1] not in self.made:
+            raise ValueError(f"'{_node_of(found[0][1])}' has no result" if found else "a decision chose another branch")
+        port, origin = found[0]
+        table, engine = self.table(origin), self._engine(node_id)
         key, known = self.made[origin]
         if engine == eng.AUTO:
             first = inputs[0][1] if inputs else origin
             engine = self.made[first][1].engine if first in self.made else known.engine
         if kind == "connection" and engine != known.engine:
             self.conversions.setdefault(node_id, []).append(
-                {"port": port, "node": origin, "from": known.engine, "to": engine, "rows": known.rows})
+                {"port": port, "node": _node_of(origin), "from": known.engine, "to": engine, "rows": known.rows})
         if engine != known.engine:
             table = eng.convert(table, engine)
             key = None if key is None else digest({"table": key, "engine": engine})
             known = Known.of(table, known.sample, size=known.bytes, seconds=known.seconds, cost=known.cost)
         self.made[node_id] = key, known
         self.replaced[node_id] = origin
-        return _Made(known, table), {"kind": kind, "node": origin}
+        if node["kind"] == ASSERT and node_id + _REPORT not in self.made:  # it could not even look at its rules
+            self._keep_report(node_id, None, [], known)
+        return _Made(known, table), {"kind": kind, "node": _node_of(origin)}
 
     def origins(self, node: Dict[str, Any]) -> List[Tuple[str, str]]:
-        """``(port, node it comes from)`` of all a node depends on, without its alternative: tables, and then values."""
+        """``(port, result)`` of all a node depends on, without its alternative: tables, and then values. A result is
+        named by its node, but for the report of an ``assert``."""
         return self.tables_into(node) + [(f"binding:{target}", origin) for target, origin in self.bound(node)]
 
     def tables_into(self, node: Dict[str, Any]) -> List[Tuple[str, str]]:
-        """``(port, node it comes from)`` of the tables a node works on, without its alternative."""
+        """``(port, result)`` of the tables a node works on, without its alternative nor those of the branches left
+        out."""
         return self._inputs(node, [port.name for port in ports_of(node)[0] if port.name != FALLBACK])
 
     @staticmethod
@@ -718,24 +913,158 @@ class _Run:
         return replace(made, known=known)
 
     def _inputs(self, node: Dict[str, Any], ports: Sequence[str]) -> List[Tuple[str, str]]:
-        """``(port, node it comes from)`` of every connection into the node, in the order they are used."""
+        """``(port, result)`` of every connection into the node that brings something, in the order they are used."""
         edges = self.edges[node["id"]]
-        return [(port, edge["from"]["node"]) for port in ports for edge in edges.get(port, [])]
+        return [(port, _result_of(edge["from"], self.nodes[edge["from"]["node"]]))
+                for port in ports for edge in edges.get(port, []) if self.branches.arrives(edge)]
+
+    def _places(self, node: Dict[str, Any]) -> List[int]:
+        """Which of its connections bring something to a node that goes on without the branches left out."""
+        return [place for place, edge in enumerate(self.edges[node["id"]].get("inputs", []))
+                if self.branches.arrives(edge)]
+
+    def _arrived(self, node: Dict[str, Any]) -> Dict[str, List[str]]:
+        names = [edge["from"]["node"] for edge in self.edges[node["id"]].get("inputs", [])]
+        places = self._places(node)
+        return {"used": [names[place] for place in places],
+                "missing": [name for place, name in enumerate(names) if place not in places]}
+
+    def _engine(self, node_id: str) -> str:
+        """The engine set for a node. One that gives the table it gets has none."""
+        return self.engines[node_id].engine if node_id in self.engines else eng.AUTO
 
     def _note(self, node_id: str, given: Sequence[Tuple[str, Optional[str], str, int]], engine: str) -> None:
-        """Keep which of ``(port, node it comes from, engine, rows)`` are in the other engine than ``engine``."""
-        self.conversions[node_id] = [{"port": port, "node": origin, "from": own, "to": engine, "rows": rows}
-                                     for port, origin, own, rows in given if own != engine]
+        """Keep which of ``(port, result, engine, rows)`` are in the other engine than ``engine``."""
+        self.conversions[node_id] = [
+            {"port": port, "node": None if origin is None else _node_of(origin), "from": own, "to": engine,
+             "rows": rows} for port, origin, own, rows in given if own != engine]
 
     def _approximate(self, node: Dict[str, Any]) -> bool:
         """For a node made from a sample."""
-        if any(self.approximate[origin] for _, origin in self.origins(node)):
+        if any(self.approximate[origin] for _, origin in (
+                self.tables_into(node) if node["kind"] in PASSING_KINDS else self.origins(node))):
             return True
-        return node["kind"] != "output" and _looks_at_other_rows(self._with_values(node), self.sources.get(node["id"]))
+        return _looks_at_other_rows(self._with_values(node), self.sources.get(node["id"]))
 
     def _output(self, node: Dict[str, Any]) -> _Made:
         origin = self._inputs(node, ["input"])[0][1]
         return _Made(self.made[origin][1], self.table(origin))
+
+    # -- nodes that choose a branch or check a table: they give the one they get ----------------------
+    def _passed(self, node_id: str, origin: str, cached: bool = False) -> _Made:
+        """The table of ``origin``, which is what identifies the result too: what is made from it does not depend on
+        the node that let it go by."""
+        self.tables.pop(node_id, None)
+        self.made[node_id], self.replaced[node_id] = self.made[origin], origin
+        return _Made(self.made[origin][1], self.table(origin) if node_id in self.needed else None, cached)
+
+    def _told(self, node: Dict[str, Any], look: Callable[[], Dict[str, Any]]) -> Tuple[Dict[str, Any], Optional[str],
+                                                                                      bool]:
+        """What a node says of the table it gets, what identifies that and whether another run had said it."""
+        key = self._identified(node, self.made)[1]
+        known = None if key is None else self.cache._known(key)
+        if known is not None:
+            return known.value, key, True
+        started, found = time.perf_counter(), look()
+        if key is not None:
+            seconds = time.perf_counter() - started
+            sample = any(self.made[origin][1].sample for _, origin in self.origins(node))
+            self.cache._tell(key, Known(0, [], self.made[self.tables_into(node)[0][1]][1].engine, sample,
+                                        seconds=seconds, cost=seconds, value=found), self.policies[node["id"]])
+        return found, key, False
+
+    def _measured(self, node: Dict[str, Any], name: str) -> Tuple[str, Any]:
+        """The type and the value of a measure of the table a node gets."""
+        source, origin = node["bindings"][name], self.tables_into(node)[0][1]
+        return source["type"], measure(self.table(origin), source, self.made[origin][1].sample)
+
+    def _guessed(self, node: Dict[str, Any]) -> bool:
+        """Whether what a node says of a table comes from only the first rows."""
+        measures = any("measure" in source for source in (node.get("bindings") or {}).values())
+        return (any(self.made[origin][1].sample for _, origin in self.bound(node))
+                or measures and self.made[self.tables_into(node)[0][1]][1].sample)
+
+    def _decided(self, node: Dict[str, Any]) -> _Made:
+        node_id, origin = node["id"], self.tables_into(node)[0][1]
+
+        def look() -> Dict[str, Any]:
+            values = constants(self._with_values(node))
+            for name, source in (node.get("bindings") or {}).items():
+                if "measure" in source:
+                    values[name] = self._measured(node, name)
+                    self.values[node_id][name] = values[name][1]
+            return {**decide(node, values), "values": {name: value for name, (_, value) in values.items()}}
+
+        found, _, cached = self._told(node, look)
+        self.values[node_id].update(found["values"])
+        if found["port"] == OTHER and (node_id, OTHER) not in self.connected:
+            raise ValueError("Nothing is connected to 'other', and " + (
+                f"no case has {found['values'][DATUM]!r}" if DATUM in found["values"]
+                and node["config"]["mode"] == DATUM else "no condition is met"))
+        self.notes[node_id]["decision"] = {"port": found["port"], "also": list(found["also"])}
+        if self._guessed(node):
+            self.notes[node_id]["warnings"] = [{"code": "decided_on_sample", "message": (
+                f"It chose {_output_name(node, found['port'])} looking only at the first rows: with all of them it "
+                "could choose another")}]
+        return self._passed(node_id, origin, cached)
+
+    def _checked(self, node: Dict[str, Any]) -> _Made:
+        node_id, inputs = node["id"], self.tables_into(node)
+        origin = inputs[0][1]
+        given = self.made[origin][1]
+        self._note(node_id, [(port, name, self.made[name][1].engine, self.made[name][1].rows)
+                             for port, name in inputs[1:]], given.engine)
+
+        def look() -> Dict[str, Any]:
+            def ask(name: str) -> Tuple[str, Any]:
+                found = self._measured(node, name)
+                self.values[node_id][name] = found[1]
+                return found
+
+            ready = self._with_values(node)
+            values = constants(ready)
+            results = checks.run_checks(self.table(origin), ready, values, ask, {
+                port[len("ref:"):]: eng.convert(self.table(name), given.engine) for port, name in inputs[1:]})
+            return {"checks": results, "values": {**{name: value for name, (_, value) in values.items()},
+                                                  **self.values[node_id]}}
+
+        found, key, cached = self._told(node, look)
+        self.values[node_id].update(found["values"])
+        results, problem = copy.deepcopy(found["checks"]), checks.stops(found["checks"])
+        self._keep_report(node_id, key, results, given)
+        noted = [{"code": "check_warning", "message": checks.said(item)} for item in results
+                 if item["severity"] == checks.WARNING]
+        if problem is not None and self.sample_rows is not None:
+            noted.insert(0, {"code": CHECKS_FAILED, "message": f"{problem}. A full run would stop here"})
+        self.notes[node_id].update(checks=results, warnings=noted)
+        if problem is not None and self.sample_rows is None:
+            raise checks.ChecksFailed(problem)
+        return self._passed(node_id, origin, cached)
+
+    @staticmethod
+    def _report(key: Optional[str], results: Sequence[Mapping[str, Any]],
+                given: Known) -> Tuple[Optional[str], Known, Any]:
+        """What identifies the report of the rules, what is known of it and its table."""
+        table = checks.report_table(results, given.engine)
+        size = sum(memory.frame_buffers(table).values())
+        return None if key is None else digest({"report": key}), Known.of(table, given.sample, size=size), table
+
+    def _keep_report(self, node_id: str, key: Optional[str], results: Sequence[Mapping[str, Any]],
+                     given: Known) -> None:
+        name = node_id + _REPORT
+        key, known, self.tables[name] = self._report(key, results, given)
+        self.made[name], self.approximate[name] = (key, known), given.sample
+
+    def _selected(self, node: Dict[str, Any]) -> _Made:
+        found = self.tables_into(node)
+        if len(found) > 1:
+            raise ValueError("It got the tables of several branches at once ("
+                             + ", ".join(f"'{_node_of(origin)}'" for _, origin in found)
+                             + "), and it gives the only one that ran: to join them use a concat with "
+                             "'allow_skipped'")
+        if not found:
+            raise ValueError("None of its branches ran. If that can happen, say that it is 'optional'")
+        return self._computed(node) if node["config"].get(EXPECTED) else self._passed(node["id"], found[0][1])
 
     # -- a table, from where it is or from what makes it -------------------------------------------
     def table(self, node_id: str) -> Any:
@@ -775,7 +1104,7 @@ class _Run:
         """``(the engine a node works in, what identifies its result)``, from what is known of its inputs. Without an
         identity, it is computed each time."""
         node_id = node["id"]
-        engine = self.engines[node_id].engine
+        engine = self._engine(node_id)
         kept = self.cache is not None and (although_off or self.policies[node_id] != OFF)
         if node["kind"] == "source":
             key = self._source_key(node_id, engine) if self.cache is not None else None
@@ -785,6 +1114,8 @@ class _Run:
         if not kept or any(item[1] is None for item in made_from):
             return engine, None
         identity = _identity(node, self.pinned.get(node_id, {}))
+        if identity is not None and node["kind"] == "combine" and joins_branches(node):
+            identity["places"] = self._places(node)
         return engine, None if identity is None else digest({**identity, "inputs": made_from, "engine": engine})
 
     def _computed(self, node: Dict[str, Any]) -> _Made:
@@ -866,8 +1197,14 @@ class _Run:
             table, sample = _run_subpipeline(node, inputs, self.pinned.get(node_id, {}), self.stopped)
         elif node["kind"] == VALUE:
             table, sample, value = _run_value(node, inputs, engine)
+        elif node["kind"] == SELECT:
+            table, sample = inputs[0][1], inputs[0][2]
+        elif joins_branches(node) and len(inputs) < len(self.edges[node_id]["inputs"]):
+            table, sample = _join_present(node, inputs, self._places(node))
         else:
             table, sample = _run_operation(node, inputs)
+        if joins_branches(node) and node["config"].get(EXPECTED):
+            table = with_expected(table, node["config"][EXPECTED])
         sample = sample or guessed
         seconds = time.perf_counter() - started
         if key is None:

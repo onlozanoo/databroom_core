@@ -43,6 +43,15 @@ def take_value(table: Any, config: Mapping[str, Any], sample: bool = False) -> A
     return float(found) if kind == "float" else found
 
 
+def measure(table: Any, source: Mapping[str, Any], sample: bool = False) -> Any:
+    """The value of a measure of a table: what a ``value`` node with that configuration would take."""
+    column = source.get("column")
+    if source["measure"] == "size":
+        rows = eng.shape(table)[0]
+        return float(rows) if source["type"] == "float" else rows
+    return take_value(table[[column]] if column in eng.columns(table) else table, source, sample)
+
+
 def value_table(value: Any, kind: str, engine: str) -> Any:
     """The table that holds a value."""
     data: Dict[str, Any] = {VALUE: [datetime.date.fromisoformat(value) if kind == "date" else value]}

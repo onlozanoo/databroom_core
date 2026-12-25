@@ -114,10 +114,12 @@
         "parameter": {"$ref": "#/$defs/text"},
         "node": {"$ref": "#/$defs/text"},
         "port": {"$ref": "#/$defs/text"},
-        "expression": {"$ref": "#/$defs/text"}
+        "expression": {"$ref": "#/$defs/text"},
+        "measure": {"$ref": "#/$defs/text"},
+        "column": {"type": "string"}
       },
       "oneOf": [{"required": ["value"]}, {"required": ["parameter"]}, {"required": ["node"]},
-                {"required": ["expression"]}]
+                {"required": ["expression"]}, {"required": ["measure", "type"]}]
     },
     "node": {
       "type": "object",

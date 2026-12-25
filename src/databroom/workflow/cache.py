@@ -252,6 +252,13 @@ class MemoryCache:
         self._hold(key, data, known, blocks)
         return known
 
+    def _tell(self, key: str, known: Known, policy: str = AUTO) -> None:
+        """Keep something that is known and has no table: what a node chose, or what it said of the one it got."""
+        self._remember(key, known)
+        disk = self._on_disk()
+        if disk is not None and policy != MEMORY and not known.sample:
+            disk._note(key, known)
+
     def _hold(self, key: str, data: Any, known: Known, blocks: Optional[Dict[Hashable, int]] = None) -> None:
         blocks = frame_buffers(data) if blocks is None else blocks
         with self._lock:

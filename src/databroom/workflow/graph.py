@@ -9,7 +9,9 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from databroom.workflow import registry
 from databroom.workflow.bindings import links
+from databroom.workflow.branches import decisions_first, may_leave_out
 from databroom.workflow.components import component_problem
+from databroom.workflow.decisions import DECISION_KINDS, type_problem, uncovered_choices
 from databroom.workflow.model import WorkflowDefinition, WorkflowError
 from databroom.workflow.parameters import bound_types, own_values, sampled, target_types
 
@@ -107,6 +109,49 @@ def incoming(workflow: WorkflowDefinition) -> Dict[str, Dict[str, List[Dict[str,
     return found
 
 
+def whole_order(workflow: WorkflowDefinition) -> List[str]:
+    """Every node after those it is connected to, also a frozen one; those of a cycle go at the end."""
+    nodes = [node["id"] for node in workflow.nodes]
+    order = _sorted(nodes, _pairs(dependencies(workflow)))
+    placed = set(order)
+    return order + sorted(node for node in nodes if node not in placed)
+
+
+def _controls(workflow: WorkflowDefinition) -> List[Tuple[str, str]]:
+    """``(decision, frozen node)``: a snapshot takes the place of what a node computes, and not of the decisions that
+    say whether its branch runs."""
+    nodes = {node["id"]: node for node in workflow.nodes}
+    frozen = frozen_nodes(workflow)
+    if not frozen or not any(node["kind"] in DECISION_KINDS for node in nodes.values()):
+        return []
+    before = may_leave_out(nodes, whole_order(workflow), edges_into(workflow))
+    return [(decision, node_id) for node_id in sorted(frozen) for decision in sorted(before[node_id])]
+
+
+def edges_into(workflow: WorkflowDefinition) -> Dict[str, List[Dict[str, Any]]]:
+    """The connections and the bindings to values into each node, in their order."""
+    return {node_id: [edge for edges in ports.values() for edge in edges]
+            for node_id, ports in incoming(workflow).items()}
+
+
+def decisions_before(workflow: WorkflowDefinition, plan: Sequence[str],
+                     asked: Iterable[str] = ()) -> Tuple[Dict[str, Set[str]], Dict[str, Set[str]]]:
+    """``(controls, waits)`` of the nodes of a plan: the decisions that say whether a frozen node runs, and those that
+    a node waits for because they say whether anybody needs it."""
+    controls: Dict[str, Set[str]] = {}
+    waits: Dict[str, Set[str]] = {}
+    nodes = {node["id"]: node for node in workflow.nodes}
+    if any(nodes[node_id]["kind"] in DECISION_KINDS for node_id in plan):
+        pairs = _controls(workflow)
+        for decision, node_id in pairs:
+            controls.setdefault(node_id, set()).add(decision)
+        before = may_leave_out(nodes, whole_order(workflow), edges_into(workflow))
+        for decision, node_id in decisions_first(
+                plan, _pairs(dependencies(workflow), frozen_nodes(workflow)) + pairs, before, asked):
+            waits.setdefault(node_id, set()).add(decision)
+    return controls, waits
+
+
 def _check_links(nodes: Dict[str, Dict[str, Any]], given: Dict[str, Dict[str, registry.Port]],
                  checked: Set[str]) -> List[WorkflowError]:
     """What is wrong with the bindings to the values that other nodes give."""
@@ -136,7 +181,8 @@ def _check_links(nodes: Dict[str, Dict[str, Any]], given: Dict[str, Dict[str, re
 def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] = None) -> List[WorkflowError]:
     """Every problem of the graph, or of ``node_ids`` and the connections into them: nodes that are not supported or
     badly configured, unknown ports, incompatible types, missing or repeated connections, values that do not fit where
-    they go and cycles. An empty list: it can run, once its sources have data and its parameters a value."""
+    they go and cycles. An empty list: it can run, once its sources have data and its parameters a value. (What does
+    not stop it but may not be what was meant is in :func:`graph_notices`.)"""
     made_from = {node["id"]: node for node in workflow.nodes if "component" in node}
     workflow, wrong_values = own_values(workflow)
     nodes = {node["id"]: node for node in workflow.nodes}
@@ -149,8 +195,12 @@ def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] 
     partial = set()  # nodes wrongly configured: their ref: inputs cannot be told
     for node_id, node in nodes.items():
         try:
-            inputs, outputs = registry.ports_of(
-                sampled(node, bound_types(node, declared, measured)) if node.get("bindings") else node)
+            tried = sampled(node, bound_types(node, declared, measured)) if node.get("bindings") else node
+            registry.check_measures(node)  # they have a value in the one that is tried
+            inputs, outputs = registry.ports_of(tried)
+            wrong_types = type_problem(tried) if node["kind"] in DECISION_KINDS else None
+            if wrong_types is not None and node_id in checked:
+                problems.append(WorkflowError("incompatible_type", f"Node '{node_id}': {wrong_types}", node_id))
             changed = component_problem(made_from[node_id]) if node_id in checked and node_id in made_from else None
             if changed is not None:
                 problems.append(changed)
@@ -217,6 +267,20 @@ def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] 
     return problems + [problem for problem in cycles if problem.node_id in checked]
 
 
+def graph_notices(workflow: WorkflowDefinition) -> List[WorkflowError]:
+    """What does not stop the workflow but may not be what was meant: ``choices_without_case``, a ``switch`` that looks
+    at a parameter some of whose ``choices`` are in none of its cases."""
+    parameters = {parameter["id"]: parameter for parameter in workflow.parameters}
+    found = []
+    for node in workflow.nodes:
+        left = uncovered_choices(node, parameters)
+        if left:
+            found.append(WorkflowError("choices_without_case", f"Node '{node['id']}': no case has "
+                                                               f"{', '.join(map(repr, left))}, which the parameter can "
+                                                               "be: it goes to 'other'", node["id"]))
+    return found
+
+
 def validate_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] = None) -> None:
     """Raise the first problem of :func:`check_graph`."""
     problems = check_graph(workflow, node_ids)
@@ -231,13 +295,35 @@ def descendants(workflow: WorkflowDefinition, node_ids: Iterable[str]) -> frozen
     return frozenset(_reached([node for node in node_ids if node in neighbours], neighbours))
 
 
+def _sorted(nodes: Iterable[str], pairs: Iterable[Tuple[str, str]]) -> List[str]:
+    """``nodes``, each after those it depends on; ties go by id. Those of a cycle, and what is after, are not there."""
+    waiting = {node: 0 for node in nodes}
+    forward: Dict[str, List[str]] = {node: [] for node in waiting}
+    for source, target in pairs:
+        if source in waiting and target in waiting:
+            waiting[target] += 1
+            forward[source].append(target)
+    ready = [node for node, count in waiting.items() if not count]
+    heapq.heapify(ready)
+    order: List[str] = []
+    while ready:
+        node = heapq.heappop(ready)
+        order.append(node)
+        for target in forward[node]:
+            waiting[target] -= 1
+            if not waiting[target]:
+                heapq.heappush(ready, target)
+    return order
+
+
 def plan_nodes(workflow: WorkflowDefinition, *, scope: str = "all",
                targets: Sequence[str] = ()) -> Tuple[str, ...]:
     """The nodes to run, each after those it depends on; ties go by id, so the order does not depend on the file.
 
     ``scope``: ``all`` (no ``targets``); ``until`` or ``selection``: the ``targets`` and what they need;
     ``branch``: the ``targets``, everything that depends on them and what all of that needs. A node with a snapshot
-    needs nothing, and ``all`` leaves out the nodes that only feed one.
+    needs nothing but the decisions that say whether its branch runs, and ``all`` leaves out the nodes that only feed
+    one. What only feeds the branches of a decision goes after it.
     """
     nodes = [node["id"] for node in workflow.nodes]
     edges = dependencies(workflow)
@@ -254,29 +340,17 @@ def plan_nodes(workflow: WorkflowDefinition, *, scope: str = "all",
 
     frozen = frozen_nodes(workflow)
     wanted = set(nodes) - _idle(_neighbours(nodes, pairs), frozen)
-    pairs = _pairs(edges, frozen)
-    forward = _neighbours(nodes, pairs)
+    pairs = _pairs(edges, frozen) + _controls(workflow)
     if scope != "all":
         wanted = set(targets)
         if scope == "branch":
-            wanted |= _reached(targets, forward)
-        wanted |= _reached(list(wanted), _neighbours(nodes, [(target, source) for source, target in pairs]))
+            wanted |= _reached(targets, _neighbours(nodes, _pairs(edges, frozen)))
+    wanted |= _reached(list(wanted), _neighbours(nodes, [(target, source) for source, target in pairs]))
 
-    waiting = {node: 0 for node in wanted}
-    for source, target in pairs:
-        if source in wanted and target in wanted:
-            waiting[target] += 1
-    ready = [node for node, count in waiting.items() if not count]
-    heapq.heapify(ready)
-    order: List[str] = []
-    while ready:
-        node = heapq.heappop(ready)
-        order.append(node)
-        for target in forward[node]:
-            if target in waiting:
-                waiting[target] -= 1
-                if not waiting[target]:
-                    heapq.heappush(ready, target)
+    order = _sorted(wanted, pairs)
     if len(order) < len(wanted):
         raise _cycles(_neighbours(wanted, pairs))[0]
+    waits = decisions_before(workflow, order, targets)[1]
+    if waits:
+        order = _sorted(wanted, pairs + [(decision, node) for node, found in waits.items() for decision in found])
     return tuple(order)

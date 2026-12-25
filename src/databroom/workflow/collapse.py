@@ -10,6 +10,7 @@ import uuid
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from databroom.core import pipeline_io, registry
+from databroom.workflow.branches import joins_branches
 from databroom.workflow.engines import checked_engine
 from databroom.workflow.graph import input_edges, validate_graph
 from databroom.workflow.limits import AUTO, resolve_cache_policies, strictest
@@ -198,6 +199,9 @@ def collapse_to_subpipeline(workflow: WorkflowDefinition, node_ids: Sequence[str
     for node_id, node in members.items():
         if node["kind"] not in COLLAPSIBLE_KINDS:
             raise _not_linear(f"Node '{node_id}': a '{node['kind']}' node stays outside a subpipeline", node_id)
+        if joins_branches(node):
+            raise _not_linear(f"Node '{node_id}' goes on without the branches that a decision leaves out, which a step "
+                              "of a subpipeline cannot", node_id)
         if own_rule(node):
             raise WorkflowError("own_error_rule", f"Node '{node_id}' says what to do when it fails, which a step of a "
                                                   "subpipeline cannot; remove its 'on_error' first", node_id)

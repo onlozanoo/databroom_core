@@ -94,7 +94,7 @@ def test_a_scalar_does_not_connect_to_a_dataset(monkeypatch):
 
 
 @pytest.mark.parametrize("node, code", [
-    ({"id": "a", "kind": "switch", "config": {}}, "unsupported_node"),
+    ({"id": "a", "kind": "unheard_of", "config": {}}, "unsupported_node"),
     ({"id": "a", "kind": "source", "config": {}}, "invalid_config"),
     ({"id": "a", "kind": "source", "config": {"source": " "}}, "invalid_config"),
     ({"id": "a", "kind": "output", "config": {}}, "invalid_config"),

@@ -7,7 +7,7 @@ from databroom.workflow.components import (compare_components, component_digest,
 from databroom.workflow.disk import DEFAULT_DISK_BYTES, DiskCache
 from databroom.workflow.engines import EngineChoice, resolve_engines, working_engine
 from databroom.workflow.executor import RUN_MODES, NodeRun, RunResult, run_workflow
-from databroom.workflow.graph import (SCOPES, check_graph, descendants, input_edges, plan_nodes,
+from databroom.workflow.graph import (SCOPES, check_graph, descendants, graph_notices, input_edges, plan_nodes,
                                       validate_graph)
 from databroom.workflow.limits import DEFAULT_PARALLEL, RunLimits, resolve_cache_policies, resolve_limits
 from databroom.workflow.model import (CACHE_POLICIES, COMPONENT_MODES, ENGINES, ERROR_POLICIES, EXECUTION_MODES,
@@ -31,5 +31,5 @@ __all__ = [
     "take_snapshot", "set_snapshot", "snapshot_states", "node_fingerprint", "SnapshotState", "publish_table",
     "COMPONENT_MODES", "use_component", "resolve_components", "component_digest", "compare_components",
     "read_component", "ParameterValue", "parameter_values", "resolve_parameters", "parse_parameters",
-    "node_bindings",
+    "node_bindings", "graph_notices",
 ]
