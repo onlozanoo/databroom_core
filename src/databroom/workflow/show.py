@@ -74,8 +74,8 @@ def said(value: Any) -> str:
     if isinstance(value, Mapping):
         items = [f"{said(item[0])}: {said(item[1])}" if value["as"] == "dict" else said(item)
                  for item in value["items"]]
-        opened, closed = {"list": "[]", "tuple": "()"}.get(value["as"], "{}")
-        return f"{opened}{', '.join(items)}{closed}"
+        around = {"list": "[]", "tuple": "()"}.get(value["as"], "{}")
+        return f"{around[0]}{', '.join(items)}{around[1]}"
     if value is None:
         return "null"
     return {True: "true", False: "false"}[value] if isinstance(value, bool) else str(value)

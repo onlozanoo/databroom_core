@@ -107,9 +107,9 @@ def typed_column(values: Sequence[Any], kind: str, engine: str, name: str) -> An
     if engine == eng.POLARS:
         import polars as pl
 
-        dtype = {"float": pl.Float64, "integer": pl.Int64, "bool": pl.Boolean, "date": pl.Date}.get(kind, pl.String)
+        types = {"float": pl.Float64, "integer": pl.Int64, "bool": pl.Boolean, "date": pl.Date}
         return pl.Series(name, [datetime.date.fromisoformat(value) if kind == "date" and value is not None else value
-                                for value in values], dtype=dtype)
+                                for value in values], dtype=types.get(kind, pl.String))
     if kind == "date":
         return pd.Series(pd.to_datetime(pd.Series(list(values), dtype="object")), name=name, dtype="datetime64[ns]")
     lacks = any(value is None for value in values)

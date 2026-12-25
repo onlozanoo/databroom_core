@@ -189,6 +189,9 @@ def test_the_first_round_that_fails_is_said_whichever_ends_first():
     ({"shape": "columns", "keys": ["segment"], "value": "total"}, ["segment"]),
 ])
 def test_an_empty_table_gives_an_empty_one_with_its_columns(engine, config, columns):
+    def kinds(result):  # in pandas 3 a text is a "str" or an "object" column, by how it was made
+        return ["object" if str(kind) == "str" else str(kind) for kind in result.data("out").dtypes]
+
     workflow = alone(loop("f", *row(entry(), operation("g", "aggregate", **SUM), tagged(), gives(**config))))
     data = loans(engine)
     result = done(workflow, {"loans": data.head(0)})
@@ -196,7 +199,7 @@ def test_an_empty_table_gives_an_empty_one_with_its_columns(engine, config, colu
     full = done(workflow, {"loans": data})
     if not config.get("shape"):
         assert list(full.data("out").columns) == columns
-        assert [str(kind) for kind in full.data("out").dtypes] == [str(kind) for kind in result.data("out").dtypes]
+        assert kinds(full) == kinds(result)
     assert result.nodes["f"].rounds == {"total": 0, "values": [], "left_out": [], "ran": []}
     assert result.data("f", port="summary").shape == (0, 6)
 

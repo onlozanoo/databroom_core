@@ -1657,7 +1657,8 @@ class _Run:
         there = rounds.find_rounds(over, [item.table for item in each], self._table_names(node))
         total = len(there.values)
         looked = self.look is not None and self.look.node_id == node_id
-        numbers, notes = list(range(total)), []
+        numbers = list(range(total))
+        notes: List[Dict[str, Any]] = []
         if self.sample_rows is not None or looked:
             numbers, notes = self._chosen(node_id, there)
         elif rounds.too_many(config, total):
@@ -1726,7 +1727,7 @@ class _Run:
         return self._keep_loop(node, None if failed else key, engine, sample, seconds, given,
                                {"rounds": record, "warnings": notes + _in_rounds(good, total)})
 
-    def _chosen(self, node_id: str, there: rounds.Rounds) -> Tuple[List[int], List[Dict[str, str]]]:
+    def _chosen(self, node_id: str, there: rounds.Rounds) -> Tuple[List[int], List[Dict[str, Any]]]:
         """The only round that a preview runs, and what to say about it."""
         looked = self.look is not None and self.look.node_id == node_id
         if not there.values:

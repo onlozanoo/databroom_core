@@ -322,7 +322,7 @@ def _kept(result: Any, node_id: str, folder: Any, base_dir: Any, fingerprint: Op
 
 def _table(result: Any, node_id: str) -> Any:
     """The table of a node: of a loop, always the first of those it gives."""
-    node = next((item for item in result._ran[0].nodes if item["id"] == node_id), {})
+    node: Dict[str, Any] = next((item for item in result._ran[0].nodes if item["id"] == node_id), {})
     live = node.get("kind") == FOR_EACH and "snapshot" not in node
     return result.data(node_id, port=loops.main_output(node) if live else None)
 
