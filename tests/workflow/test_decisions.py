@@ -183,7 +183,8 @@ def test_the_choices_of_a_parameter_without_a_case_are_said():
     workflow = flow([source("s"), node], [edge("s", "d")], [declared("p", "string", choices=["x", "y", "z"])])
     assert codes(workflow) == []
     notice, = wf.graph_notices(workflow)
-    assert (notice.code, notice.node_id) == ("choices_without_case", "d") and "'z'" in notice.message
+    assert (notice.code, notice.node_id) == ("choices_without_case", "d") and notice.values == ("z",)
+    assert "'z'" in notice.message
     assert wf.graph_notices(two_ways(if_("d"))) == []
 
 

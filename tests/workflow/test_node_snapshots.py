@@ -225,7 +225,7 @@ def test_it_is_taken_from_a_complete_result_only(tmp_path):
     if_("d"), by_conditions("d", {"n_rows": ROWS}, a="n_rows > 0"),
     assert_("d", {"type": "table", "expr": "n_rows > 0", "severity": "critical"}, n_rows=ROWS)])
 def test_a_node_that_looks_at_its_table_each_time_is_not_frozen(tmp_path, node):
-    result = wf.run_workflow(flow([source("loans"), node], [edge("loans", "d")]), inputs=loans(tmp_path))
+    result = wf.run_workflow(flow([source("s", "loans"), node], [edge("s", "d")]), inputs=loans(tmp_path))
     assert result.status == "success" and refused(result, "d", tmp_path) == "invalid_request"
 
 

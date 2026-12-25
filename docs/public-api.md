@@ -518,7 +518,7 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - `resolve_parameters(workflow, *, parameters=None, project_parameters=None, global_parameters=None)`: The workflow with the values of its parameters in the nodes that use them and as their defaults: what a run with the same arguments computes. The nodes whose values cannot be told stay as they were, and what another node gives stays bound to it. ``workflow`` is not changed. The arguments and the errors are those of :func:`parameter_values`.
 - `parse_parameters(parameters)`: Check a list of declared parameters (those of a workflow, or the ones a project or a computer gives to all of them) and give a copy of it.
 - `node_bindings(node)`: What a node can take from somewhere else with ``bindings``: ``params`` (``{"name", "types"}``), of its operation, function or macro, and ``names``: those its expressions use, which are columns unless they are bound. In a node that decides, and in the rules of an ``assert`` about the whole table, every name has to be bound. Nothing when the node takes no values or what it does cannot be read.
-- `graph_notices(workflow)`: What does not stop the workflow but may not be what was meant: ``choices_without_case``, a ``switch`` that looks at a parameter some of whose ``choices`` are in none of its cases.
+- `graph_notices(workflow)`: What does not stop the workflow but may not be what was meant: ``choices_without_case``, a ``switch`` that looks at a parameter some of whose ``choices`` are in none of its cases (they are its ``values``).
 
 ### `databroom.validation`
 

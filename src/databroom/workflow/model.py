@@ -28,7 +28,7 @@ import tempfile
 import uuid
 from importlib import resources
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 FORMAT_NAME = "databroom-workflow"
 FORMAT_VERSION = 1
@@ -57,6 +57,7 @@ class WorkflowError(ValueError):
     when it is about one."""
 
     published: Dict[str, str] = {}  # the files a ``partial_publish`` did write
+    values: Tuple[Any, ...] = ()  # the choices that a ``choices_without_case`` is about
 
     def __init__(self, code: str, message: str, node_id: Optional[str] = None, edge_id: Optional[str] = None):
         super().__init__(message)

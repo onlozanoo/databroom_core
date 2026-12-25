@@ -258,7 +258,7 @@ the others does not run. It never splits the rows: for that, use two filters.
   node fails. `is_null(x)` and `coalesce(x, y)` say what to do then.
 - `result.nodes["by_size"].decision` is `{"port": "case:c1", "also": ["case:c2"]}`, and `.values` what it looked at.
 - `graph_notices(flow)` lists what can be a mistake without being one: `choices_without_case`, for the `choices` of a
-  parameter that no case of a `switch` has.
+  parameter that no case of a `switch` has (in its `values`).
 - They have no engine, no `on_error` and no `snapshot`. What follows the output that was chosen is not computed again
   when only the condition changes.
 

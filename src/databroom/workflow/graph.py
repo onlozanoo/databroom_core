@@ -269,15 +269,17 @@ def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] 
 
 def graph_notices(workflow: WorkflowDefinition) -> List[WorkflowError]:
     """What does not stop the workflow but may not be what was meant: ``choices_without_case``, a ``switch`` that looks
-    at a parameter some of whose ``choices`` are in none of its cases."""
+    at a parameter some of whose ``choices`` are in none of its cases (they are its ``values``)."""
     parameters = {parameter["id"]: parameter for parameter in workflow.parameters}
     found = []
     for node in workflow.nodes:
         left = uncovered_choices(node, parameters)
         if left:
-            found.append(WorkflowError("choices_without_case", f"Node '{node['id']}': no case has "
-                                                               f"{', '.join(map(repr, left))}, which the parameter can "
-                                                               "be: it goes to 'other'", node["id"]))
+            notice = WorkflowError("choices_without_case", f"Node '{node['id']}': no case has "
+                                                           f"{', '.join(map(repr, left))}, which the parameter can "
+                                                           "be: it goes to 'other'", node["id"])
+            notice.values = tuple(left)
+            found.append(notice)
     return found
 
 
