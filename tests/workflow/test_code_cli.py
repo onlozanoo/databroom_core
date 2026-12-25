@@ -1,6 +1,9 @@
 """``databroom workflow code``."""
 
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 from typer.testing import CliRunner
@@ -30,6 +33,19 @@ def code(folder, workflow, *args, data=True):
 
 
 FILTERED = line(where("n", "balance > low", low=param("low")), parameters=[declared("low", default=60.0)])
+
+
+@pytest.mark.parametrize("language", coding.PYTHON)
+def test_a_script_goes_to_a_file_and_says_its_tables_with_any_encoding(folder, language):
+    (folder / "loans.csv").write_text("loan_id,balance,segment\n1,70,A\u00f1o \u2192\n2,90,B\n", encoding="utf-8")
+    wf.save_workflow(line(where("n", "segment != 'a\u00f1o'")), folder / "flow.json")
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}  # what a redirected output has in Windows
+    with open(folder / "script.py", "wb") as script:  # as with > script.py
+        subprocess.run([sys.executable, "-m", "databroom.cli.main", "workflow", "code", "flow.json", "-l", language,
+                        "-i", "loans=loans.csv"], cwd=folder, env=env, stdout=script, check=True)
+    assert "a\u00f1o" in (folder / "script.py").read_text(encoding="utf-8")
+    done = subprocess.run([sys.executable, "script.py"], cwd=folder, env=env, capture_output=True, encoding="cp1252")
+    assert done.returncode == 0 and "A\u00f1o ?" in done.stdout, done.stderr[-2000:]
 
 
 def test_it_shows_the_script(folder):

@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 {% endif %}
+import sys
+
 from databroom import Broom
 {% if own_code %}
 
@@ -17,6 +19,8 @@ from databroom import Broom
 {{ own_code }}
 
 {% endif %}
+
+{{ macros.printing() }}
 
 # Load your dataset using Databroom
 {% if engine and engine != 'auto' %}

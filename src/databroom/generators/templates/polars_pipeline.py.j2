@@ -10,6 +10,7 @@ from __future__ import annotations
 {% endif %}
 import datetime
 import re
+import sys
 import unicodedata
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -37,6 +38,8 @@ import polars as pl
 
 {% include "workflow/read_data_polars.j2" %}
 
+
+{{ macros.printing(true) }}
 
 df = missing_integers_as_float(read_data({{ (filename or 'your_data_file.csv') | tojson }}{{ main_read_kwargs if main_read_kwargs is defined else '' }}))
 df_original = df

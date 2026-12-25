@@ -9,6 +9,7 @@ from __future__ import annotations
 
 {% endif %}
 import re
+import sys
 import unicodedata
 import warnings
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -35,6 +36,8 @@ import pandas as pd
 
 {% include "workflow/read_data_pandas.j2" %}
 
+
+{{ macros.printing() }}
 
 df = missing_integers_as_float(read_data({{ (filename or 'your_data_file.csv') | tojson }}{{ main_read_kwargs if main_read_kwargs is defined else '' }}))
 df_original = df.copy()

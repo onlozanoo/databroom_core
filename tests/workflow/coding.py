@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, NamedTuple, Tuple
 
 import pandas as pd
+import polars as pl
 
 from databroom import workflow as wf
 from databroom.core import custom
@@ -127,7 +128,7 @@ def executed(text, folder):
     space, said, before = {"__name__": "__main__"}, io.StringIO(), os.getcwd()
     try:
         os.chdir(folder)
-        with contextlib.redirect_stdout(said), warnings.catch_warnings():
+        with contextlib.redirect_stdout(said), warnings.catch_warnings(), pl.Config():  # which the script changes
             warnings.simplefilter("ignore")
             exec(compile(text, str(file), "exec"), space)  # the code under test
     finally:

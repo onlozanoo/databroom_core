@@ -246,12 +246,12 @@ class PythonTarget:
     def imports(self) -> str:
         """What the script imports, before anything else."""
         if self.language == "broom":
-            return "import datetime\n\nfrom databroom import Broom"
+            return "import datetime\nimport sys\n\nfrom databroom import Broom"
         extra = "import pandas as pd\n" if self.language == "polars" and "pickle" in self.state.data.get(
             "kinds", ()) else ""
         own_import = "import numpy as np\nimport pandas as pd" if self.language == "pandas" else (
             f"{extra}import polars as pl")
-        return ("import datetime\nimport re\nimport unicodedata\nimport warnings\n"
+        return ("import datetime\nimport re\nimport sys\nimport unicodedata\nimport warnings\n"
                 f"from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple\n\n{own_import}")
 
     def finish(self, body: str) -> Dict[str, Any]:
@@ -264,10 +264,12 @@ class PythonTarget:
         taken: Set[str] = {*keyword.kwlist, *dir(builtins), *own.RESERVED[self.language], "exc", "key", "item"}
         for text in (known, given["own_code"]):
             taken |= set(own.bindings(text))
-        imports = self.imports()
-        if self.language == "broom" and not re.search(r"\bdatetime\b", body + given["own_code"]):
-            imports = imports.replace("import datetime\n\n", "")
-        return {"body": body, "taken": taken, "prelude": prelude, "imports": imports, **given,
+        imports, prints = self.imports(), "print(" in body
+        if self.language == "broom":
+            used = {"sys": prints, "datetime": re.search(r"\bdatetime\b", body + given["own_code"])}
+            for name in (name for name, there in used.items() if not there):
+                imports = imports.replace(f"import {name}\n", "").lstrip("\n")
+        return {"body": body, "taken": taken, "prelude": prelude, "imports": imports, "prints": prints, **given,
                 "kinds": self.state.data.get("kinds", set())}
 
     def show(self, pieces: Iterable[Tuple[str, Optional[str], str, str, bool]]) -> str:

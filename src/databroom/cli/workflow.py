@@ -1,6 +1,7 @@
 """``databroom workflow``: run a workflow file without an interface."""
 
 import json
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
@@ -203,7 +204,8 @@ def code_command(
                                     sql_tables=tables, sql_order_column=sql_order_column)
         text = code.notebook() if output is not None and output.suffix.lower() == ".ipynb" else code.code
         if output is None:
-            typer.echo(text, nl=False)
+            # what goes to a file or another program is UTF-8, as a script is read, and not in the code page of Windows
+            typer.echo(text if sys.stdout.isatty() else text.encode("utf-8"), nl=False)
         else:
             output.write_text(text, encoding="utf-8")
     except wf.UntranslatableWorkflowError as exc:

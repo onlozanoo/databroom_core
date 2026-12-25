@@ -142,7 +142,7 @@ def test_the_generated_script_gives_the_same_data(files, tmp_path, language):
     path = tmp_path / "script.py"
     path.write_text(script + f"\n{save}({out!r})\n", encoding="utf-8")
     result = subprocess.run([sys.executable, str(path)], capture_output=True, text=True, encoding="utf-8",
-                            cwd=tmp_path, env={**os.environ, "PYTHONIOENCODING": "utf-8"})  # polars prints box drawing
+                            cwd=tmp_path, env={**os.environ, "PYTHONIOENCODING": "ascii"})  # it prints with any one
     assert result.returncode == 0, result.stderr
     _same(pd.read_parquet(out))
 
