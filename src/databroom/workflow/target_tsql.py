@@ -13,7 +13,7 @@ from databroom.core.expr.printers import _is_int_dtype, sql_ident, sql_string
 from databroom.generators.emitters import EmitState, Unsupported, comment_lines, get_emitter, lower, steps_from_history
 from databroom.generators.emitters.tsql import DST, ROW, SRC
 from databroom.workflow.scalars import Scalar, tsql_scalar
-from databroom.workflow.tree import Names
+from databroom.workflow.tree import Names, Note
 from databroom.workflow.variables import TSQL
 
 _TYPES = {"float": "FLOAT", "integer": "BIGINT", "string": "NVARCHAR(4000)", "bool": "BIT", "date": "DATE"}
@@ -43,7 +43,7 @@ class TsqlTarget:
     fold = staticmethod(str.lower)
 
     def __init__(self, names: Names, tables: Optional[Mapping[str, str]], order_column: Optional[str],
-                 notes: List[str]):
+                 notes: List[Note]):
         self.names = names
         self.given, self.order_column, self.notes = dict(tables or {}), order_column, notes
         self.state = EmitState(language="tsql")
@@ -106,8 +106,8 @@ class TsqlTarget:
         table = self.given.get(called)
         if table is None:
             table = f"[dbo].{sql_ident(called)}"
-            self.notes.append(f"The data of '{called}' is read from the table {table}: load it there, or change the "
-                              "name of the table")
+            self.notes.append(Note(f"The data of '{called}' is read from the table {table}: load it there, or change "
+                                   "the name of the table", "sql_table", source=called, table=table))
         columns, dtypes, _ = schema
         self._schemas[name] = list(columns), dict(zip(columns, dtypes))
         order = sql_ident(self.order_column) if self.order_column else "(SELECT NULL)"

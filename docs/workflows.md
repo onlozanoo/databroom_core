@@ -854,10 +854,12 @@ code.code                    # the script
 code.notebook()              # the text of an .ipynb file, with a cell for each node, branch or loop
 code.spans                   # the lines each node wrote: CodeSpan(node="large", first=61, last=63, inside=None)
 code.notes, code.problems    # what the script does in another way, and what the language cannot do
+code.notes[0].code           # each note is a text, with a code and its values to say it in other words
 ```
 
 The script has the nodes one after the other, and each output of a node is a variable called as its node, its source or
-its output. The [parameters](#parameters) are at the top, with the value they have now. A decision is an `if`, with the
+its output. A node is called as its `label`, if it has one, or as `names={"n_1": "Large loans"}` says; else, as its id
+(`code.names`). The [parameters](#parameters) are at the top, with the value they have now. A decision is an `if`, with the
 nodes of each branch inside, and a loop is a loop. What comes from the data (a `value` node, a measure, a collection) is
 computed by the script, not written with the number it gives today. Each operation is written as in the code of
 [a pipeline](pipelines.md), and the script gives the same tables as `run_workflow`.
@@ -873,12 +875,15 @@ computed by the script, not written with the number it gives today. Each operati
 - **The data.** Databroom's own script needs none. The others depend on the columns and the types of every table, so
   all the nodes are computed once, with the whole data, also those of the branches that are not taken now. A script is
   good for other data with the same columns and types. The functions of the user run for it only when your code
-  [allows it](custom-operations.md) (`--trust-code`).
+  [allows it](custom-operations.md) (`--trust-code`). `cancel`, a function that is called before each node, gives it up
+  when it says `True` (`cancelled`).
 - **A part.** `scope` and `targets` (`--scope`, `--target`) are those of `plan_nodes`: the code of a node has that of
   all it depends on.
 - **What a language cannot do** is never written as something else: `UntranslatableWorkflowError` (code
-  `untranslatable`) has all the nodes and the reasons in `problems`. With `strict=False` (`--allow-partial-code`) the
-  script is written with an error in the place of each of those nodes, so it stops there.
+  `untranslatable`) has all the nodes and the reasons in `problems`; when the language has nothing for what a node does,
+  the problem also has a `code`: `loop`, `decision`, `branches`, `join_branches`, `expected_columns`, `rules`, `text`,
+  `alternative`, `function` or `loop_summary`. With `strict=False` (`--allow-partial-code`) the script is written with an
+  error in the place of each of those nodes, so it stops there.
 - **What it does in another way** is in `notes` and at the top of the script: it does not try again a node that fails,
   nor goes on with the other branches; a frozen node is read from its snapshot; a table with no file is read from a
   Parquet file with its name; all of it works in one engine; a loop over an empty table stops; and a few parameters of
@@ -905,6 +910,7 @@ file, in `export_preferences`:
 order = workflow.export_order(flow)
 order.nodes       # ("n_clients", "n_loans", "large", "joined", "out_totals")
 order.choices     # {"n_clients": ("n_loans",)}: where another node could go, and which ones
+order.needs       # {"large": ("n_loans",), ...}: the nodes that each one has to go after
 flow = workflow.with_export_order(flow, "assisted", ["n_loans"])     # another workflow, with that preference
 ```
 
@@ -931,5 +937,5 @@ connection:
 | Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `live_component`, `bound_values`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
 | Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result, or `checks_failed` when its table does not meet a critical rule. `run_round`: also `no_rounds`, `unknown_round`, `inputs_failed`, `cancelled` |
 | Taking a snapshot | `invalid_request`, `no_data`, `not_kept`, `fallback_used`, `changed`, `snapshot_failed` |
-| Writing its code | `untranslatable` (its `problems` are the nodes and the reasons), `invalid_order` and the codes of planning |
+| Writing its code | `untranslatable` (its `problems` are the nodes and the reasons), `invalid_order`, `cancelled` and the codes of planning |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish`; `publish_table`: `not_publishable`, `no_data`, `not_kept`, `snapshot_failed` |

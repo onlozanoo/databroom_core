@@ -14,7 +14,7 @@ from tests.workflow.branching import assert_, branch, if_, measured
 from tests.workflow.coding import EVERY, PYTHON, asked, code_of
 from tests.workflow.graphs import edge, flow, operation, output, source
 from tests.workflow.graphs_own import custom, macro
-from tests.workflow.looping import derived, entry, gives, loop, row, shows
+from tests.workflow.looping import alone, derived, entry, gives, loop, row, shows
 
 assert coded.__all__
 
@@ -47,26 +47,28 @@ def refused(workflow, language, folder, **options):
 
 # -- what a language cannot do -------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("language,node,reason", [
-    ("tsql", if_("d"), "chooses between branches"),
-    ("tsql", shows("d", "hello"), "says a text"),
-    ("tsql", assert_("d", {"type": "unique", "columns": ["loan_id"]}), "checks the rules"),
-    ("r", assert_("d", {"type": "unique", "columns": ["loan_id"]}), "checks the rules"),
-    ("tsql", loop("d", *row(entry(), gives())), "it is a loop"),
-    ("r", loop("d", *row(entry(), gives())), "it is a loop"),
-    ("r", custom("d"), "a function of the user"),
-    ("tsql", custom("d"), "a function of the user"),
-    ("tsql", operation("d", "transform_text", columns=["segment"], steps=["remove_accents"]), "remove_accents"),
-    ("r", {**where("d", "balance > 1"), "on_error": {"fallback": "input"}}, "alternative"),
-    ("tsql", {**where("d", "balance > 1"), "on_error": {"fallback": "input"}}, "alternative"),
+@pytest.mark.parametrize("language,node,reason,code", [
+    ("tsql", if_("d"), "chooses between branches", "decision"),
+    ("tsql", shows("d", "hello"), "says a text", "text"),
+    ("tsql", assert_("d", {"type": "unique", "columns": ["loan_id"]}), "checks the rules", "rules"),
+    ("r", assert_("d", {"type": "unique", "columns": ["loan_id"]}), "checks the rules", "rules"),
+    ("tsql", loop("d", *row(entry(), gives())), "it is a loop", "loop"),
+    ("r", loop("d", *row(entry(), gives())), "it is a loop", "loop"),
+    ("r", custom("d"), "a function of the user", "function"),
+    ("tsql", custom("d"), "a function of the user", "function"),
+    ("tsql", operation("d", "transform_text", columns=["segment"], steps=["remove_accents"]), "remove_accents", None),
+    ("r", {**where("d", "balance > 1"), "on_error": {"fallback": "input"}}, "alternative", "alternative"),
+    ("tsql", {**where("d", "balance > 1"), "on_error": {"fallback": "input"}}, "alternative", "alternative"),
 ])
-def test_what_a_language_cannot_say_is_refused_with_its_node(tmp_path, language, node, reason):
+def test_what_a_language_cannot_say_is_refused_with_its_node(tmp_path, language, node, reason, code):
     coding.files(tmp_path, loans=coding.LOANS.replace("6,40,,50", "6,40,SME,50"))
     workflow = flow([source("s", "loans"), node, output("All")], [edge("s", "d"), edge("s", "All")])
     with own_code.trusted(), pytest.raises(wf.UntranslatableWorkflowError) as caught:
         wf.workflow_code(workflow, language, inputs={"loans": str(tmp_path / "loans.csv")})
     problem, = caught.value.problems
-    assert problem.node == "d" and reason in problem.reason
+    assert problem.node == "d" and reason in problem.reason and problem.code == code
+    partial = wf.workflow_code(workflow, language, inputs={"loans": str(tmp_path / "loans.csv")}, strict=False)
+    assert partial.to_dict()["problems"] == [{"node": "d", "inside": None, "reason": problem.reason, "code": code}]
 
 
 def test_every_problem_is_said_at_once(tmp_path):
@@ -267,12 +269,15 @@ def test_what_the_script_does_in_another_way_is_in_its_notes(tmp_path):
     assert any("the script stops" in note for note in code.notes)
     text = " ".join(line_.lstrip("# ") for line_ in code.code.split("\n"))
     assert all(note in text for note in code.notes)  # and in the script
+    assert [(note.code, note.values) for note in code.notes] == [("no_retry", {"node": "n"}), ("error_policy", {})]
+    assert code.to_dict()["notes"][0] == {"code": "no_retry", "values": {"node": "n"}, "text": str(code.notes[0])}
 
 
 def test_a_table_given_in_memory_is_read_from_a_file(tmp_path):
     table = pd.DataFrame({"loan_id": [1, 2], "balance": [5.0, 0.5]})
     code = wf.workflow_code(line(where("n", "balance > 1")), "pandas", inputs={"loans": table})
     assert "'loans.parquet'" in code.notes[0]
+    assert code.notes[0].values == {"source": "loans", "file": "loans.parquet"}
     table.to_parquet(tmp_path / "loans.parquet")
     space, _ = coding.executed(code.code, tmp_path)
     assert space["out"]["loan_id"].tolist() == [1]
@@ -283,6 +288,7 @@ def test_the_tables_of_the_server(tmp_path):
     plain = written(workflow, "sql", tmp_path)
     assert "FROM [dbo].[loans];" in plain.code and any("[dbo].[loans]" in note for note in plain.notes)
     assert "(SELECT NULL)" in plain.code
+    assert (plain.notes[0].code, plain.notes[0].values) == ("sql_table", {"source": "loans", "table": "[dbo].[loans]"})
     own = written(workflow, "sql", tmp_path, sql_tables={"loans": "[risk].[Loans]"}, sql_order_column="loan_id")
     assert "FROM [risk].[Loans];" in own.code and not own.notes and "(SELECT NULL)" not in own.code
     assert "ORDER BY [loan_id]" in own.code
@@ -293,6 +299,98 @@ def test_the_databroom_script_works_in_the_engine_that_is_asked(tmp_path):
     code = written(workflow, "broom", tmp_path, engine="polars")
     space, _ = coding.executed(code.code, tmp_path)
     assert type(space["out"]).__module__.startswith("polars")
+
+
+def test_the_engine_by_default_is_that_of_a_workflow_that_sets_none(tmp_path):
+    document = line(where("n", "balance > 1")).document
+    for own, wanted in ((None, "polars"), ("pandas", "pandas")):
+        document["execution"] = {} if own is None else {"engine": own}
+        code = written(wf.parse_workflow(document), "broom", tmp_path, default_engine="polars")
+        assert f"engine='{wanted}'" in code.code
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_who_asks_for_the_code_can_give_it_up(tmp_path, inside):
+    workflow = line(where("a", "balance > 1"), where("b", "balance > 2"))
+    if inside:
+        workflow = flow([source("s", "loans"), loop("l", *row(entry(), where("a", "balance > 1"), gives()))],
+                        [edge("s", "l", "input")])
+    asked_, total = [], []
+    assert written(workflow, "pandas", tmp_path, cancel=lambda: bool(total.append(1))).code
+    for number in range(1, len(total) + 1):  # at any moment, also when all is computed
+        asked_.clear()
+        with pytest.raises(wf.WorkflowError) as caught:
+            written(workflow, "pandas", tmp_path, cancel=lambda: asked_.append(1) or len(asked_) == number)
+        assert caught.value.code == "cancelled" and len(asked_) == number
+    assert written(workflow, "python", tmp_path, cancel=lambda: True).code  # nothing is computed for it
+
+
+# -- what it calls the nodes ---------------------------------------------------------------------------------------
+
+AWKWARD = 'print "{x}" \\ it\'s\n # año'
+
+
+def every_id(workflow):
+    inside = [inner for node in workflow.nodes for inner in (node["config"].get("body") or {}).get("nodes", [])]
+    return [node["id"] for node in (*workflow.nodes, *inside)]
+
+
+@pytest.mark.parametrize("name", coding.cases_of("pandas"))
+def test_whatever_the_nodes_are_called_the_script_does_the_same(tmp_path, name):
+    workflow, options = asked(name, tmp_path)
+    plain = code_of(workflow, "pandas", options)
+    named = code_of(workflow, "pandas", {**options, "names": dict.fromkeys(every_id(workflow), AWKWARD)})
+    one, _ = coding.executed(plain.code, tmp_path)
+    other, _ = coding.executed(named.code, tmp_path)
+    assert named.order == plain.order and [span.node for span in named.spans] == [span.node for span in plain.spans]
+    assert all(title.startswith("print") for title in named.names.values())
+    assert len(set(named.names.values())) == len(named.names)
+    for node_id, ports in plain.variables.items():
+        for port, variable in ports.items():
+            had, has = one.get(variable), other.get(named.variables[node_id][port])
+            assert (had is None) == (has is None)
+            if hasattr(had, "columns"):
+                assert coding.normalize(had) == coding.normalize(has)
+
+
+@pytest.mark.parametrize("language", EVERY)
+def test_a_node_is_called_as_its_label_or_as_who_asks_says(tmp_path, language):
+    big = {**where("n_1", "balance > 1"), "label": "Large loans"}
+    workflow = flow([source("s_0", "loans"), big, where("n_2", "balance > 2"), where("n_3", "balance > 3"),
+                     output("out")], [edge("s_0", "n_1"), edge("n_1", "n_2"), edge("n_2", "n_3"), edge("n_3", "out")])
+    code = written(workflow, language, tmp_path, names={"s_0": "Loans of today", "n_2": "filter_rows",
+                                                        "n_3": "filter_rows"})
+    assert code.names == {"s_0": "Loans of today", "n_1": "Large loans", "n_2": "filter_rows", "n_3": "filter_rows 2",
+                          "out": "out"}
+    mark = "--" if language == "tsql" else "#"
+    for heading in ("Loans of today: source", "Large loans: filter_rows", "filter_rows", "filter_rows 2: filter_rows"):
+        assert f"\n{mark} {heading}\n" in code.code
+    called = [ports["result"].lstrip("#") for node_id, ports in code.variables.items() if node_id[-1] in "123"]
+    assert called == ["large_loans", "filter_rows", "filter_rows_2"] and "n_1" not in code.code
+    if language == "tsql":
+        assert "FROM [dbo].[Loans of today];" in code.code
+        own = written(workflow, "sql", tmp_path, names={"s_0": "Loans of today"}, sql_tables={"loans": "[Loans]"})
+        assert "FROM [Loans];" in own.code
+    else:
+        titles = cells(code.notebook(), "markdown")
+        assert "## `Large loans`: filter_rows" in titles and "## `filter_rows`" in titles
+        assert not any("# Large loans" in cell for cell in cells(code.notebook()))
+
+
+def test_what_the_script_says_of_a_node_has_its_name(tmp_path):
+    node = {**where("n_1", "balance > 1"), "on_error": {"retries": 1}}
+    code = written(line(node), "pandas", tmp_path, names={"n_1": "Large"})
+    assert code.notes[0] == "'Large': the script does not try again when it fails"
+    assert code.notes[0].values == {"node": "n_1"}
+    failing = alone(loop("n_2", *row(entry(), where("n_3", "nothing > 1"), gives())))
+    names = {"n_2": "By segment", "n_3": "Wrong"}
+    problem, = [item for item in written(failing, "pandas", tmp_path, names=names, strict=False).problems
+                if item.node == "n_2"]
+    assert problem.inside is None and problem.reason.startswith("what it does with this data is not known: 'Wrong' "
+                                                                "fails in the round 1")
+    fine = alone(loop("n_2", *row(entry(), where("n_3", "balance > 1"), gives())))
+    refusing = written(fine, "r", tmp_path, names=names, strict=False)
+    assert "databroom: 'By segment': it is a loop" in refusing.code and "n_2" not in refusing.code
 
 
 # -- rules and failures --------------------------------------------------------------------------------------------

@@ -5,10 +5,11 @@ the other share a block, and a variable made in one branch and used after it is 
 run.
 """
 
+import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from databroom.workflow.blocks import Condition, Conditions, kept_open
 
@@ -55,8 +56,35 @@ def _identifier(hint: str) -> str:
     return text if text and not text[0].isdigit() else f"t_{text}" if text else "table"
 
 
+def in_text(text: str) -> str:
+    """A text as it is inside the ``f"..."`` of a script in Python."""
+    return json.dumps(text, ensure_ascii=False)[1:-1].replace("{", "{{").replace("}", "}}")
+
+
 def with_real_names(code: str, chosen: Mapping[str, str]) -> str:
     return _NAME.sub(lambda match: chosen[match.group()], code)
+
+
+class Note(str):
+    """What a script does in another way than the workflow, in words. ``code`` and ``values`` (``node``: the one it is
+    about) are for who says it in other words."""
+
+    code: str
+    values: Dict[str, str]
+
+    def __new__(cls, text: str, code: str, **values: str) -> "Note":
+        note = super().__new__(cls, text)
+        note.code, note.values = code, values
+        return note
+
+    def renamed(self, chosen: Mapping[str, str]) -> "Note":
+        """The note with the names that the variables got."""
+        return Note(with_real_names(self, chosen), self.code,
+                    **{name: with_real_names(value, chosen) for name, value in self.values.items()})
+
+    def to_dict(self) -> Dict[str, Any]:
+        """The note as JSON data."""
+        return {"code": self.code, "text": str(self), "values": dict(self.values)}
 
 
 # ---------------------------------------------------------------------------

@@ -31,10 +31,36 @@ from databroom.workflow.show import SHOW, _pieces
 from databroom.workflow.sources import Source
 from databroom.workflow.trace import (MAIN, MEASURE, RULES, Fact, Facts, Schema, Step, alias_of, measuring_step,
                                       rows_rules, rules_step, static_values, steps_of)
-from databroom.workflow.tree import Block, Names, Tree
+from databroom.workflow.tree import Block, Names, Note, Tree, in_text
 from databroom.workflow.variables import Fixed, Variable, stand_in, with_names
 
 MakeSteps = Callable[[Mapping[str, Tuple[Optional[str], Any]]], List[Step]]
+Titles = Mapping[Tuple[Optional[str], str], str]  # the loop a node is in, and the node -> what the script calls it
+
+
+def titles_of(workflow: WorkflowDefinition, names: Optional[Mapping[str, str]] = None) -> Titles:
+    """What the script calls each node: what ``names`` says for its id, its label or, without them, its id. No two nodes
+    of the same graph are called the same."""
+    found: Dict[Tuple[Optional[str], str], str] = {}
+    graphs: List[Tuple[Optional[str], Sequence[Mapping[str, Any]]]] = [(None, workflow.nodes)]
+    graphs += [(node["id"], (node["config"].get("body") or {}).get("nodes") or ()) for node in workflow.nodes
+               if node["kind"] == FOR_EACH]
+    for inside, nodes in graphs:
+        used, given = set(), {}
+        for node in nodes:
+            title = " ".join(str((names or {}).get(node["id"]) or node.get("label") or "").split())
+            if title:
+                given[node["id"]] = title
+            else:
+                used.add(node["id"])
+                found[inside, node["id"]] = node["id"]
+        for node_id, title in given.items():
+            called, number = title, 2
+            while called in used:
+                called, number = f"{title} {number}", number + 1
+            used.add(called)
+            found[inside, node_id] = called
+    return found
 
 
 @dataclass(frozen=True)
@@ -44,10 +70,20 @@ class Problem:
     node: str
     reason: str
     inside: Optional[str] = None
+    #: What of the node the language has not, for who says it in other words; None: only ``reason`` says it
+    code: Optional[str] = None
 
     def __str__(self) -> str:
         where = f"'{self.node}' (inside '{self.inside}')" if self.inside else f"'{self.node}'"
         return f"{where}: {self.reason}"
+
+
+class NotInLanguage(Unsupported):
+    """The language has nothing for what a node does, whatever the data is. ``code``: what that is."""
+
+    def __init__(self, reason: str, code: str):
+        super().__init__(reason)
+        self.code = code
 
 
 @dataclass
@@ -107,25 +143,28 @@ class Writer:
     """Writes a workflow with a target.
 
     ``facts``: what is known of its data (``None`` for a target that does not need it); ``sources`` and ``pinned``:
-    where the data is; ``known``: the parameters."""
+    where the data is; ``known``: the parameters; ``titles``: what it calls each node (:func:`titles_of`)."""
 
     def __init__(self, target: Any, names: Names, facts: Optional[Facts], sources: Mapping[str, Source],
-                 pinned: Mapping[str, Mapping[str, Any]], known: Sequence[ParameterValue]):
-        self.target, self.names, self.facts = target, names, facts
+                 pinned: Mapping[str, Mapping[str, Any]], known: Sequence[ParameterValue], titles: Titles):
+        self.target, self.names, self.facts, self.titles = target, names, facts, titles
         self.sources, self.pinned = sources, pinned
         self.known = {item.id: item for item in known}
         self.tree = Tree()
         self.problems: List[Problem] = []
-        self.notes: List[str] = []
+        self.notes: List[Note] = []
         self.parameters: Dict[str, Variable] = {}
         self.results: List[Given] = []
         self.variables: Dict[str, Dict[str, str]] = {}  # the variable of each output of a node: node -> output -> name
         self._decisions: Dict[Tuple[Optional[str], str], str] = {}
         self._called: Dict[Tuple[Optional[str], str, str], str] = {}  # what a switch calls each of its outputs
 
-    def note(self, text: str) -> None:
+    def note(self, text: str, code: str, **values: str) -> None:
         if text not in self.notes:
-            self.notes.append(text)
+            self.notes.append(Note(text, code, **values))
+
+    def _as(self, scope: _Scope, node: Mapping[str, Any]) -> str:
+        return self.titles[scope.inside, node["id"]]
 
     # -- going through it ------------------------------------------------------------------------------
     def write(self, workflow: WorkflowDefinition, order: Sequence[str], targets: Sequence[str] = ()) -> None:
@@ -148,7 +187,12 @@ class Writer:
                     and scope.nodes[place[0]]["kind"] not in (*DECISION_KINDS, SHOW)]
             several = {node_id for number, (node_id, _) in enumerate(ends) if node_id in {
                 item for item, _ in ends[:number]}}
-            found = [(" ".join(place).replace(OUT, "") if place[0] in several else place[0], place) for place in ends]
+            found = []
+            for node_id, port in ends:
+                name = self.titles[None, node_id]
+                inner = port.removeprefix(OUT)
+                found.append((f"{name} {self.titles.get((node_id, inner), inner)}" if node_id in several else name,
+                              (node_id, port)))
         for name, place in found:
             if place in scope.tables:
                 needed = scope.needs.of(place[0]) if place[1] == "input" else scope.needs.through(*place)
@@ -183,25 +227,25 @@ class Writer:
         try:
             self._written(scope, node)
         except (Unsupported, UntranslatableStepError) as exc:
-            self._refused(scope, node, getattr(exc, "reason", str(exc)))
+            self._refused(scope, node, getattr(exc, "reason", str(exc)), getattr(exc, "code", None))
 
-    def _refused(self, scope: _Scope, node: Mapping[str, Any], reason: str) -> None:
-        problem = Problem(node["id"], reason, scope.inside)
-        self.problems.append(problem)
-        makes = []
+    def _refused(self, scope: _Scope, node: Mapping[str, Any], reason: str, code: Optional[str] = None) -> None:
+        self.problems.append(Problem(node["id"], reason, scope.inside, code))
+        title, makes = self._as(scope, node), []
+        said = Problem(title, reason, scope.inside and self.titles[None, scope.inside])
         for port in ports_of(dict(node))[1] or []:
             place = node["id"], port.name
             if port.type == "dataset":
-                makes.append(scope.tables.setdefault(place, self.names.new(node["id"])))
+                makes.append(scope.tables.setdefault(place, self.names.new(title)))
             else:
-                variable = scope.values.setdefault(place, Variable(self.names.new(node["id"]), port.type))
+                variable = scope.values.setdefault(place, Variable(self.names.new(title), port.type))
                 makes.append(variable.name)
         if node["kind"] in DECISION_KINDS:
-            makes.append(self._decisions.setdefault((scope.inside, node["id"]), self.names.new(node["id"])))
-        self._add(scope, node, [self._title(node), self.target.refuse(f"databroom: {problem}")], makes)
+            makes.append(self._decisions.setdefault((scope.inside, node["id"]), self.names.new(title)))
+        self._add(scope, node, [self._heading(scope, node), self.target.refuse(f"databroom: {said}")], makes)
 
-    def _title(self, node: Mapping[str, Any]) -> str:
-        config, what = node["config"], node["kind"]
+    def _heading(self, scope: _Scope, node: Mapping[str, Any]) -> str:
+        config, what, title = node["config"], node["kind"], self._as(scope, node)
         if "snapshot" in node:
             what = "a table that was saved"
         elif node["kind"] in ("operation", "combine", "validation"):
@@ -217,7 +261,7 @@ class Writer:
             what = f"{config['measure']}{' of ' + config['column'] if config.get('column') else ''}"
         elif node["kind"] == "output":
             what = "output"
-        return " ".join(f"{self.target.comment} {node['id']}: {what}".split())
+        return " ".join(f"{self.target.comment} {title}{'' if what == title else f': {what}'}".split())
 
     def _comments(self, scope: _Scope, node: Mapping[str, Any]) -> List[str]:
         """What somebody wrote next to the node."""
@@ -228,12 +272,13 @@ class Writer:
         return lines
 
     def _begin(self, scope: _Scope, node: Mapping[str, Any]) -> List[str]:
-        return [self._title(node), *self._comments(scope, node)]
+        return [self._heading(scope, node), *self._comments(scope, node)]
 
     def _table(self, scope: _Scope, edge: Mapping[str, Any]) -> str:
         place = edge["from"]["node"], edge["from"]["port"]
         if place not in scope.tables:
-            raise Unsupported(f"it uses '{place[1]}' of '{place[0]}', which is not a table of the script")
+            raise Unsupported(f"it uses '{place[1]}' of '{self.titles[scope.inside, place[0]]}', which is not a table "
+                              "of the script")
         return scope.tables[place]
 
     def _new_table(self, scope: _Scope, node: Mapping[str, Any], port: str, hint: str) -> str:
@@ -264,7 +309,7 @@ class Writer:
             return list(self.target.take_size(name, table, source["type"]))
         if source["measure"] == ONLY:
             return list(self.target.take(name, table, source["column"], source["type"]))
-        found = self.names.new(f"{node['id']}_found")
+        found = self.names.new(f"{self._as(scope, node)}_found")
         text = self._steps(scope, node, part, lambda values: [measuring_step(source)], table, {}, found, {})
         inline = self.target.inline(text, found)
         if inline is not None:
@@ -349,9 +394,9 @@ class Writer:
                 return str(self.target.operation(records, tables, src, dst,
                                                  state if state is not None else copy.deepcopy(self.target.state)))
 
-            text, used, lacking = self._with_variables(node, emit, used, values, fact is not None)
+            text, used, lacking = self._with_variables(scope, node, emit, used, values, fact is not None)
             texts.append("\n".join([*(line for target in lacking for line in self.target.fail_without(
-                used[target].name, f"'{node['id']}': '{target}' has no value")), text]))
+                used[target].name, f"'{self._as(scope, node)}': '{target}' has no value")), text]))
             if fact is None or fact is (facts or [None])[0]:
                 emit(self._complete(used, values), self.target.state)  # what it needs of the rest of the script
         if len(set(texts)) > 1:
@@ -372,8 +417,9 @@ class Writer:
         return {**{target: (item.kind, stand_in(item.kind, 70 + number) if item.kind != "bool" else True)
                    for number, (target, item) in enumerate(variables.items())}, **values}
 
-    def _with_variables(self, node: Mapping[str, Any], emit: Callable[..., str], variables: Mapping[str, Variable],
-                        values: Mapping[str, Any], known: bool) -> Tuple[str, Dict[str, Variable], List[str]]:
+    def _with_variables(self, scope: _Scope, node: Mapping[str, Any], emit: Callable[..., str],
+                        variables: Mapping[str, Variable], values: Mapping[str, Any],
+                        known: bool) -> Tuple[str, Dict[str, Variable], List[str]]:
         """The code with the names of the values that can be variables in it, which ones they are, and those it cannot
         do without. A parameter that cannot is written with its value; what comes from the data cannot be, because it
         may change."""
@@ -393,8 +439,8 @@ class Writer:
                 if variable.from_data:
                     raise Unsupported(f"'{target}' takes a value that comes from the data, and in this language "
                                       f"{exc}") from None
-                self.note(f"'{node['id']}': '{target}' is written with the value it has now, and does not change with "
-                          "the parameter")
+                self.note(f"'{self._as(scope, node)}': '{target}' is written with the value it has now, and does not "
+                          "change with the parameter", "value_now", node=node["id"], target=target)
         lacking = []
         try:
             return with_names(code, emit, good, given, known, lacking), good, lacking
@@ -416,14 +462,14 @@ class Writer:
             lines += self.target.source(source, others[alias], self._schema(scope, node, alias), alias)
             self._read_notes(alias, source)
         port = ports_of(node)[1][0].name
-        name = self.names.new(node["id"])
+        name = self.names.new(self._as(scope, node))
 
         def make(values: Mapping[str, Any]) -> List[Step]:
             return steps_of(with_values(node, values), unnamed)
 
         if node["kind"] == "custom" and node["config"]["operation"] == custom.OPERATION \
                 and not self.target.own_functions:
-            raise Unsupported("it is a function of the user, written in Python")
+            raise NotInLanguage("it is a function of the user, written in Python", "function")
         text = self._steps(scope, node, MAIN, make, src, others, name, variables)
         scope.tables[node["id"], port] = name
         self._try(scope, node, [*lines, text], name)
@@ -432,18 +478,23 @@ class Writer:
         """The lines of a node that makes a table, and what goes on in its place when it fails."""
         rule = node.get("on_error") or {}
         if rule.get("retries"):
-            self.note(f"'{node['id']}': the script does not try again when it fails")
+            self._no_retry(scope, node)
         fallback = rule.get("fallback")
         if fallback:
             if not self.target.alternatives:
-                raise Unsupported(f"it has an alternative for when it fails, and {self.target.scripts} have none")
+                raise NotInLanguage(f"it has an alternative for when it fails, and {self.target.scripts} have none",
+                                    "alternative")
             edges = scope.edges[node["id"]].get(FALLBACK, []) if fallback == "connection" else [scope.into(node)[0][1]]
             origin, port = edges[0]["from"]["node"], edges[0]["from"]["port"]
             other = self._table(scope, edges[0])
             may_not = [item for item in self._conditions(scope.needs.through(origin, port))
                        if item not in scope.needs.of(node["id"])]
-            lines = self.target.instead(lines, node["id"], name, other, bool(may_not))
+            lines = self.target.instead(lines, self._as(scope, node), name, other, bool(may_not))
         self._add(scope, node, [*self._begin(scope, node), *lines], [name])
+
+    def _no_retry(self, scope: _Scope, node: Mapping[str, Any]) -> None:
+        self.note(f"'{self._as(scope, node)}': the script does not try again when it fails", "no_retry",
+                  node=node["id"])
 
     # -- each kind of node -----------------------------------------------------------------------------
     def _written(self, scope: _Scope, node: Dict[str, Any]) -> None:
@@ -479,10 +530,12 @@ class Writer:
         given = {key for key, value in (source.get("read_options") or {}).items() if value not in (None, "")}
         left = sorted(given - {*READ_OPTIONS, "delimiter", "separator"})
         if left:
-            self.note(f"'{name}': the script does not repeat these options for reading the file: {', '.join(left)}")
+            self.note(f"'{name}': the script does not repeat these options for reading the file: {', '.join(left)}",
+                      "read_options", source=name, options=", ".join(left))
         by_name = _source_type({"path": source["path"]})
         if self.target.language in ("pandas", "polars") and source.get("file_type") not in (None, by_name):
-            self.note(f"'{name}': the file is a {source['file_type']}, and the script reads it as its extension says")
+            self.note(f"'{name}': the file is a {source['file_type']}, and the script reads it as its extension says",
+                      "file_type", source=name, type=str(source["file_type"]))
 
     def _described(self, node_id: str, name: str) -> Dict[str, Any]:
         source = self.sources[node_id]
@@ -490,7 +543,7 @@ class Writer:
             return {}
         if source.path is None:
             self.note(f"'{name}': there is no file with its data. The script reads it from '{name}.parquet': save it "
-                      "there, or change the name of the file")
+                      "there, or change the name of the file", "no_file", source=name, file=f"{name}.parquet")
             return {"path": f"{name}.parquet", "file_type": "parquet"}
         found = {"path": source.path, "file_type": source.file_type, "read_options": source.read_options}
         self._read_notes(name, found)
@@ -502,7 +555,8 @@ class Writer:
         return None if facts is None else facts[0].read[alias]
 
     def _source(self, scope: _Scope, node: Dict[str, Any]) -> None:
-        called, source = node["config"]["source"], self.sources[node["id"]]
+        source, title = self.sources[node["id"]], self._as(scope, node)
+        called = node["config"]["source"] if title == node["id"] else title  # nobody gave it another name
         name = self.names.new(called)
         lines = list(self.target.source(self._described(node["id"], called), name, self._schema(scope, node), called))
         steps = [step for step in source.steps if step.get("enabled", True) is not False]
@@ -524,18 +578,19 @@ class Writer:
         self._try(scope, node, lines, name)
 
     def _frozen(self, scope: _Scope, node: Dict[str, Any]) -> None:
-        name = self.names.new(node["id"])
-        lines = list(self.target.source(self._described(node["id"], node["id"]), name, self._schema(scope, node),
-                                        node["id"]))
+        title = self._as(scope, node)
+        name = self.names.new(title)
+        lines = list(self.target.source(self._described(node["id"], title), name, self._schema(scope, node), title))
         for port in ports_of(node)[1]:
             scope.tables[node["id"], port.name] = name
         makes = [name]
         if node["kind"] == VALUE:
-            value = Variable(self.names.new(f"{node['id']}_value"), node["config"]["type"], from_data=True)
+            value = Variable(self.names.new(f"{title}_value"), node["config"]["type"], from_data=True)
             scope.values[node["id"], VALUE] = value
             lines += self.target.take(value.name, name, VALUE, value.kind)
             makes.append(value.name)
-        self.note(f"'{node['id']}': it is frozen, so the script reads the table that was saved")
+        self.note(f"'{title}': it is frozen, so the script reads the table that was saved", "frozen",
+                  node=node["id"])
         self._add(scope, node, [*self._begin(scope, node), *lines], makes)
 
     def _output(self, scope: _Scope, node: Dict[str, Any]) -> None:
@@ -553,11 +608,11 @@ class Writer:
 
     def _value(self, scope: _Scope, node: Dict[str, Any]) -> None:
         table = self._table(scope, scope.into(node)[0][1])
-        value = Variable(self.names.new(node["id"]), node["config"]["type"], from_data=True)
+        value = Variable(self.names.new(self._as(scope, node)), node["config"]["type"], from_data=True)
         lines = self._measured(scope, node, MAIN, node["config"], table, value.name)
         scope.values[node["id"], VALUE] = value
         if (node.get("on_error") or {}).get("retries"):
-            self.note(f"'{node['id']}': the script does not try again when it fails")
+            self._no_retry(scope, node)
         self._add(scope, node, [*self._begin(scope, node), *lines], [value.name])
 
     # -- decisions -------------------------------------------------------------------------------------
@@ -580,12 +635,12 @@ class Writer:
 
     def _decision(self, scope: _Scope, node: Dict[str, Any]) -> None:
         if not self.target.branches:
-            raise Unsupported(f"it chooses between branches, and {self.target.scripts} have none")
+            raise NotInLanguage(f"it chooses between branches, and {self.target.scripts} have none", "decision")
         node_id, config = node["id"], node["config"]
         edge = scope.into(node)[0][1]
         table = self._table(scope, edge)
         lines, variables = self._bound(scope, node, table)
-        chosen = self.names.new(node_id)
+        chosen = self.names.new(self._as(scope, node))
         self._decisions[scope.inside, node_id] = chosen
         if node["kind"] == IF:
             before, code = self._condition(node, config["condition"], variables)
@@ -622,7 +677,8 @@ class Writer:
                       self._called[scope.inside, node_id, case_port(case)]) for case in config["cases"]]
         connected = (node_id, OTHER) in scope.used or not any(place[0] == node_id for place in scope.used)
         return [*lines, *self.target.cases(chosen, tests, OTHER if connected else None,
-                                           f"'{node_id}': no case is met, and nothing is connected to 'other'")]
+                                           f"'{self._as(scope, node)}': no case is met, and nothing is connected to "
+                                           "'other'")]
 
     def _branch(self, scope: _Scope, node: Mapping[str, Any], edge: Mapping[str, Any]) -> str:
         """The table of a branch where it may have not run: nothing then."""
@@ -637,17 +693,19 @@ class Writer:
     def _joined(self, scope: _Scope, node: Dict[str, Any]) -> None:
         """A node that goes on without the branches that did not run."""
         if not self.target.branches:
-            raise Unsupported(f"it goes on with the branches that ran, and {self.target.scripts} have none")
+            raise NotInLanguage(f"it goes on with the branches that ran, and {self.target.scripts} have none",
+                                "branches")
         config, maybe = node["config"], node["id"] in scope.needs.maybe
         lines, variables = self._bound(scope, node)
         tables = [self._branch(scope, node, edge) for _, edge in scope.into(node)]
-        name = self.names.new(node["id"])
+        name = self.names.new(self._as(scope, node))
         if node["kind"] == SELECT:
             optional = {"optional": self.target.literal(True)} if maybe else {}
             code = self.target.call("chosen_branch", *tables, **optional)
         else:
             if not self.target.rules:
-                raise Unsupported(f"it joins the branches that ran, which {self.target.scripts} do not do")
+                raise NotInLanguage(f"it joins the branches that ran, which {self.target.scripts} do not do",
+                                    "join_branches")
             params = dict(registry.get("concat").bind(config.get("args") or [], config.get("kwargs") or {}))
             given = {key: self.target.literal(value) for key, value in params.items()
                      if value is not None and key in ("how", "align", "source_column")}
@@ -656,8 +714,9 @@ class Writer:
         lines.append(self.target.assign(name, code))
         if config.get(EXPECTED):
             if not self.target.rules:
-                raise Unsupported("it says which columns its result always has, which "
-                                  f"{self.target.scripts} do not do")
+                raise NotInLanguage("it says which columns its result always has, which "
+                                    f"{self.target.scripts} do not do",
+                                    "expected_columns")
             expected = self.target.assign(name, self.target.call("with_expected", name, repr(config[EXPECTED])))
             lines += [f"if {self.target.there(name)}:", f"    {expected}"] if maybe else [expected]
         scope.tables[node["id"], ports_of(node)[1][0].name] = name
@@ -666,14 +725,14 @@ class Writer:
     # -- rules and texts -------------------------------------------------------------------------------
     def _assert(self, scope: _Scope, node: Dict[str, Any]) -> None:
         if not self.target.rules:
-            raise Unsupported(f"it checks the rules of a table, which {self.target.scripts} do not do")
-        node_id, edges = node["id"], scope.into(node)
+            raise NotInLanguage(f"it checks the rules of a table, which {self.target.scripts} do not do", "rules")
+        node_id, edges, title = node["id"], scope.into(node), self._as(scope, node)
         src = self._table(scope, edges[0][1])
         others = {port[len("ref:"):]: self._table(scope, edge) for port, edge in edges[1:]}
         lines, variables = self._bound(scope, node, src)
         rows, found = rows_rules(node), "None"
         if rows:
-            name = self.names.new(f"{node_id}_found")
+            name = self.names.new(f"{title}_found")
 
             def make(values: Mapping[str, Any]) -> List[Step]:
                 step = rules_step(node, {**constants(node), **values})
@@ -704,18 +763,18 @@ class Writer:
                 rules.append(f"{{'name': {rule['called']!r}, 'limits': {checks._limits(check)!r}{reason}}}")
         extra = {"table": src} if found == "None" and self.target.language == "broom" else {}
         code = self.target.call("check_rules", found, "[" + "".join(f"\n    {rule}," for rule in rules) + "\n]",
-                                repr(node_id), **extra)
+                                repr(title), **extra)
         rule = node.get("on_error") or {}
         reports = (node_id, checks.REPORT) in scope.used
         data, makes = src, []
         if reports:
-            report = self._new_table(scope, node, checks.REPORT, f"{node_id}_report")
+            report = self._new_table(scope, node, checks.REPORT, f"{title}_report")
             code, makes = self.target.assign(report, code), [report]
         lines.append(code)
         if rule.get("fallback"):
             if reports:
                 raise Unsupported("it has an alternative for when its rules are not met, and something uses its report")
-            data = self.names.new(node_id)
+            data = self.names.new(title)
             lines.append(self.target.assign(data, src))
         scope.tables[node_id, checks.DATA] = data
         if data != src:
@@ -736,7 +795,7 @@ class Writer:
 
     def _show(self, scope: _Scope, node: Dict[str, Any]) -> None:
         if not self.target.branches:
-            raise Unsupported(f"it says a text, which {self.target.scripts} do not do")
+            raise NotInLanguage(f"it says a text, which {self.target.scripts} do not do", "text")
         edges, config = scope.into(node), node["config"]
         table = self._table(scope, edges[0][1]) if edges else None
         lines, variables = self._bound(scope, node, table)
@@ -771,10 +830,11 @@ class Writer:
     # -- loops -----------------------------------------------------------------------------------------
     def _loop(self, scope: _Scope, node: Dict[str, Any]) -> None:
         if not self.target.loops:
-            raise Unsupported(f"it is a loop, and {self.target.scripts} have none")
+            raise NotInLanguage(f"it is a loop, and {self.target.scripts} have none", "loop")
         node_id, config, over = node["id"], node["config"], node["config"]["over"]
         if (node_id, SUMMARY) in scope.used:
-            raise Unsupported("something uses the summary of its rounds, which the script does not make")
+            raise NotInLanguage("something uses the summary of its rounds, which the script does not make",
+                                "loop_summary")
         self._facts(scope, node) if self.facts is not None and (None, node_id) in self.facts.unknown else None
         edges = scope.into(node)
         each = [edge for port, edge in edges if not port.startswith(TABLE)]
@@ -786,7 +846,8 @@ class Writer:
         if over["kind"] == loops.GROUPS:
             rows = self.names.new(f"{config['variable']}_rows")
             groups = self.target.call("each_group", table, repr(over["column"]), repr(kind), repr(most))
-            self.note(f"'{node_id}': the script stops when the table it goes over is empty")
+            self.note(f"'{self._as(scope, node)}': the script stops when the table it goes over is empty",
+                      "empty_loop", node=node_id)
             opening = f"for {variable.name}, {rows} in {groups}"
         elif loops.is_loop_over_tables(node):
             rows = self.names.new(f"{config['variable']}_table")
@@ -840,7 +901,8 @@ class Writer:
             self.tree.leave()
             value = body.round[1].name if body.round else ""
             self.tree.add((), test, ["except Exception as exc:",
-                                     f'    print(f"{node_id}: the round {{{value}!r}} failed: {{exc}}")',
+                                     f'    print(f"{in_text(self._as(scope, node))}: the round {{{value}!r}} '
+                                     'failed: {exc}")',
                                      "    continue"], path, close=True)
             self.tree.add((), test, [f"{done} += 1"], path)
             for inner, line in self._later or []:
@@ -879,7 +941,8 @@ class Writer:
         node_id, config = node["id"], node["config"]
         lines, makes = [], []
         if done is not None:
-            lines += [f"if not {done}:", f"    raise ValueError({f'None of the rounds of {node_id!r} worked'!r})"]
+            title = self._as(scope, node)
+            lines += [f"if not {done}:", f"    raise ValueError({f'None of the rounds of {title!r} worked'!r})"]
         nothing = scope.needs._empty.get(node_id, set())
         for inner in outputs:
             own, port, given = inner["config"], OUT + inner["id"], self._lists[inner["id"]]

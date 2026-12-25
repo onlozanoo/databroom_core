@@ -83,6 +83,18 @@ def test_where_there_was_a_choice_the_others_are_said():
         assert all(found.nodes.index(other) > place for other in others)
 
 
+def test_what_has_to_go_before_each_node_is_said():
+    found = wf.export_order(diamond())
+    assert {node_id: set(others) for node_id, others in found.needs.items()} == {
+        "C": {"sA"}, "P": {"sA"}, "D": {"sB"}, "J": {"C", "D"}, "E": {"J"}, "F": {"J"}}
+    assert found.to_dict()["needs"]["D"] == ["sB"]
+    _, pairs = planned(branches())
+    needs = wf.export_order(branches()).needs
+    assert all(one in needs[other] for one, other in pairs)  # also the decisions
+    part = wf.export_order(diamond(), scope="until", targets=["D"])
+    assert part.needs == {"D": ("sB",)}
+
+
 def test_the_manual_order_is_the_one_given():
     order = ["sB", "sA", "D", "C", "P", "J", "F", "E"]
     chosen = wf.with_export_order(diamond(), "manual", order)
