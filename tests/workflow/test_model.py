@@ -141,6 +141,29 @@ def test_values_that_are_not_json(document):
         assert error.value.code == "invalid_format"
 
 
+def nested(levels):
+    value = []
+    for _ in range(levels - 1):
+        value = [value]
+    return value
+
+
+def test_a_document_that_goes_too_deep_is_refused(tmp_path, document):
+    wf.parse_workflow(changed(document, lambda d: d["metadata"].update(extra=nested(90))))
+    for levels in (100, 700, 50_000):  # the last ones would exhaust what reads them
+        with pytest.raises(wf.WorkflowError) as error:
+            wf.parse_workflow({**document, "metadata": {"extra": nested(levels)}})
+        assert error.value.code == "invalid_format"
+    path = tmp_path / "deep.json"
+    path.write_text("[" * 100_000, encoding="utf-8")
+    with pytest.raises(wf.WorkflowError) as error:
+        wf.load_workflow(path)
+    assert error.value.code == "invalid_format"
+    with pytest.raises(wf.WorkflowError) as error:
+        wf.parse_parameters([{"id": "a", "type": "string", "default": nested(50_000)}])
+    assert error.value.code == "invalid_format"
+
+
 def test_a_newer_version_is_refused_and_the_file_left_alone(tmp_path, document):
     path = tmp_path / "newer.json"
     path.write_text(json.dumps({**document, "version": 999}), encoding="utf-8")
