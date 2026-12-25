@@ -854,6 +854,7 @@ code.code                    # the script
 code.notebook()              # the text of an .ipynb file, with a cell for each node, branch or loop
 code.spans                   # the lines each node wrote: CodeSpan(node="large", first=61, last=63, inside=None)
 code.notes, code.problems    # what the script does in another way, and what the language cannot do
+code.notes[0].code           # each note is a text, with a code and its values to say it in other words
 ```
 
 The script has the nodes one after the other, and each output of a node is a variable called as its node, its source or
@@ -873,7 +874,8 @@ computed by the script, not written with the number it gives today. Each operati
 - **The data.** Databroom's own script needs none. The others depend on the columns and the types of every table, so
   all the nodes are computed once, with the whole data, also those of the branches that are not taken now. A script is
   good for other data with the same columns and types. The functions of the user run for it only when your code
-  [allows it](custom-operations.md) (`--trust-code`).
+  [allows it](custom-operations.md) (`--trust-code`). `cancel`, a function that is called before each node, gives it up
+  when it says `True` (`cancelled`).
 - **A part.** `scope` and `targets` (`--scope`, `--target`) are those of `plan_nodes`: the code of a node has that of
   all it depends on.
 - **What a language cannot do** is never written as something else: `UntranslatableWorkflowError` (code
@@ -905,6 +907,7 @@ file, in `export_preferences`:
 order = workflow.export_order(flow)
 order.nodes       # ("n_clients", "n_loans", "large", "joined", "out_totals")
 order.choices     # {"n_clients": ("n_loans",)}: where another node could go, and which ones
+order.needs       # {"large": ("n_loans",), ...}: the nodes that each one has to go after
 flow = workflow.with_export_order(flow, "assisted", ["n_loans"])     # another workflow, with that preference
 ```
 
@@ -931,5 +934,5 @@ connection:
 | Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `live_component`, `bound_values`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
 | Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result, or `checks_failed` when its table does not meet a critical rule. `run_round`: also `no_rounds`, `unknown_round`, `inputs_failed`, `cancelled` |
 | Taking a snapshot | `invalid_request`, `no_data`, `not_kept`, `fallback_used`, `changed`, `snapshot_failed` |
-| Writing its code | `untranslatable` (its `problems` are the nodes and the reasons), `invalid_order` and the codes of planning |
+| Writing its code | `untranslatable` (its `problems` are the nodes and the reasons), `invalid_order`, `cancelled` and the codes of planning |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish`; `publish_table`: `not_publishable`, `no_data`, `not_kept`, `snapshot_failed` |

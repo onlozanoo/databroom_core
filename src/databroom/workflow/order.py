@@ -29,9 +29,9 @@ class ExportOrder:
     """The order in which the nodes are written.
 
     ``nodes``: all of them, each after those it depends on. ``choices``: for each node that was not the only one that
-    could go in its place, the others. When the preference and the graph do not match: ``added``, the nodes that a
-    manual order does not have; ``removed``, those it has and are not in the workflow; ``moved``, those that had to
-    wait for something they depend on, which is after them there."""
+    could go in its place, the others. ``needs``: for each node, those that it has to go after. When the preference and
+    the graph do not match: ``added``, the nodes that a manual order does not have; ``removed``, those it has and are
+    not in the workflow; ``moved``, those that had to wait for something they depend on, which is after them there."""
 
     mode: str
     nodes: Tuple[str, ...]
@@ -39,6 +39,7 @@ class ExportOrder:
     added: Tuple[str, ...] = ()
     removed: Tuple[str, ...] = ()
     moved: Tuple[str, ...] = ()
+    needs: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def changed(self) -> bool:
@@ -49,6 +50,7 @@ class ExportOrder:
         """The order as JSON data."""
         return {"mode": self.mode, "nodes": list(self.nodes),
                 "choices": {node_id: list(others) for node_id, others in self.choices.items()},
+                "needs": {node_id: list(others) for node_id, others in self.needs.items()},
                 "added": list(self.added), "removed": list(self.removed), "moved": list(self.moved),
                 "changed": self.changed}
 
@@ -159,6 +161,15 @@ def _choices(order: Sequence[str], pairs: List[Tuple[str, str]]) -> Dict[str, Tu
     return found
 
 
+def _needed(order: Sequence[str], pairs: List[Tuple[str, str]]) -> Dict[str, Tuple[str, ...]]:
+    before: Dict[str, Set[str]] = {}
+    written = set(order)
+    for one, other in pairs:
+        if one in written and other in written:
+            before.setdefault(other, set()).add(one)
+    return {node_id: tuple(one for one in order if one in before[node_id]) for node_id in order if node_id in before}
+
+
 def _had_to_wait(order: Sequence[str], pairs: List[Tuple[str, str]], preferred: Sequence[str]) -> Tuple[str, ...]:
     """The nodes of ``preferred`` that depend on another that is after them there."""
     rank = {node_id: place for place, node_id in enumerate(preferred)}
@@ -187,14 +198,14 @@ def export_order(workflow: WorkflowDefinition, *, scope: str = "all", targets: S
     plan = plan_nodes(workflow, scope=scope, targets=targets)
     if mode == AUTOMATIC or not preferred:
         order = _together(workflow, wanted, pairs, plan, targets)
-        return ExportOrder(mode, tuple(order), _choices(order, pairs))
+        return ExportOrder(mode, tuple(order), _choices(order, pairs), needs=_needed(order, pairs))
     order = _together(workflow, wanted, pairs, plan, targets, preferred) if mode == ASSISTED else _by_preference(
         wanted, pairs, plan, preferred)
     exist = {node["id"] for node in workflow.nodes}
     return ExportOrder(mode, tuple(order), _choices(order, pairs),
                        added=tuple(node_id for node_id in order if mode == MANUAL and node_id not in preferred),
                        removed=tuple(node_id for node_id in preferred if node_id not in exist),
-                       moved=_had_to_wait(order, pairs, preferred))
+                       moved=_had_to_wait(order, pairs, preferred), needs=_needed(order, pairs))
 
 
 def with_export_order(workflow: WorkflowDefinition, mode: str, order: Sequence[str] = ()) -> WorkflowDefinition:

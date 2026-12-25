@@ -11,7 +11,7 @@ stops who asked for it (``strict``), and what is different but known is in the `
 import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from jinja2 import Environment, FileSystemLoader
 
@@ -31,7 +31,7 @@ from databroom.workflow.target_python import PythonTarget
 from databroom.workflow.trace import facts_of
 from databroom.workflow.target_r import RTarget
 from databroom.workflow.target_tsql import TsqlTarget
-from databroom.workflow.tree import Lines, Names, with_real_names
+from databroom.workflow.tree import Lines, Names, Note, with_real_names
 from databroom.workflow.writer import Given, Problem, Writer
 
 UNTRANSLATABLE = "untranslatable"
@@ -68,16 +68,17 @@ class WorkflowCode:
     ``language``: ``broom``, ``pandas``, ``polars``, ``r`` or ``tsql``, and ``label``, how it is called. ``code``: the
     whole script. ``spans``: the lines of each node. ``problems``: the nodes that the language cannot do, where the
     script stops (none when it was asked to be ``strict``). ``notes``: what the script does in another way, which it
-    says too. ``order``: the order of the nodes. ``variables``: how the script calls each output of a node (the node ->
-    the output -> its variable), without those inside a loop. ``parts``: where each part of the script that can be run
-    by itself is, after those before it: ``(its nodes, its first line, its last one)``."""
+    says too; each is a text with a ``code`` and its ``values``. ``order``: the order of the nodes. ``variables``: how
+    the script calls each output of a node (the node -> the output -> its variable), without those inside a loop.
+    ``parts``: where each part of the script that can be run by itself is, after those before it: ``(its nodes, its
+    first line, its last one)``."""
 
     language: str
     label: str
     code: str
     spans: Tuple[CodeSpan, ...] = ()
     problems: Tuple[Problem, ...] = ()
-    notes: Tuple[str, ...] = ()
+    notes: Tuple[Note, ...] = ()
     order: ExportOrder = field(default_factory=lambda: ExportOrder("automatic", ()))
     title: str = ""
     variables: Dict[str, Dict[str, str]] = field(default_factory=dict)
@@ -113,7 +114,7 @@ class WorkflowCode:
                 "spans": [span.to_dict() for span in self.spans],
                 "problems": [{"node": item.node, "inside": item.inside, "reason": item.reason}
                              for item in self.problems],
-                "notes": list(self.notes), "order": self.order.to_dict(),
+                "notes": [note.to_dict() for note in self.notes], "order": self.order.to_dict(),
                 "variables": {node_id: dict(names) for node_id, names in self.variables.items()},
                 "parts": [{"nodes": list(nodes), "first": first, "last": last} for nodes, first, last in self.parts]}
 
@@ -164,8 +165,9 @@ def workflow_code(workflow: WorkflowDefinition, language: str = "python", *,
                   base_dir: Any = None, components: Optional[Mapping[str, Mapping[str, Any]]] = None,
                   project_parameters: Optional[Sequence[Mapping[str, Any]]] = None,
                   global_parameters: Optional[Sequence[Mapping[str, Any]]] = None,
-                  sql_tables: Optional[Mapping[str, str]] = None,
-                  sql_order_column: Optional[str] = None) -> WorkflowCode:
+                  sql_tables: Optional[Mapping[str, str]] = None, sql_order_column: Optional[str] = None,
+                  default_engine: Optional[str] = None,
+                  cancel: Optional[Callable[[], bool]] = None) -> WorkflowCode:
     """
     The script that does what a workflow does, or the part of it that ``scope`` and ``targets`` need (see
     :func:`plan_nodes`): the code of a node has that of all it depends on.
@@ -183,6 +185,8 @@ def workflow_code(workflow: WorkflowDefinition, language: str = "python", *,
         sql_tables: for SQL Server, the table of each source, by its name (``{"loans": "[dbo].[Loans]"}``). Without
             it, one called as the source.
         sql_order_column: for SQL Server, the column that says the order of the rows of its tables.
+        default_engine: for Databroom, the engine when the workflow sets none.
+        cancel: called before each node is computed: ``True`` gives it up (``cancelled``).
 
     Raises:
         UntranslatableWorkflowError: ``strict``, and the language cannot do some of it.
@@ -219,29 +223,32 @@ def workflow_code(workflow: WorkflowDefinition, language: str = "python", *,
     names, notes = Names(), []
     target: Any = RTarget(names) if language == "r" else TsqlTarget(
         names, sql_tables, sql_order_column, notes) if language == "tsql" else PythonTarget(
-        language, names, _reads_in(workflow, plan, engine, sources, notes))
-    facts = None if target.engine is None else facts_of(workflow, plan, target.engine, known, sources, pinned)
+        language, names, _reads_in(workflow, plan, engine, default_engine, sources, notes))
+    facts = None if target.engine is None else facts_of(workflow, plan, target.engine, known, sources, pinned,
+                                                        cancel=cancel)
     if facts is not None:
         target.columns = facts.columns()
     writer = Writer(target, names, facts, sources, pinned, known)
     writer.notes = notes
     writer.write(workflow, order.nodes, targets)
     if workflow.document.get("execution", {}).get("error_policy") == "fail_branch":
-        writer.note("The workflow goes on with the other branches when one fails, and the script stops")
+        writer.note("The workflow goes on with the other branches when one fails, and the script stops",
+                    "error_policy")
     if writer.problems and strict:
         raise UntranslatableWorkflowError(label, writer.problems)
     return _script(workflow, target, writer, order, label)
 
 
-def _reads_in(workflow: WorkflowDefinition, plan: Sequence[str], engine: Optional[str], sources: Mapping[str, Source],
-              notes: List[str]) -> Optional[str]:
+def _reads_in(workflow: WorkflowDefinition, plan: Sequence[str], engine: Optional[str],
+              default_engine: Optional[str], sources: Mapping[str, Source], notes: List[Note]) -> Optional[str]:
     """The engine that the Databroom script reads its files with: one for all of them."""
-    set_for = resolve_engines(workflow, engine=engine,
+    set_for = resolve_engines(workflow, engine=engine, default_engine=default_engine,
                               dataset_engines={node_id: source.engine for node_id, source in sources.items()})
     found = [set_for[node_id].engine for node_id in plan if node_id in set_for]
     chosen = {name for name in found if name != eng.AUTO}
     if len(chosen) > 1 or chosen and any(name == eng.AUTO for name in found) and len(sources) > 1:
-        notes.append("Some nodes of the workflow set an engine of their own; the script works in one")
+        notes.append(Note("Some nodes of the workflow set an engine of their own; the script works in one",
+                          "one_engine"))
     if chosen:
         return found[0] if found[0] != eng.AUTO else sorted(chosen)[0]
     return eng.PANDAS if len(sources) > 1 else None
@@ -294,12 +301,12 @@ def _script(workflow: WorkflowDefinition, target: Any, writer: Writer, order: Ex
     parts = [with_real_names(part.strip("\n"), chosen) for part in context["body"].split("\n\x00\n")]
     env = Environment(loader=FileSystemLoader(str(TEMPLATES_DIR)), trim_blocks=True, lstrip_blocks=True)
     title = workflow.name or workflow.id
-    notes = [f"Note: {with_real_names(note, chosen)}" for note in writer.notes]
+    notes = tuple(note.renamed(chosen) for note in writer.notes)
     context["made"] = [with_real_names(name, chosen) for name in context.get("made", ())]
     header = env.get_template(target.template).render(
         **{key: value for key, value in context.items() if key != "body"}, language=target.language, label=label,
         title=" ".join(title.split()), date=f"{datetime.datetime.now():%Y-%m-%d %H:%M}",
-        notes=[" ".join(note.split()) for note in notes]).rstrip("\n")
+        notes=[" ".join(f"Note: {note}".split()) for note in notes]).rstrip("\n")
     text = header + "\n\n"
     if parts[0]:
         text += "\n" + parts[0] + "\n\n"
@@ -310,8 +317,7 @@ def _script(workflow: WorkflowDefinition, target: Any, writer: Writer, order: Ex
     variables = {node_id: {port: with_real_names(target.called_as(name), chosen) for port, name in names.items()
                            if name in chosen}
                  for node_id, names in writer.variables.items()}
-    return WorkflowCode(target.language, label, code, spans, tuple(writer.problems),
-                        tuple(with_real_names(note, chosen) for note in writer.notes), order, title, variables,
+    return WorkflowCode(target.language, label, code, spans, tuple(writer.problems), notes, order, title, variables,
                         tuple((nodes, first + offset, last + offset) for nodes, first, last in parts_of))
 
 

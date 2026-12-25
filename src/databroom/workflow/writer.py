@@ -31,7 +31,7 @@ from databroom.workflow.show import SHOW, _pieces
 from databroom.workflow.sources import Source
 from databroom.workflow.trace import (MAIN, MEASURE, RULES, Fact, Facts, Schema, Step, alias_of, measuring_step,
                                       rows_rules, rules_step, static_values, steps_of)
-from databroom.workflow.tree import Block, Names, Tree
+from databroom.workflow.tree import Block, Names, Note, Tree
 from databroom.workflow.variables import Fixed, Variable, stand_in, with_names
 
 MakeSteps = Callable[[Mapping[str, Tuple[Optional[str], Any]]], List[Step]]
@@ -116,16 +116,16 @@ class Writer:
         self.known = {item.id: item for item in known}
         self.tree = Tree()
         self.problems: List[Problem] = []
-        self.notes: List[str] = []
+        self.notes: List[Note] = []
         self.parameters: Dict[str, Variable] = {}
         self.results: List[Given] = []
         self.variables: Dict[str, Dict[str, str]] = {}  # the variable of each output of a node: node -> output -> name
         self._decisions: Dict[Tuple[Optional[str], str], str] = {}
         self._called: Dict[Tuple[Optional[str], str, str], str] = {}  # what a switch calls each of its outputs
 
-    def note(self, text: str) -> None:
+    def note(self, text: str, code: str, **values: str) -> None:
         if text not in self.notes:
-            self.notes.append(text)
+            self.notes.append(Note(text, code, **values))
 
     # -- going through it ------------------------------------------------------------------------------
     def write(self, workflow: WorkflowDefinition, order: Sequence[str], targets: Sequence[str] = ()) -> None:
@@ -394,7 +394,7 @@ class Writer:
                     raise Unsupported(f"'{target}' takes a value that comes from the data, and in this language "
                                       f"{exc}") from None
                 self.note(f"'{node['id']}': '{target}' is written with the value it has now, and does not change with "
-                          "the parameter")
+                          "the parameter", "value_now", node=node["id"], target=target)
         lacking = []
         try:
             return with_names(code, emit, good, given, known, lacking), good, lacking
@@ -432,7 +432,7 @@ class Writer:
         """The lines of a node that makes a table, and what goes on in its place when it fails."""
         rule = node.get("on_error") or {}
         if rule.get("retries"):
-            self.note(f"'{node['id']}': the script does not try again when it fails")
+            self._no_retry(node)
         fallback = rule.get("fallback")
         if fallback:
             if not self.target.alternatives:
@@ -444,6 +444,9 @@ class Writer:
                        if item not in scope.needs.of(node["id"])]
             lines = self.target.instead(lines, node["id"], name, other, bool(may_not))
         self._add(scope, node, [*self._begin(scope, node), *lines], [name])
+
+    def _no_retry(self, node: Mapping[str, Any]) -> None:
+        self.note(f"'{node['id']}': the script does not try again when it fails", "no_retry", node=node["id"])
 
     # -- each kind of node -----------------------------------------------------------------------------
     def _written(self, scope: _Scope, node: Dict[str, Any]) -> None:
@@ -479,10 +482,12 @@ class Writer:
         given = {key for key, value in (source.get("read_options") or {}).items() if value not in (None, "")}
         left = sorted(given - {*READ_OPTIONS, "delimiter", "separator"})
         if left:
-            self.note(f"'{name}': the script does not repeat these options for reading the file: {', '.join(left)}")
+            self.note(f"'{name}': the script does not repeat these options for reading the file: {', '.join(left)}",
+                      "read_options", source=name, options=", ".join(left))
         by_name = _source_type({"path": source["path"]})
         if self.target.language in ("pandas", "polars") and source.get("file_type") not in (None, by_name):
-            self.note(f"'{name}': the file is a {source['file_type']}, and the script reads it as its extension says")
+            self.note(f"'{name}': the file is a {source['file_type']}, and the script reads it as its extension says",
+                      "file_type", source=name, type=str(source["file_type"]))
 
     def _described(self, node_id: str, name: str) -> Dict[str, Any]:
         source = self.sources[node_id]
@@ -490,7 +495,7 @@ class Writer:
             return {}
         if source.path is None:
             self.note(f"'{name}': there is no file with its data. The script reads it from '{name}.parquet': save it "
-                      "there, or change the name of the file")
+                      "there, or change the name of the file", "no_file", source=name, file=f"{name}.parquet")
             return {"path": f"{name}.parquet", "file_type": "parquet"}
         found = {"path": source.path, "file_type": source.file_type, "read_options": source.read_options}
         self._read_notes(name, found)
@@ -535,7 +540,8 @@ class Writer:
             scope.values[node["id"], VALUE] = value
             lines += self.target.take(value.name, name, VALUE, value.kind)
             makes.append(value.name)
-        self.note(f"'{node['id']}': it is frozen, so the script reads the table that was saved")
+        self.note(f"'{node['id']}': it is frozen, so the script reads the table that was saved", "frozen",
+                  node=node["id"])
         self._add(scope, node, [*self._begin(scope, node), *lines], makes)
 
     def _output(self, scope: _Scope, node: Dict[str, Any]) -> None:
@@ -557,7 +563,7 @@ class Writer:
         lines = self._measured(scope, node, MAIN, node["config"], table, value.name)
         scope.values[node["id"], VALUE] = value
         if (node.get("on_error") or {}).get("retries"):
-            self.note(f"'{node['id']}': the script does not try again when it fails")
+            self._no_retry(node)
         self._add(scope, node, [*self._begin(scope, node), *lines], [value.name])
 
     # -- decisions -------------------------------------------------------------------------------------
@@ -786,7 +792,8 @@ class Writer:
         if over["kind"] == loops.GROUPS:
             rows = self.names.new(f"{config['variable']}_rows")
             groups = self.target.call("each_group", table, repr(over["column"]), repr(kind), repr(most))
-            self.note(f"'{node_id}': the script stops when the table it goes over is empty")
+            self.note(f"'{node_id}': the script stops when the table it goes over is empty", "empty_loop",
+                      node=node_id)
             opening = f"for {variable.name}, {rows} in {groups}"
         elif loops.is_loop_over_tables(node):
             rows = self.names.new(f"{config['variable']}_table")

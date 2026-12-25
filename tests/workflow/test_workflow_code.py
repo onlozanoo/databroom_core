@@ -267,12 +267,15 @@ def test_what_the_script_does_in_another_way_is_in_its_notes(tmp_path):
     assert any("the script stops" in note for note in code.notes)
     text = " ".join(line_.lstrip("# ") for line_ in code.code.split("\n"))
     assert all(note in text for note in code.notes)  # and in the script
+    assert [(note.code, note.values) for note in code.notes] == [("no_retry", {"node": "n"}), ("error_policy", {})]
+    assert code.to_dict()["notes"][0] == {"code": "no_retry", "values": {"node": "n"}, "text": str(code.notes[0])}
 
 
 def test_a_table_given_in_memory_is_read_from_a_file(tmp_path):
     table = pd.DataFrame({"loan_id": [1, 2], "balance": [5.0, 0.5]})
     code = wf.workflow_code(line(where("n", "balance > 1")), "pandas", inputs={"loans": table})
     assert "'loans.parquet'" in code.notes[0]
+    assert code.notes[0].values == {"source": "loans", "file": "loans.parquet"}
     table.to_parquet(tmp_path / "loans.parquet")
     space, _ = coding.executed(code.code, tmp_path)
     assert space["out"]["loan_id"].tolist() == [1]
@@ -283,6 +286,7 @@ def test_the_tables_of_the_server(tmp_path):
     plain = written(workflow, "sql", tmp_path)
     assert "FROM [dbo].[loans];" in plain.code and any("[dbo].[loans]" in note for note in plain.notes)
     assert "(SELECT NULL)" in plain.code
+    assert (plain.notes[0].code, plain.notes[0].values) == ("sql_table", {"source": "loans", "table": "[dbo].[loans]"})
     own = written(workflow, "sql", tmp_path, sql_tables={"loans": "[risk].[Loans]"}, sql_order_column="loan_id")
     assert "FROM [risk].[Loans];" in own.code and not own.notes and "(SELECT NULL)" not in own.code
     assert "ORDER BY [loan_id]" in own.code
@@ -293,6 +297,30 @@ def test_the_databroom_script_works_in_the_engine_that_is_asked(tmp_path):
     code = written(workflow, "broom", tmp_path, engine="polars")
     space, _ = coding.executed(code.code, tmp_path)
     assert type(space["out"]).__module__.startswith("polars")
+
+
+def test_the_engine_by_default_is_that_of_a_workflow_that_sets_none(tmp_path):
+    document = line(where("n", "balance > 1")).document
+    for own, wanted in ((None, "polars"), ("pandas", "pandas")):
+        document["execution"] = {} if own is None else {"engine": own}
+        code = written(wf.parse_workflow(document), "broom", tmp_path, default_engine="polars")
+        assert f"engine='{wanted}'" in code.code
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_who_asks_for_the_code_can_give_it_up(tmp_path, inside):
+    workflow = line(where("a", "balance > 1"), where("b", "balance > 2"))
+    if inside:
+        workflow = flow([source("s", "loans"), loop("l", *row(entry(), where("a", "balance > 1"), gives()))],
+                        [edge("s", "l", "input")])
+    asked_, total = [], []
+    assert written(workflow, "pandas", tmp_path, cancel=lambda: bool(total.append(1))).code
+    for number in range(1, len(total) + 1):  # at any moment, also when all is computed
+        asked_.clear()
+        with pytest.raises(wf.WorkflowError) as caught:
+            written(workflow, "pandas", tmp_path, cancel=lambda: asked_.append(1) or len(asked_) == number)
+        assert caught.value.code == "cancelled" and len(asked_) == number
+    assert written(workflow, "python", tmp_path, cancel=lambda: True).code  # nothing is computed for it
 
 
 # -- rules and failures --------------------------------------------------------------------------------------------

@@ -28,7 +28,7 @@ from databroom.workflow.decisions import DECISION_KINDS, constants, decide
 from databroom.workflow.executor import _body, _join_present, _started
 from databroom.workflow.graph import incoming, plan_nodes
 from databroom.workflow.loops import LOOP_INPUT, OUT, ROUND, TABLE
-from databroom.workflow.model import FOR_EACH, WorkflowDefinition
+from databroom.workflow.model import FOR_EACH, WorkflowDefinition, WorkflowError
 from databroom.workflow.parameters import ParameterValue, _value_of, target_types
 from databroom.workflow.registry import FALLBACK, ONLY, VALUE, ports_of
 from databroom.workflow.show import SHOW
@@ -233,16 +233,20 @@ class _Unknown(Exception):
     """Something that a node needs is not known."""
 
 
+class _GivenUp(Exception):
+    """Whoever asked does not want it any more."""
+
+
 class _Walk:
     """A workflow, or a round of a loop, gone through once."""
 
     def __init__(self, facts: Facts, engine: str, workflow: WorkflowDefinition, plan: Sequence[str],
                  known: Mapping[str, ParameterValue], sources: Mapping[str, Source],
                  pinned: Mapping[str, Mapping[str, Any]], inside: Optional[str] = None,
-                 entering: Optional[Mapping[str, List[Any]]] = None):
+                 entering: Optional[Mapping[str, List[Any]]] = None, cancel: Optional[Callable[[], bool]] = None):
         self.facts, self.engine, self.workflow, self.plan = facts, engine, workflow, plan
         self.known, self.sources, self.pinned, self.inside = known, sources, pinned, inside
-        self.entering = entering or {}
+        self.entering, self.cancel = entering or {}, cancel
         self.nodes = {node["id"]: node for node in workflow.nodes}
         self.edges = incoming(workflow)
         self.tables: Dict[Tuple[str, str], List[Any]] = {}  # the first one is the one that the data chooses
@@ -263,8 +267,11 @@ class _Walk:
     def run(self, keep: Sequence[str] = ()) -> None:
         """Go through every node. The tables of those that are not in ``keep`` are let go when nobody needs them."""
         for node_id in self.plan:
+            self._go_on()
             try:
                 self._node(self.nodes[node_id])
+            except _GivenUp:
+                raise
             except _Unknown as exc:
                 self.facts.unknown.setdefault((self.inside, node_id), str(exc))
             except Exception as exc:  # engines, operations and the user's functions raise many types
@@ -274,6 +281,11 @@ class _Walk:
                 if not self._left[origin] and origin not in keep:
                     for place in [place for place in self.tables if place[0] == origin]:
                         del self.tables[place]
+        self._go_on()
+
+    def _go_on(self) -> None:
+        if self.cancel is not None and self.cancel():
+            raise _GivenUp
 
     # -- what gets to a node -------------------------------------------------------------------------
     def _edges(self, node: Mapping[str, Any]) -> List[Tuple[str, Dict[str, Any]]]:
@@ -497,7 +509,7 @@ class _Walk:
             known = {**self.known, config["variable"]: ParameterValue(config["variable"], loops.variable_type(node),
                                                                       value, "run")}
             walk = _Walk(self.facts, self.engine, flow, body.plan, known, {}, self.pinned, node["id"],
-                         {ROUND: [there.table(number)], **every})
+                         {ROUND: [there.table(number)], **every}, self.cancel)
             before = dict(self.facts.unknown)
             walk.run([inner["id"] for inner in outputs])
             failed = [path for path in self.facts.unknown if path not in before and path[0] == node["id"]
@@ -533,14 +545,19 @@ class _Walk:
 
 def facts_of(workflow: WorkflowDefinition, plan: Sequence[str], engine: str, known: Sequence[ParameterValue],
              sources: Mapping[str, Source], pinned: Mapping[str, Mapping[str, Any]],
-             keep: Sequence[str] = (), look: Optional[Callable[["_Walk"], None]] = None) -> Facts:
+             keep: Sequence[str] = (), look: Optional[Callable[["_Walk"], None]] = None,
+             cancel: Optional[Callable[[], bool]] = None) -> Facts:
     """Go through the nodes of ``plan``, each after those it depends on, and say what is known of them.
 
     ``sources`` and ``pinned``: where the data is, as a run has it. ``keep`` and ``look``: for the tests, the nodes
-    whose tables are kept and who looks at them."""
+    whose tables are kept and who looks at them. ``cancel``: called before each node; ``True``: it is given up
+    (``cancelled``)."""
     facts = Facts()
-    walk = _Walk(facts, engine, workflow, plan, {item.id: item for item in known}, sources, pinned)
-    walk.run(keep)
+    walk = _Walk(facts, engine, workflow, plan, {item.id: item for item in known}, sources, pinned, cancel=cancel)
+    try:
+        walk.run(keep)
+    except _GivenUp:
+        raise WorkflowError("cancelled", "It was cancelled before all the nodes were computed") from None
     if look is not None:
         look(walk)
     return facts
