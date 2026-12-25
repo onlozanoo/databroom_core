@@ -4555,6 +4555,34 @@
      }
     }
    },
+   "NamedFile": {
+    "bases": [
+     "builtins.tuple"
+    ],
+    "kind": "class",
+    "members": {
+     "entry": {
+      "kind": "attribute",
+      "value": "<_tuplegetter>"
+     },
+     "name": {
+      "kind": "attribute",
+      "value": "<_tuplegetter>"
+     },
+     "needed": {
+      "kind": "attribute",
+      "value": "<_tuplegetter>"
+     },
+     "node": {
+      "kind": "attribute",
+      "value": "<_tuplegetter>"
+     },
+     "role": {
+      "kind": "attribute",
+      "value": "<_tuplegetter>"
+     }
+    }
+   },
    "NodeRun": {
     "bases": [],
     "kind": "class",
@@ -4985,6 +5013,14 @@
    "loop_body": {
     "kind": "function",
     "signature": "(workflow, node_id)"
+   },
+   "name_problem": {
+    "kind": "function",
+    "signature": "(path)"
+   },
+   "named_files": {
+    "kind": "function",
+    "signature": "(document)"
    },
    "new_workflow": {
     "kind": "function",
