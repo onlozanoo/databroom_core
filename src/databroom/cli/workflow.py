@@ -234,7 +234,9 @@ def _show(where: str, shown: Mapping[str, Any]) -> None:
         console.print(escape(f"{where}: {shown['text']}"), soft_wrap=True, highlight=False)
     if shown["table"] is not None:
         rows, total = shown["table"]["rows"], shown["table"]["total"]
-        table = Table(title=escape(f"{where}: {len(rows)} of {total} rows"), title_justify="left")
+        # not the title of the table, which is broken in lines as wide as it
+        console.print(escape(f"{where}: {len(rows)} of {total} rows"), soft_wrap=True, highlight=False)
+        table = Table()
         for name in shown["table"]["columns"]:
             table.add_column(escape(name))
         for row in rows:

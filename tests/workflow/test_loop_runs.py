@@ -441,7 +441,8 @@ def test_the_command_line_says_how_the_rounds_went(tmp_path, path):
                              tmp_path / "report.json")
     assert code == 1, said
     assert "Node 'f': 3 of 3 rounds, 1 failed" in said and "round 2 ('SME'): it failed in 'a'" in said
-    assert "Node 'f', round 1 ('Retail'), 'p': [b]Retail[/b] has 2" in said and "1 of 2 rows" in said
+    assert "Node 'f', round 1 ('Retail'), 'p': [b]Retail[/b] has 2" in said
+    assert "Node 'f', round 1 ('Retail'), 'p': 1 of 2 rows" in said
     assert "'top' is {Retail: 300.0, Corp: 400.0}" in said
     assert pd.read_csv(tmp_path / "out.csv")["loan_id"].tolist() == [1, 3, 4]
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
