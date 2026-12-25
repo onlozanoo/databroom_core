@@ -10,6 +10,7 @@ which keeps pipelines serializable.
 from typing import Dict, List, Tuple
 
 from databroom.core import engine as _engine
+from databroom.core.backends import _flow
 from databroom.core.ops._common import backend, column_category
 from databroom.core.registry import INTEGRATION, OperationError, Param, operation
 
@@ -31,35 +32,17 @@ def _concat_plan(df, others, how, align, source_column):
     if how == "horizontal":
         if source_column:
             raise OperationError("source_column only applies to vertical concatenation")
-        heights = {_engine.shape(f)[0] for f in frames}
-        if len(heights) > 1:
-            raise OperationError(f"Horizontal concatenation needs the same number of rows, got {sorted(heights)}")
-        names = [c for f in frames for c in _engine.columns(f)]
-        dup = sorted({n for n in names if names.count(n) > 1})
-        if dup:
-            raise OperationError(f"Horizontal concatenation would duplicate columns {dup}; rename them first")
-        return names, {}
-    columns = list(_engine.columns(df))
-    for i, frame in enumerate(others):
-        cols = _engine.columns(frame)
-        if align == "strict" and set(cols) != set(columns):
-            raise OperationError(
-                f"Dataset #{i + 1} has different columns (missing {sorted(set(columns) - set(cols))}, "
-                f"extra {sorted(set(cols) - set(columns))}); use align='union' to fill them with missing values"
-            )
-        columns += [c for c in cols if c not in columns]
-    if source_column and source_column in columns:
-        raise OperationError(f"source_column '{source_column}' already exists")
-    casts = {}
-    for col in columns:
-        cats = {column_category(f, col) for f in frames if col in _engine.columns(f)}
-        if len(cats) <= 1:
-            continue
-        if cats <= {"integer", "float"}:
-            casts[col] = "float"
-        else:
-            raise OperationError(f"Column '{col}' has incompatible types across datasets: {sorted(cats)}")
-    return columns, casts
+        names = [list(_engine.columns(f)) for f in frames]
+        try:
+            _flow.check_side_by_side(names, [_engine.shape(f)[0] for f in frames])
+        except ValueError as exc:
+            raise OperationError(str(exc)) from None
+        return [name for own in names for name in own], {}
+    try:
+        return _flow.stack_plan([list(_engine.columns(f)) for f in frames],
+                                lambda number, column: column_category(frames[number], column), align, source_column)
+    except ValueError as exc:
+        raise OperationError(str(exc)) from None
 
 
 @operation(

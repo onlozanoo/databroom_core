@@ -60,6 +60,40 @@ def _nullable(text: str, column: str, allow_null: bool) -> str:
     return f"({text}) or is_null({quote_column(column)})" if allow_null else f"({text})"
 
 
+def _range_text(spec, col: str) -> str:
+    q = quote_column(col)
+    lo, hi = spec.get("min"), spec.get("max")
+    if lo is None and hi is None:
+        raise OperationError("range needs 'min' and/or 'max'")
+    inclusive = spec.get("inclusive", "both")
+    if inclusive not in ("both", "neither", "left", "right"):
+        raise OperationError("inclusive must be both, neither, left or right")
+    parts = []
+    if lo is not None:
+        lo_text = literal_text(lo) if not isinstance(lo, dict) else _value(lo)
+        parts.append(f"{q} {'>=' if inclusive in ('both', 'left') else '>'} {lo_text}")
+    if hi is not None:
+        hi_text = literal_text(hi) if not isinstance(hi, dict) else _value(hi)
+        parts.append(f"{q} {'<=' if inclusive in ('both', 'right') else '<'} {hi_text}")
+    return _nullable(" and ".join(parts), col, spec.get("allow_null", True))
+
+
+def replanned(plans: List[Dict[str, Any]], checks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The ``plans`` of some checks with the expressions of ``checks``, which are the same ones with other values in
+    them. (What :func:`plan_checks` finds out in the data does not depend on those.)"""
+    changed, left = [], list(plans)
+    for spec in checks:
+        cols = spec.get("columns", spec.get("column")) if spec["type"] in PER_COLUMN else None
+        for _ in cols if isinstance(cols, (list, tuple)) else [None]:
+            plan = dict(left.pop(0))
+            if spec["type"] == "rule":
+                plan["expr"] = condition_text(spec["expr"])
+            elif spec["type"] == "range":
+                plan["expr"] = _range_text(spec, plan["columns"])
+            changed.append(plan)
+    return changed
+
+
 def plan_checks(df, checks, prefix: str = "chk_", datasets: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """Validate the check specs and turn them into flag plans (expressions or special checks)."""
     if not isinstance(checks, list) or not checks:
@@ -98,20 +132,7 @@ def plan_checks(df, checks, prefix: str = "chk_", datasets: Optional[Dict[str, A
                         raise OperationError("in_set needs a non-empty 'values' list without nulls")
                     plan["expr"] = _nullable(f"isin({q}, {[v for v in values]!r})", col, spec.get("allow_null", True))
                 elif ctype == "range":
-                    lo, hi = spec.get("min"), spec.get("max")
-                    if lo is None and hi is None:
-                        raise OperationError("range needs 'min' and/or 'max'")
-                    inclusive = spec.get("inclusive", "both")
-                    if inclusive not in ("both", "neither", "left", "right"):
-                        raise OperationError("inclusive must be both, neither, left or right")
-                    parts = []
-                    if lo is not None:
-                        lo_text = literal_text(lo) if not isinstance(lo, dict) else _value(lo)
-                        parts.append(f"{q} {'>=' if inclusive in ('both', 'left') else '>'} {lo_text}")
-                    if hi is not None:
-                        hi_text = literal_text(hi) if not isinstance(hi, dict) else _value(hi)
-                        parts.append(f"{q} {'<=' if inclusive in ('both', 'right') else '<'} {hi_text}")
-                    plan["expr"] = _nullable(" and ".join(parts), col, spec.get("allow_null", True))
+                    plan["expr"] = _range_text(spec, col)
                 elif ctype == "regex":
                     pattern = spec.get("pattern")
                     if not isinstance(pattern, str):

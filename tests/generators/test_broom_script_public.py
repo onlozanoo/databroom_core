@@ -58,7 +58,7 @@ def test_the_script_reads_only_public_members_of_broom(tmp_path, engine):
 def test_the_script_runs_and_tells_the_shapes(tmp_path, engine):
     path = _script(tmp_path, engine)
     ran = subprocess.run([sys.executable, str(path)], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8",
-                         timeout=120, env={**os.environ, "PYTHONIOENCODING": "utf-8"})  # polars prints box lines
+                         timeout=120, env={**os.environ, "PYTHONIOENCODING": "ascii"})  # it prints with any encoding
     assert ran.returncode == 0, ran.stderr
     assert "Original shape: (4, 3)" in ran.stdout and "Final shape: (2, 4)" in ran.stdout
     assert "Rows removed: 2" in ran.stdout

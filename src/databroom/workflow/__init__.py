@@ -1,6 +1,7 @@
 """Workflows: graphs of data operations kept in a JSON file (format ``databroom-workflow``)."""
 
 from databroom.workflow.cache import DEFAULT_CACHE_BYTES, MemoryCache, node_digests, semantic_digest
+from databroom.workflow.code import CodeSpan, UntranslatableWorkflowError, WorkflowCode, workflow_code
 from databroom.workflow.collapse import collapse_to_subpipeline
 from databroom.workflow.components import (compare_components, component_digest, read_component, resolve_components,
                                            use_component)
@@ -15,6 +16,7 @@ from databroom.workflow.model import (CACHE_POLICIES, COMPONENT_MODES, ENGINES, 
                                       FORMAT_NAME, FORMAT_VERSION, PARAMETER_TYPES, WorkflowDefinition, WorkflowError,
                                       load_workflow, new_workflow, parse_parameters, parse_workflow, save_workflow,
                                       workflow_schema)
+from databroom.workflow.order import ORDER_MODES, ExportOrder, export_order, with_export_order
 from databroom.workflow.output import publish_outputs
 from databroom.workflow.parameters import ParameterValue, parameter_values, resolve_parameters
 from databroom.workflow.registry import describe_nodes, node_bindings, node_ports, port_types
@@ -33,4 +35,6 @@ __all__ = [
     "COMPONENT_MODES", "use_component", "resolve_components", "component_digest", "compare_components",
     "read_component", "ParameterValue", "parameter_values", "resolve_parameters", "parse_parameters",
     "node_bindings", "graph_notices", "loop_body", "run_round",
+    "ORDER_MODES", "ExportOrder", "export_order", "with_export_order",
+    "workflow_code", "WorkflowCode", "CodeSpan", "UntranslatableWorkflowError",
 ]

@@ -13,12 +13,8 @@ import copy
 from dataclasses import dataclass, replace
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
-import numpy as np
-import pandas as pd
-
-from databroom.core import engine as eng
 from databroom.core.backends.common import DTYPE_CATEGORIES
-from databroom.core.ops._common import column_category
+from databroom.core.ops._common import backend
 from databroom.workflow.decisions import DECISION_KINDS
 
 SELECT = "select"
@@ -240,56 +236,13 @@ def expected_problem(expected: Any) -> Optional[str]:
     return None if twice is None else f"'{EXPECTED}': '{twice}' is there twice"
 
 
-def _missing_pandas(kind: str, index: Any) -> pd.Series:
-    dtype: Any = {"numeric": "float64", "float": "float64", "integer": "Int64", "boolean": "boolean",
-                  "datetime": "datetime64[ns]", "category": "category"}.get(kind)
-    return pd.Series([None] * len(index), index=index, dtype=pd.Series(["text"]).dtype if dtype is None else dtype)
-
-
-def _missing_polars(kind: str) -> Any:
-    import polars as pl
-
-    return {"numeric": pl.Float64, "float": pl.Float64, "integer": pl.Int64, "boolean": pl.Boolean,
-            "datetime": pl.Datetime("us"), "category": pl.Categorical}.get(kind, pl.String)
-
-
 def with_places(table: Any, column: str, parts: Sequence[Tuple[str, int]]) -> Any:
     """The rows of several tables, one after the other, with the name of the one each comes from. ``parts``: the name
     and the rows of each table."""
-    if column in eng.columns(table):
-        raise ValueError(f"source_column '{column}' already exists")
-    labels = np.repeat(np.array([name for name, _ in parts], dtype=object), [rows for _, rows in parts])
-    if eng.is_polars(table):
-        import polars as pl
-
-        return table.with_columns(pl.Series(column, labels.tolist(), dtype=pl.String))
-    return table.assign(**{column: pd.Series(labels, index=table.index, dtype=pd.Series(["text"]).dtype)})
-
-
-def _fits(table: Any, name: str, kind: str) -> bool:
-    actual = column_category(table, name)
-    if actual == kind or kind in ("numeric", "float") and actual in ("integer", "float"):
-        return True
-    return bool(table[name].is_null().all() if eng.is_polars(table) else table[name].isna().all())
+    return backend(table, "flow").with_places(table, column, list(parts))
 
 
 def with_expected(table: Any, expected: Sequence[Mapping[str, str]]) -> Any:
     """The table with the expected columns first, in their order, and any other after them. One that is not there is
     added, all of it missing; ``ValueError`` when one is there with another type: nothing is converted."""
-    names = [str(name) for name in eng.columns(table)]
-    wrong = [f"'{column['name']}' is {column_category(table, column['name'])} and not {column['type']}"
-             for column in expected if column["name"] in names and not _fits(table, column["name"], column["type"])]
-    if wrong:
-        raise ValueError(f"The columns are not of the expected types: {'; '.join(wrong)}")
-    order = [column["name"] for column in expected] + [
-        name for name in names if name not in {column["name"] for column in expected}]
-    absent = [column for column in expected if column["name"] not in names]
-    if eng.is_polars(table):
-        import polars as pl
-
-        return table.with_columns([pl.lit(None, dtype=_missing_polars(column["type"])).alias(column["name"])
-                                   for column in absent]).select(order)
-    if absent:
-        table = pd.concat([table, *(_missing_pandas(column["type"], table.index).rename(column["name"])
-                                    for column in absent)], axis=1)
-    return table[order]
+    return backend(table, "flow").with_expected(table, list(expected))

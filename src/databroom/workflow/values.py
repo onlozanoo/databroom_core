@@ -5,9 +5,8 @@ of other nodes use, and the table of one row and one column that holds it.
 """
 
 import datetime
-from typing import Any, Dict, Mapping
-
-import pandas as pd
+from importlib import import_module
+from typing import Any, Mapping
 
 from databroom.core import engine as eng
 from databroom.core.broom import Broom
@@ -54,9 +53,5 @@ def measure(table: Any, source: Mapping[str, Any], sample: bool = False) -> Any:
 
 def value_table(value: Any, kind: str, engine: str) -> Any:
     """The table that holds a value."""
-    data: Dict[str, Any] = {VALUE: [datetime.date.fromisoformat(value) if kind == "date" else value]}
-    if engine == eng.POLARS:
-        import polars as pl
-
-        return pl.DataFrame(data)
-    return pd.DataFrame({VALUE: pd.to_datetime(data[VALUE])} if kind == "date" else data)
+    value = datetime.date.fromisoformat(value) if kind == "date" else value
+    return import_module(f"databroom.core.backends.{engine}.flow").value_table(value, kind, VALUE)

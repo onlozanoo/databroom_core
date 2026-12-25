@@ -8,6 +8,7 @@ from databroom.core.backends import pandas_ops
 from databroom.core.backends import _text
 from databroom.core.backends.pandas import table as T
 from databroom.core.expr import pandas_funcs
+from databroom.core.expr.nodes import columns_used
 from databroom.core.expr.parser import parse_condition, parse_expression
 from databroom.core.expr.printers import PandasPrinter, helper_sources
 from databroom.generators.emitters import Emitter, EmitState, Step, Unsupported, comment_lines, own
@@ -53,6 +54,10 @@ class _Raw:
 
 
 SRC_RAW = _Raw(SRC)
+
+
+def dataset(alias: str, state: EmitState) -> str:
+    return state.dataset(alias, f"datasets[{alias!r}]")
 
 
 # ---------------------------------------------------------------------------
@@ -152,7 +157,10 @@ def _select(step, state):
 @emitter.handles("filter_rows")
 def _filter(step, state):
     printer = _printer(step, state, "_t")
-    mask = printer.print(parse_condition(step.params["where"]))
+    condition = parse_condition(step.params["where"])
+    mask = printer.print(condition)
+    if not columns_used(condition):  # the same for every row
+        mask = f"pd.Series({mask}, index=_t.index, dtype='boolean')"
     _use(state, printer)
     state.need("db_bool")
     neg = "" if step.params["keep"] else "~"
@@ -355,7 +363,7 @@ def join_lines(step: Step, state: EmitState, module) -> List[str]:
     mapping, coalesce = output_plan(step.schema_before(), step.resolved["other"]["columns"], right_keys,
                                     p["on"], how, p["suffix"], p["indicator"])
     _inline(state, module.join, module.duplicated_keys, module.estimate_rows)
-    lines = [f"_other = datasets[{p['other']!r}]"]
+    lines = [f"_other = {dataset(p['other'], state)}"]
     if p["validate"] in ("1:1", "1:m") and left_keys:
         lines.append(f"if duplicated_keys({SRC}, {left_keys!r}):\n"
                      f"    raise ValueError(\"Join validation '{p['validate']}' failed: the current data has "
@@ -378,7 +386,7 @@ def concat_lines(step: Step, state: EmitState, module) -> List[str]:
         raise Unsupported("the datasets' schema was not recorded (re-run the pipeline)")
     columns, casts = step.resolved["plan"]
     _inline(state, module.concat)
-    frames = "[" + ", ".join([SRC] + [f"datasets[{a!r}]" for a in p["others"]]) + "]"
+    frames = "[" + ", ".join([SRC] + [dataset(a, state) for a in p["others"]]) + "]"
     labels = ["main"] + list(p["others"])
     return [f"{DST} = concat({frames}, {labels!r}, {p['how']!r}, {list(columns)!r}, "
             f"{p['source_column']!r}, {dict(casts)!r})"]
@@ -492,7 +500,7 @@ def _validate(step, state):
         else:
             _inline(state, V.referential_flag)
             lines.append(f"_t[{plan['flag']!r}] = referential_flag({SRC}, {special['columns']!r}, "
-                         f"datasets[{special['other']!r}], {special['other_columns']!r}).to_numpy()")
+                         f"{dataset(special['other'], state)}, {special['other_columns']!r}).to_numpy()")
         if plan.get("magnitude_expr"):
             printer = _printer(step, state, SRC)
             code = printer.print(parse_expression(plan["magnitude_expr"]))
@@ -540,7 +548,7 @@ def _reconcile(step, state):
     keys, right_keys = reconcile_keys(step)
     compare = step.resolved["compare"]
     _inline(state, V.reconcile, multi.duplicated_keys)
-    lines = [f"_other = datasets[{p['other']!r}]",
+    lines = [f"_other = {dataset(p['other'], state)}",
              f"if duplicated_keys({SRC}, {keys!r}) or duplicated_keys(_other, {right_keys!r}):\n"
              f"    raise ValueError('reconcile needs unique keys on both sides')",
              f"_d = reconcile({SRC}, _other, {keys!r}, {right_keys!r}, {compare!r}, {p['tolerance']!r}, "

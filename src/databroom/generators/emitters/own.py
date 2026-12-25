@@ -26,7 +26,7 @@ _PLACEHOLDER = "_databroom_own_{}_"
 #: Names every script of a target already uses: name -> what it imports (None: something of the script's own).
 #: The steps' temporary names are here too.
 _TEMPORARY = ("_both", "_d", "_f", "_names", "_other", "_own", "_parts", "_sub", "_t")
-_COMMON = {"re": "re", "unicodedata": "unicodedata", "read_data": None, "missing_integers_as_float": None,
+_COMMON = {"re": "re", "sys": "sys", "unicodedata": "unicodedata", "read_data": None, "missing_integers_as_float": None,
            "df": None, "df_original": None,
            "df_cleaned": None, "datasets": None, **{name: f"typing.{name}" for name in
                                                     ("Any", "Dict", "Iterable", "List", "Optional", "Tuple")},
@@ -34,7 +34,8 @@ _COMMON = {"re": "re", "unicodedata": "unicodedata", "read_data": None, "missing
 RESERVED: Dict[str, Dict[str, Optional[str]]] = {
     "pandas": {**_COMMON, "np": "numpy", "pd": "pandas", "warnings": "warnings"},
     "polars": {**_COMMON, "datetime": "datetime", "pl": "polars"},
-    "broom": {"Broom": "databroom.Broom", "df": None, "original_shape": None, "df_cleaned": None, "custom": None},
+    "broom": {"sys": "sys", "Broom": "databroom.Broom", "df": None, "original_shape": None, "df_cleaned": None,
+              "custom": None},
 }
 
 

@@ -300,6 +300,12 @@ class EmitState:
     helpers: List[str] = field(default_factory=list)   # names of prelude helpers needed
     libraries: List[str] = field(default_factory=list)
     data: Dict[str, Any] = field(default_factory=dict)  # emitter-specific scratch space
+    tables: Dict[str, str] = field(default_factory=dict)  # named dataset -> what the script calls it, if not the usual
+
+    def dataset(self, alias: str, usual: str) -> str:
+        """How the script refers to a named dataset: ``usual``, unless it is somewhere else (the code of a workflow,
+        where each table has a variable of its own)."""
+        return self.tables.get(alias, usual)
 
     def need(self, helper: str) -> None:
         if helper not in self.helpers:

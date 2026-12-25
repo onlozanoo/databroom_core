@@ -188,6 +188,14 @@ def _dtypes(df):
     return {c: str(t) for c, t in df.dtypes.items()}
 
 
+def test_a_date_is_in_a_list_when_it_is_equal_to_one_of_its_texts(data):
+    for text, found in (("d2 in ['2024-02-29']", [1]), ("d2 in ['2024-02-29', 'nothing', '2024-12-31']", [1, 3]),
+                        ("d2 in [date('2024-02-29'), '2025-01-01']", [1, 5]), ("d1 in ['nothing']", []),
+                        ("d1 not in ['2024-01-31']", [1, 2, 3, 4, 5])):
+        value = _pandas(text, data)
+        assert [row for row, hit in enumerate(value) if hit] == found, text
+
+
 @pytest.mark.parametrize("text", EXPRESSIONS)
 def test_generated_pandas_code_matches_engine(data, text):
     printer = PandasPrinter(_dtypes(data))

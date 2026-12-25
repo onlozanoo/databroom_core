@@ -85,7 +85,7 @@ def handle_missing(df: pl.DataFrame, columns: List[str], strategy: str, value: A
     if strategy in ("ffill", "bfill"):
         work = result.with_row_index(_TMP)
         if order_by:
-            work = work.sort(order_by, maintain_order=True)
+            work = work.sort(order_by, nulls_last=True, maintain_order=True)
         exprs = []
         for c in columns:
             filled = _col(df, c).forward_fill() if strategy == "ffill" else _col(df, c).backward_fill()
@@ -106,7 +106,7 @@ def drop_duplicates(df: pl.DataFrame, subset: Optional[List[str]] = None, keep: 
     subset = list(subset) if subset else list(df.columns)
     work = df.with_row_index(_TMP)
     if order_by:
-        work = work.sort(order_by, maintain_order=True)
+        work = work.sort(order_by, nulls_last=True, maintain_order=True)
     kept = work.unique(subset=subset, keep=keep, maintain_order=True)
     return kept.sort(_TMP).drop(_TMP)
 

@@ -37,7 +37,13 @@
       }
     },
     "presentation": {"$ref": "#/$defs/presentation"},
-    "export_preferences": {"type": "object"},
+    "export_preferences": {
+      "type": "object",
+      "properties": {
+        "order_mode": {"enum": ["automatic", "assisted", "manual"]},
+        "preferred_order": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "metadata": {"type": "object"}
   },
   "$defs": {

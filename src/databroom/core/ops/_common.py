@@ -7,7 +7,7 @@ from importlib import import_module
 from typing import Any, Dict, Iterable, List, Optional
 
 from databroom.core import engine as _engine
-from databroom.core.backends.common import DTYPE_CATEGORIES, dtype_category
+from databroom.core.backends.common import DTYPE_CATEGORIES
 from databroom.core.registry import OperationError
 
 
@@ -33,12 +33,7 @@ def column_dtype(df, column: str):
 
 def column_category(df, column: str) -> str:
     """Portable category of a column (text columns of pandas are checked to hold only strings)."""
-    category = dtype_category(column_dtype(df, column))
-    if category == "text" and _engine.is_pandas(df):
-        values = df[column].dropna()
-        if len(values) and not values.map(lambda v: isinstance(v, str)).all():
-            return "mixed"
-    return category
+    return backend(df, "flow").kind_of_column(df, column)
 
 
 def require_text(df, columns: Iterable[str], what: str) -> None:

@@ -353,7 +353,7 @@ def _window(step, state):
 @emitter.handles("validate")
 def _validate(step, state):
     from databroom.core.backends.polars import validation as V
-    from databroom.generators.emitters.pandas import _summary_plans
+    from databroom.generators.emitters.pandas import _summary_plans, dataset
     if not step.resolved:
         raise Unsupported("the validation plan was not recorded (re-run the pipeline)")
     p = step.params
@@ -377,7 +377,7 @@ def _validate(step, state):
         else:
             _inline(state, V.referential_flag)
             lines.append(f"_t = _t.with_columns(referential_flag({SRC}, {special['columns']!r}, "
-                         f"datasets[{special['other']!r}], {special['other_columns']!r}).alias({plan['flag']!r}))")
+                         f"{dataset(special['other'], state)}, {special['other_columns']!r}).alias({plan['flag']!r}))")
         if plan.get("magnitude_expr"):
             printer = _printer(step)
             code = printer.print(parse_expression(plan["magnitude_expr"]))
@@ -399,14 +399,14 @@ def _validate(step, state):
 def _reconcile(step, state):
     from databroom.core.backends.polars import multi
     from databroom.core.backends.polars import validation as V
-    from databroom.generators.emitters.pandas import RECONCILE_KEY_PLANS, reconcile_keys, value_plans
+    from databroom.generators.emitters.pandas import RECONCILE_KEY_PLANS, dataset, reconcile_keys, value_plans
     if not step.resolved:
         raise Unsupported("the reconciliation plan was not recorded (re-run the pipeline)")
     p = step.params
     keys, right_keys = reconcile_keys(step)
     compare = step.resolved["compare"]
     _inline(state, V.reconcile, multi.duplicated_keys)
-    lines = [f"_other = datasets[{p['other']!r}]",
+    lines = [f"_other = {dataset(p['other'], state)}",
              f"if duplicated_keys({SRC}, {keys!r}) or duplicated_keys(_other, {right_keys!r}):\n"
              f"    raise ValueError('reconcile needs unique keys on both sides')",
              f"_d = reconcile({SRC}, _other, {keys!r}, {right_keys!r}, {compare!r}, {p['tolerance']!r}, "

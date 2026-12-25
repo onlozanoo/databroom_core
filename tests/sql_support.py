@@ -55,6 +55,7 @@ def load_frame(cursor, df: pd.DataFrame, table: str, row_id: str = None) -> None
     columns = [(c, _sql_type(df[c])) for c in df.columns]
     if row_id:
         columns = [(row_id, "BIGINT")] + columns
+    columns = [(c.replace("]", "]]"), t) for c, t in columns]
     ddl = ", ".join(f"[{c}] {t}" for c, t in columns)
     cursor.execute(f"IF OBJECT_ID('tempdb..{table}') IS NOT NULL DROP TABLE {table}; CREATE TABLE {table} ({ddl})")
     if df.empty:

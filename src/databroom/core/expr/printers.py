@@ -18,7 +18,7 @@ import datetime as _dt
 import json
 import math
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from databroom.core.expr.functions import FUNCTIONS
 from databroom.core.expr.nodes import BinOp, BoolOp, Cmp, Col, Func, ListLit, Lit, Node, Unary
@@ -71,6 +71,39 @@ class _Base:
         if isinstance(node, BinOp) and node.op == "+":
             return self.is_text(node.left) or self.is_text(node.right)
         return False
+
+    def is_date(self, node: Node) -> bool:
+        if isinstance(node, Lit):
+            return isinstance(node.value, _dt.date)
+        if isinstance(node, Col):
+            return str(self.dtypes.get(node.name) or "").lower().startswith("date")
+        if isinstance(node, Func):
+            return FUNCTIONS.get(node.name, (0, 0, ""))[2] == "date" or (
+                node.name in ("coalesce", "if_else", "least", "greatest")
+                and any(self.is_date(a) for a in node.args[(1 if node.name == "if_else" else 0):]))
+        return False
+
+    def asked(self, node: Node) -> Node:
+        """What is used as a condition."""
+        if self.is_text(node) or self.is_date(node):
+            raise PrintUnsupported("a text or a date is used as a condition")
+        return node
+
+    def with_dates(self, *nodes: Node) -> Tuple[Node, ...]:
+        """The operands of a comparison: a text that is compared with a date is a date."""
+        from databroom.core.expr.parser import parse_date_literal
+
+        if not any(self.is_date(n) for n in nodes):
+            return nodes
+
+        def dated(value: Any) -> Any:
+            try:
+                return parse_date_literal(value) if isinstance(value, str) else value
+            except ValueError:
+                return value
+
+        return tuple(Lit(dated(n.value)) if isinstance(n, Lit)
+                     else ListLit(tuple(dated(v) for v in n.values)) if isinstance(n, ListLit) else n for n in nodes)
 
 
 # ---------------------------------------------------------------------------
@@ -197,7 +230,9 @@ R_HELPERS = {
     "db_div": (
         "db_div <- function(a, b) {\n"
         "  a <- as.numeric(a); b <- as.numeric(b)\n"
-        "  dplyr::if_else(b == 0, NA_real_, a / b)\n"
+        "  r <- a / b\n"
+        "  r[rep_len(!is.na(b) & b == 0, length(r))] <- NA_real_\n"
+        "  r\n"
         "}"
     ),
     "db_pow": (
@@ -228,7 +263,20 @@ R_HELPERS = {
         "  invisible(TRUE)\n"
         "}"
     ),
+    "db_text_order": (
+        "# Texts are ordered by the codes of their characters, whatever the language of the computer\n"
+        "invisible(Sys.setlocale(\"LC_COLLATE\", \"C\"))"
+    ),
+    "db_english_dates": (
+        "# The names of the months and days are in English, whatever the language of the computer\n"
+        "invisible(Sys.setlocale(\"LC_TIME\", \"C\"))"
+    ),
 }
+
+
+def has_names(form: Any) -> bool:
+    """Whether a date format has names of months or days, which R writes in the language of the computer."""
+    return bool(re.search(r"%[aAbBhpcxX]", str(form)))
 
 
 def r_ident(name: str) -> str:
@@ -267,6 +315,14 @@ class RPrinter(_Base):
         self.need("db_bool")
         return f"db_bool({code})"
 
+    def ordered(self, *nodes: Node) -> None:
+        """Something depends on which of these goes first: with texts, R looks at the language of the computer."""
+        if any(self.is_text(n) or isinstance(n, Col) and not self.dtypes.get(n.name) for n in nodes):
+            self.need("db_text_order")
+
+    def condition(self, n: Node) -> str:
+        return self.bool_(self.print(self.asked(n)))
+
     def print(self, n: Node) -> str:
         if isinstance(n, Col):
             return r_ident(n.name)
@@ -291,13 +347,16 @@ class RPrinter(_Base):
             return f"({a} {n.op} {b})"
         if isinstance(n, Unary):
             if n.op == "not":
-                return f"(!{self.bool_(self.print(n.operand))})"
+                return f"(!{self.condition(n.operand)})"
             return f"(-{self.print(n.operand)})"
         if isinstance(n, Cmp):
-            return self.bool_(f"{self.print(n.left)} {n.op} {self.print(n.right)}")
+            left, right = self.with_dates(n.left, n.right)
+            if n.op not in ("==", "!="):
+                self.ordered(left, right)
+            return self.bool_(f"{self.print(left)} {n.op} {self.print(right)}")
         if isinstance(n, BoolOp):
             joiner = " & " if n.op == "and" else " | "
-            return "(" + joiner.join(self.bool_(self.print(o)) for o in n.operands) + ")"
+            return "(" + joiner.join(self.condition(o) for o in n.operands) + ")"
         if isinstance(n, Func):
             return self.func(n)
         raise TypeError(n)
@@ -317,6 +376,8 @@ class RPrinter(_Base):
 
     def func(self, n: Func) -> str:
         name = n.name
+        if name in ("between", "isin"):
+            n = Func(name, self.with_dates(*n.args))
         args = [self.print(a) for a in n.args]
         a0 = args[0]
         simple = {"abs": "abs", "exp": "exp", "lower": "tolower", "upper": "toupper",
@@ -342,6 +403,7 @@ class RPrinter(_Base):
             self.need("db_pow")
             return f"db_pow({a0}, {args[1]})"
         if name in ("least", "greatest"):
+            self.ordered(*n.args)
             fn = "pmin" if name == "least" else "pmax"
             return f"{fn}(" + ", ".join(args) + ", na.rm = TRUE)"
         if name == "clip":
@@ -357,10 +419,13 @@ class RPrinter(_Base):
         if name == "not_null":
             return f"!is.na({a0})"
         if name == "if_else":
-            return f"if_else({self.bool_(a0)}, {args[1]}, {args[2]})"
+            return f"if_else({self.condition(n.args[0])}, {args[1]}, {args[2]})"
+        if name == "isin" and self.is_date(n.args[0]):  # %in% does not find a date in dates with a time
+            return self.bool_(" | ".join(f"{a0} == {r_literal(v)}" for v in n.args[1].values) or "FALSE")
         if name == "isin":
             return self.bool_(f"{a0} %in% {args[1]}")
         if name == "between":
+            self.ordered(*n.args)
             return self.bool_(f"{a0} >= {args[1]} & {a0} <= {args[2]}")
         if name == "contains":
             return self.bool_(f"str_detect({a0}, fixed({args[1]}))")
@@ -383,6 +448,8 @@ class RPrinter(_Base):
         if name == "months_between":
             return f"((year({args[1]}) - year({a0})) * 12 + (month({args[1]}) - month({a0})))"
         if name == "format_date":
+            if has_names(n.args[1].value):
+                self.need("db_english_dates")
             return f"format({a0}, {args[1]})"
         raise PrintUnsupported(f"function {name}() has no R translation")
 
@@ -461,7 +528,7 @@ class TsqlPrinter(_Base):
 
     def condition(self, n: Node) -> str:
         """Predicate usable in WHERE / WHEN."""
-        return f"({self.print(n)}) = 1" if self.is_bool(n) else f"({self.print(n)}) <> 0"
+        return f"({self.print(n)}) = 1" if self.is_bool(n) else f"({self.print(self.asked(n))}) <> 0"
 
     def flag(self, predicate: str) -> str:
         return f"CASE WHEN {predicate} THEN 1 ELSE 0 END"
@@ -493,9 +560,10 @@ class TsqlPrinter(_Base):
         if isinstance(n, Unary):
             if n.op == "not":
                 return f"(1 - {self.print(n.operand)})" if self.is_bool(n.operand) \
-                    else self.flag(f"NOT (({self.print(n.operand)}) <> 0)")
+                    else self.flag(f"NOT (({self.print(self.asked(n.operand))}) <> 0)")
             return f"(-{self.print(n.operand)})"
         if isinstance(n, Cmp):
+            n = Cmp(n.op, *self.with_dates(n.left, n.right))
             a, b = self.print(n.left), self.print(n.right)
             sql_op = {"==": "=", "!=": "<>"}.get(n.op, n.op)
             if self.is_text(n.left) or self.is_text(n.right):
@@ -508,7 +576,7 @@ class TsqlPrinter(_Base):
                     pred = f"{a} {sql_op} {b}"
             return self.flag(pred)
         if isinstance(n, BoolOp):
-            parts = [self.print(o) if self.is_bool(o) else self.flag(f"({self.print(o)}) <> 0")
+            parts = [self.print(o) if self.is_bool(o) else self.flag(f"({self.print(self.asked(o))}) <> 0")
                      for o in n.operands]
             if n.op == "and":
                 return self.flag(" AND ".join(f"{p} = 1" for p in parts))
@@ -555,6 +623,8 @@ class TsqlPrinter(_Base):
 
     def func(self, n: Func) -> str:
         name = n.name
+        if name in ("between", "isin"):
+            n = Func(name, self.with_dates(*n.args))
         args = [self.print(a) for a in n.args]
         a0 = args[0]
         if name == "abs":
@@ -583,6 +653,8 @@ class TsqlPrinter(_Base):
         if name in ("least", "greatest"):
             agg = "MIN" if name == "least" else "MAX"
             values = ", ".join(f"({a})" for a in args)
+            if any(self.is_text(a) for a in n.args):  # in the order of their characters, and not that of the server
+                return f"(SELECT {agg}(v {BIN}) FROM (VALUES {values}) AS db_v(v)) COLLATE DATABASE_DEFAULT"
             return f"(SELECT {agg}(v) FROM (VALUES {values}) AS db_v(v))"
         if name == "clip":
             x = self.numeric(n.args[0])

@@ -246,7 +246,11 @@ def db_if_else(cond, a, b):
 
 def db_isin(x, values):
     if isinstance(x, pd.Series):
-        return x.isin(list(values)) & x.notna()
+        texts = [v for v in values if isinstance(v, str)] if pd.api.types.is_datetime64_any_dtype(x.dtype) else []
+        hit = x.isin([v for v in values if not texts or not isinstance(v, str)]) & x.notna()
+        for text in texts:  # a date is one of the texts when it is equal to it: pandas 3 finds none with isin
+            hit = hit | (x == text)
+        return hit
     return (not db_scalar_missing(x)) and x in values
 
 

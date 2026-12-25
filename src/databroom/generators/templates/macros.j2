@@ -5,6 +5,16 @@
 # =========================================
 {%- endmacro %}
 
+{% macro printing(polars=false) -%}
+# A character that the output cannot show is written as "?", and does not stop the script
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="replace")
+{%- if polars %}
+
+pl.Config.set_tbl_formatting("ASCII_FULL_CONDENSED")  # tables drawn with characters that any output can show
+{%- endif %}
+{%- endmacro %}
+
 {% macro footer() -%}
 # =========================================
 # End of Databroom script

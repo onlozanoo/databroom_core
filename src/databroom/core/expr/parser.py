@@ -41,7 +41,8 @@ MAX_LENGTH = 5000
 MAX_NODES = 2000
 MAX_DEPTH = 60
 
-_BACKTICK = re.compile(r"`((?:[^`\\]|\\.)*)`")
+_BACKTICK = re.compile(  # a column between backticks, or a text, where a backtick is one more character
+    r"`((?:[^`\\]|\\.)*)`|'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
 
 _BINOPS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/", ast.FloorDiv: "//",
            ast.Mod: "%", ast.Pow: "**"}
@@ -68,12 +69,14 @@ def parse_expression(text: str) -> Node:
     placeholders: Dict[str, str] = {}
 
     def replace(match):
+        if match.group(1) is None:
+            return match.group()
         key = f"_bq{len(placeholders)}_"
         placeholders[key] = match.group(1).replace("\\`", "`").replace("\\\\", "\\")
         return key
 
     source = _BACKTICK.sub(replace, text)
-    if "`" in source:
+    if "`" in _BACKTICK.sub("", source):
         raise ExpressionError("Unbalanced backtick in the expression")
     try:
         tree = ast.parse(source.strip(), mode="eval")
