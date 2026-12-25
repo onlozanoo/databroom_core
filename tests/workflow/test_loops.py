@@ -25,8 +25,9 @@ def test_a_round_for_each_group_in_the_order_they_appear(engine):
     loop_run = result.nodes["f"]
     assert loop_run.engine == engine and (loop_run.rows, result.nodes["out"].rows) == (5, 5)
     assert loop_run.rounds == {"total": 3, "values": ["Retail", "SME", "Corp"], "left_out": [], "ran": [
-        {"number": number, "value": name, "status": "success", "message": None, "node": None, "rows": {"out:o": rows},
-         "shown": [], "left_out": []} for number, name, rows in [(1, "Retail", 2), (2, "SME", 2), (3, "Corp", 1)]]}
+        {"number": number, "value": name, "status": "success", "message": None, "node": None, "checks": None,
+         "rows": {"out:o": rows}, "shown": [], "left_out": []}
+        for number, name, rows in [(1, "Retail", 2), (2, "SME", 2), (3, "Corp", 1)]]}
     assert cells(result.data("f", port="summary"), "round", "value", "status", "rows_o") == [
         (1, "Retail", "success", 2), (2, "SME", "success", 2), (3, "Corp", "success", 1)]
     assert set(loop_run.outputs) == {"out:o", SUMMARY} and loop_run.outputs["out:o"]["name"] == "o"

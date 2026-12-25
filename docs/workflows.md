@@ -396,9 +396,12 @@ its rounds give comes out together:
   each output. It is always there.
 
 The order never depends on which round ends first. A body without an output, a collection or a `show` is a problem
-(`invalid_config`). When a [decision](#choosing-a-branch) inside leaves an output out in some rounds, it has the others;
+(`nothing_given`). When a [decision](#choosing-a-branch) inside leaves an output out in some rounds, it has the others;
 if it does in all of them, that output gives nothing and what follows it is [left out](#what-is-left-out); when no output
 gives anything, the loop fails.
+
+What the nodes of a loop warn of is a warning of the loop, once for each node and code, with the `node` and its `rounds`:
+how many (`count`) and the first `values`.
 
 A table without rows has no groups: the loop gives its outputs without rows, with the columns that its nodes give without
 data. If one of them cannot work without data, the loop fails and says which.
@@ -406,7 +409,7 @@ data. If one of them cannot work without data, the loop fails and says which.
 ### How the rounds go
 
 - `result.nodes["by_segment"].rounds` has `total`, the `values`, what became of those that `ran` (`number`, `value`,
-  `status`, `message`, `node`, `rows`, `shown`) and the outputs that gave nothing (`left_out`); `.outputs` what came out
+  `status`, `message`, `node`, `checks`, `rows`, `shown`) and the outputs that gave nothing (`left_out`); `.outputs` what came out
   by each port. `on_round=` is called with the id of the loop, how many rounds are done and how many there are.
 - With `"on_round_error": "stop"` (without it), a round that fails stops the loop, and the message says which round and
   which node. With `"continue"` the others go on: the loop gives what they gave, the run is `partial`, and its outputs

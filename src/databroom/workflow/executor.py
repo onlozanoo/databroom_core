@@ -91,12 +91,14 @@ class NodeRun:
     its branch had been chosen. ``branches``: for a node that goes on without the branches left out, the nodes it took
     its tables from and those that gave none (``{"used", "missing"}``). ``checks``: what each rule of an ``assert``
     gave (see :func:`databroom.workflow.checks.run_checks`). ``warnings``: what to look at although the node did what
-    it had to (``{"code", "message"}``).
+    it had to (``{"code", "message"}``; in a loop, those of its nodes are also of a ``node`` and of ``rounds``:
+    ``{"count", "values": the first 3}``).
 
     ``shown``: what a ``show`` node says: ``{"text", "table"}``, the table as ``{"columns", "rows", "total"}``.
     ``rounds``: of a loop, how many there are (``total``), their ``values`` (the first 1000), the outputs that gave
     nothing in any of them (``left_out``) and what became of those that ``ran``: ``{"number", "value", "status",
-    "message", "node": the one that failed, "rows": {output: how many}, "shown": [{"node", "text", "table"}]}``.
+    "message", "node": the one that failed, "checks": of an ``assert`` that did, its critical rules that were not met,
+    "rows": {output: how many}, "shown": [{"node", "text", "table"}]}``.
     ``outputs``: each thing that a loop gives, by its port: ``{"name", "type", "rows", "columns", "value"}``; of a
     collection, ``value`` says what is in it (see :meth:`RunResult.collection`). ``rows`` and ``columns`` are those of
     its first table, or of its summary."""
@@ -124,7 +126,7 @@ class NodeRun:
     omitted_by: Optional[Dict[str, str]] = None
     branches: Optional[Dict[str, List[str]]] = None
     checks: Optional[List[Dict[str, Any]]] = None
-    warnings: List[Dict[str, str]] = field(default_factory=list)
+    warnings: List[Dict[str, Any]] = field(default_factory=list)
     shown: Optional[Dict[str, Any]] = None
     rounds: Optional[Dict[str, Any]] = None
     outputs: Optional[Dict[str, Dict[str, Any]]] = None
@@ -142,7 +144,7 @@ class NodeRun:
                 "values": dict(self.values), "value": self.value, "decision": copy.deepcopy(self.decision),
                 "omitted_by": None if self.omitted_by is None else dict(self.omitted_by),
                 "branches": copy.deepcopy(self.branches), "checks": copy.deepcopy(self.checks),
-                "warnings": [dict(item) for item in self.warnings], "shown": copy.deepcopy(self.shown),
+                "warnings": copy.deepcopy(self.warnings), "shown": copy.deepcopy(self.shown),
                 "rounds": copy.deepcopy(self.rounds), "outputs": copy.deepcopy(self.outputs)}
 
     @property
@@ -252,7 +254,7 @@ class RunResult:
         return collected.as_python(given[port]["value"])
 
     @property
-    def warnings(self) -> List[Dict[str, str]]:
+    def warnings(self) -> List[Dict[str, Any]]:
         """What the nodes say that has to be looked at although they did what they had to: ``{"node_id", "code",
         "message"}``."""
         return [{"node_id": node.node_id, **item} for node in self.nodes.values() for item in node.warnings]
@@ -960,17 +962,19 @@ def _key_by(key: str, port: str) -> str:
     return digest({"loop": key, "port": port})
 
 
-def _in_rounds(outcomes: Sequence[_Outcome], total: int) -> List[Dict[str, str]]:
+def _in_rounds(outcomes: Sequence[_Outcome], total: int) -> List[Dict[str, Any]]:
     """The warnings of the nodes inside, once each, with the rounds they are of."""
-    found: Dict[Tuple[str, str], List[Tuple[str, str]]] = {}
+    found: Dict[Tuple[str, str], List[Tuple[Any, str]]] = {}
     for outcome in outcomes:
         for node_id, code, message in outcome.warnings:
-            found.setdefault((node_id, code), []).append((said(outcome.record["value"]), message))
+            found.setdefault((node_id, code), []).append((outcome.record["value"], message))
     notes = []
     for (node_id, code), given in found.items():
-        names = ", ".join(f"'{value}'" for value, _ in given[:3]) + (", …" if len(given) > 3 else "")
+        first = [value for value, _ in given[:3]]
+        names = ", ".join(f"'{said(value)}'" for value in first) + (", …" if len(given) > 3 else "")
         where = f"in {len(given)} of its {total} rounds ({names})" if total > 1 else "inside"
-        notes.append({"code": code, "message": f"'{node_id}', {where}: {given[0][1]}"})
+        notes.append({"code": code, "message": f"'{node_id}', {where}: {given[0][1]}", "node": node_id,
+                      "rounds": {"count": len(given), "values": first}})
     return notes
 
 
@@ -1619,7 +1623,7 @@ class _Run:
             if port in found.tables:
                 self.tables[name] = found.tables[port]
         self.notes[node_id].update(
-            rounds=copy.deepcopy(record["rounds"]), warnings=[dict(item) for item in record["warnings"]],
+            rounds=copy.deepcopy(record["rounds"]), warnings=copy.deepcopy(record["warnings"]),
             outputs={port: {"name": names.get(port, port), "type": types[port],
                             "rows": known.rows if types[port] == "dataset" else None,
                             "columns": [dict(column) for column in known.columns] if types[port] == "dataset" else None,
@@ -1766,7 +1770,7 @@ class _Run:
         """One round of a loop. If something in it fails, the whole round does."""
         body = self.bodies[node["id"]]
         record: Dict[str, Any] = {"number": number + 1, "value": value, "status": SUCCESS, "message": None,
-                                  "node": None, "rows": {}, "shown": [], "left_out": []}
+                                  "node": None, "checks": None, "rows": {}, "shown": [], "left_out": []}
         try:
             child = self._child(node, body, value, given, cancel, aside)
             child.survey(body.giving, KEEP_RESULTS)
@@ -1778,8 +1782,9 @@ class _Run:
             return _Outcome({**record, "status": FAILED, "message": exc.message, "node": exc.node_id}, error=exc)
         wrong = next((result for result in results.values() if result.status == FAILED), None)
         if wrong is not None:
-            return _Outcome({**record, "status": FAILED, "message": wrong.message, "node": wrong.node_id},
-                            error=wrong.error)
+            unmet = [item for item in wrong.checks or [] if not item["passed"] and item["severity"] == checks.CRITICAL]
+            return _Outcome({**record, "status": FAILED, "message": wrong.message, "node": wrong.node_id,
+                             "checks": unmet or None}, error=wrong.error)
         if status != SUCCESS:
             return _Outcome({**record, "status": NOT_RUN})
         outcome = _Outcome(record)

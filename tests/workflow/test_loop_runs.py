@@ -296,6 +296,21 @@ def test_the_warnings_of_the_rounds_are_said_together():
     warning, = result.warnings
     assert warning["node_id"] == "f" and warning["code"] == "check_warning"
     assert warning["message"].startswith("'a', in 3 of its 3 rounds ('Retail', 'SME', 'Corp'): ")
+    assert (warning["node_id"], warning["node"], warning["rounds"]) == (
+        "f", "a", {"count": 3, "values": ["Retail", "SME", "Corp"]})
+
+
+def test_a_round_that_an_assert_stops_says_which_rules_were_not_met():
+    rules = [{"type": "table", "name": "two", "expr": "n_rows > 1"},
+             {"type": "range", "column": "balance", "max": 1, "limits": {"warning": 0}}]
+    check = {"id": "a", "kind": "assert", "config": {"checks": rules},
+             "bindings": {"n_rows": {"measure": "size", "type": "integer"}}}
+    each = loop("f", [entry(), check, gives()], [inside("i", "a"), inside("a", "o", source_port="data")],
+                on_round_error="continue")
+    result = wf.run_workflow(alone(each), inputs={"loans": loans()}, mode="full")
+    good, _, bad = result.nodes["f"].rounds["ran"]
+    assert result.status == "partial" and (good["checks"], bad["value"], bad["node"]) == (None, "Corp", "a")
+    assert [item["name"] for item in bad["checks"]] == ["two"]
 
 
 # -- what identifies it, and freezing it ----------------------------------------------------------------------------
