@@ -58,6 +58,10 @@ def literal(value: Any) -> str:
     raise Unsupported(f"value {value!r} has no R literal")
 
 
+def dataset(alias: str, state: EmitState) -> str:
+    return state.dataset(alias, f"datasets[[{string(alias)}]]")
+
+
 # ---------------------------------------------------------------------------
 # Original operations
 # ---------------------------------------------------------------------------
@@ -144,9 +148,7 @@ def _remove_n_rows(step: Step, state: EmitState):
     n = int(step.params["n"])
     if n == 0:
         return None
-    if step.params["last"]:
-        return f"slice_head(n = max(n() - {n}L, 0L))"
-    return f"slice_tail(n = max(n() - {n}L, 0L))"
+    return f"filter(row_number() <= n() - {n}L)" if step.params["last"] else f"filter(row_number() > {n}L)"
 
 
 # ---------------------------------------------------------------------------
@@ -154,7 +156,7 @@ def _remove_n_rows(step: Step, state: EmitState):
 # ---------------------------------------------------------------------------
 
 from databroom.core.expr.parser import parse_condition, parse_expression  # noqa: E402
-from databroom.core.expr.printers import R_HELPERS, PrintUnsupported, RPrinter  # noqa: E402
+from databroom.core.expr.printers import R_HELPERS, PrintUnsupported, RPrinter, _is_str_dtype, has_names  # noqa: E402
 
 R_OP_HELPERS = {
     "db_mode": (
@@ -264,10 +266,10 @@ def _r_dtypes(step: Step):
     return dict(zip(step.columns_before, step.dtypes_before))
 
 
-def _expr(step: Step, state: EmitState, node, zero_division="null"):
+def _expr(step: Step, state: EmitState, node, zero_division="null", condition=False):
     printer = RPrinter(_r_dtypes(step), zero_division)
     try:
-        code = printer.print(node)
+        code = printer.condition(node) if condition else printer.print(node)
     except PrintUnsupported as exc:
         raise Unsupported(exc.reason) from None
     for name in printer.helpers:
@@ -277,6 +279,13 @@ def _expr(step: Step, state: EmitState, node, zero_division="null"):
 
 def _vector(values) -> str:
     return "c(" + ", ".join(literal(v) for v in values) + ")"
+
+
+def _in_order(step: Step, state: EmitState, column: str) -> None:
+    """Something depends on the order of the values of a column: R orders texts by the language of the computer."""
+    dtype = _r_dtypes(step).get(column)
+    if not dtype or _is_str_dtype(dtype):
+        state.need("db_text_order")
 
 
 def _is_temporal(step: Step, column: str) -> bool:
@@ -297,9 +306,8 @@ def _select_columns(step, state):
 
 @emitter.handles("filter_rows")
 def _filter(step, state):
-    code, _ = _expr(step, state, parse_condition(step.params["where"]))
-    state.need("db_bool")
-    return f"filter(db_bool({code}))" if step.params["keep"] else f"filter(!db_bool({code}))"
+    code, _ = _expr(step, state, parse_condition(step.params["where"]), condition=True)
+    return f"filter({code})" if step.params["keep"] else f"filter(!{code})"
 
 
 @emitter.handles("derive")
@@ -532,6 +540,8 @@ def _cast(step, state):
             if dtype.startswith(("datetime", "date")):
                 out = f'as.POSIXct({c}, tz = "UTC")'
             elif fmt:
+                if has_names(fmt):
+                    state.need("db_english_dates")
                 out = f'as.POSIXct({c}, format = {string(fmt)}, tz = "UTC")'
             else:
                 _helper(state, "db_parse_iso")
@@ -619,7 +629,7 @@ def _join(step, state):
     if not step.resolved:
         raise Unsupported("the other dataset's schema was not recorded (re-run the pipeline)")
     how = p["how"]
-    other = f"datasets[[{string(p['other'])}]]"
+    other = dataset(p["other"], state)
     if how == "cross":
         lk, rk = [], []
     elif p["on"]:
@@ -683,15 +693,15 @@ def _concat(step, state):
     p = step.params
     if not step.resolved:
         raise Unsupported("the datasets' schema was not recorded (re-run the pipeline)")
-    others = ", ".join(f"{ident(a)} = datasets[[{string(a)}]]" for a in p["others"])
+    others = ", ".join(f"{ident(a)} = {dataset(a, state)}" for a in p["others"])
     if p["how"] == "horizontal":
-        return f"bind_cols({', '.join(['df'] + [f'datasets[[{string(a)}]]' for a in p['others']])})"
+        return RStatement(f"df <- bind_cols({', '.join(['df'] + [dataset(a, state) for a in p['others']])})")
     columns, casts = step.resolved["plan"]
     pieces = []
     if p["align"] == "strict":
         for a in p["others"]:
             pieces.append(RStatement(
-                f'if (!setequal(names(df), names(datasets[[{string(a)}]]))) stop("concat: dataset {a} has different '
+                f'if (!setequal(names(df), names({dataset(a, state)}))) stop("concat: dataset {a} has different '
                 f'columns")'))
     bind = f"bind_rows(main = df, {others}"
     if p["source_column"]:
@@ -795,6 +805,7 @@ def _window(step, state):
         value = "n() - row_number()" if forward else "row_number() - 1L"
     elif func == "rank":
         _helper(state, "db_rank")
+        _in_order(step, state, p["column"])
         value = f"db_rank({x}, {string(p['rank_method'])}, descending = {'TRUE' if p['descending'] else 'FALSE'})"
     else:
         _helper(state, "db_roll")
@@ -893,15 +904,15 @@ def _validate(step, state):
         special = plan.get("special")
         flag = ident(plan["flag"])
         if special is None:
-            code, _ = _expr(step, state, parse_expression(plan["expr"]))
-            state.need("db_bool")
-            lines.append(f".db_t <- .db_t %>% mutate({flag} = db_bool({code}))")
+            code, _ = _expr(step, state, parse_expression(plan["expr"]), condition=True)
+            lines.append(f".db_t <- .db_t %>% mutate({flag} = {code})")
         elif special["kind"] == "unique":
             cols = strings(special["columns"])
-            lines.append(f".db_t <- .db_t %>% group_by(across(all_of({cols}))) %>% "
-                         f"mutate({flag} = n() == 1L | if_any(all_of({cols}), is.na)) %>% ungroup()")
+            lines.append(f".db_t <- .db_t %>% mutate({flag} = if_any(all_of({cols}), is.na)) %>% "
+                         f"group_by(across(all_of({cols}))) %>% mutate({flag} = {flag} | n() == 1L) %>% ungroup()")
         elif special["kind"] == "monotonic":
             col = ident(special["column"])
+            _in_order(step, state, special["column"])
             op = ("<" if special["strict"] else "<=") if special["decreasing"] else (">" if special["strict"] else ">=")
             chain = ".db_t %>% mutate(.db_row = row_number())"
             if special["order_by"]:
@@ -917,7 +928,7 @@ def _validate(step, state):
         else:
             cols, ocols = special["columns"], special["other_columns"]
             by = "join_by(" + ", ".join(f"{ident(a)} == {ident(b)}" for a, b in zip(cols, ocols)) + ")"
-            lines.append(f".db_ref <- datasets[[{string(special['other'])}]] %>% "
+            lines.append(f".db_ref <- {dataset(special['other'], state)} %>% "
                          f"filter(if_all(all_of({strings(ocols)}), ~ !is.na(.x))) %>% "
                          f"distinct(across(all_of({strings(ocols)}))) %>% mutate(.db_hit = TRUE)")
             lines.append(f".db_t <- .db_t %>% left_join(.db_ref, by = {by}, na_matches = \"never\") %>% "
@@ -949,7 +960,7 @@ def _reconcile(step, state):
     _helper(state, "db_reconcile")
     target = f"datasets[[{string(step.output)}]]" if step.output else "df"
     rel = "TRUE" if p["relative"] else "FALSE"
-    lines = [f".db_d <- db_reconcile(df, datasets[[{string(p['other'])}]], {strings(keys)}, {strings(right_keys)}, "
+    lines = [f".db_d <- db_reconcile(df, {dataset(p['other'], state)}, {strings(keys)}, {strings(right_keys)}, "
              f"{strings(compare)}, {strings(step.resolved['numeric'])}, {p['tolerance']!r}, {rel})"]
     if p["mode"] == "detail":
         lines.append(f"{target} <- .db_d")

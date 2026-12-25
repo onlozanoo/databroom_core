@@ -128,7 +128,7 @@ def run_command(
                        if node["kind"] == "output" and node["id"] in plan}
             check_targets(outputs, targets, overwrite=overwrite, protected_paths=read)
         if report is not None:
-            _check_report(report, [*read, *targets.values()], overwrite)
+            _check_file(report, "report", [*read, *targets.values()], overwrite)
         components = {key: wf.read_component(path) for key, path in versions.items()}
         _note_histories(flow, inputs)
         with custom.trusted() if trust_code else nullcontext():
@@ -152,16 +152,89 @@ def run_command(
         raise typer.Exit(1) from exc
 
 
-def _check_report(report: Path, others: List, overwrite: bool) -> None:
+@workflow_app.command("code")
+def code_command(
+    workflow_file: Path = typer.Argument(..., help="Workflow file (databroom-workflow JSON)"),
+    lang: str = typer.Option("python", "--lang", "-l", help="python (with Databroom), pandas, polars, r or sql"),
+    output: Optional[Path] = typer.Option(None, "--output", "-o",
+                                          help="File for the code, or for a notebook if it ends in .ipynb. Without it, "
+                                               "the code is shown"),
+    input_: Optional[List[str]] = typer.Option(None, "--input", "-i", help="Data of a source: NAME=PATH (repeatable)"),
+    component: Optional[List[str]] = typer.Option(None, "--component",
+                                                  help="Latest version of a pipeline, function or macro the workflow "
+                                                       "follows: ID=PATH (repeatable)"),
+    param: Optional[List[str]] = typer.Option(None, "--param", "-p",
+                                              help="Value of a parameter in the script: ID=VALUE (repeatable)"),
+    params_file: Optional[Path] = typer.Option(None, "--params-file", exists=True, dir_okay=False,
+                                               help='JSON file with values of parameters: {"id": value}'),
+    engine: Optional[str] = typer.Option(None, "--engine",
+                                         help="With --lang python: pandas or polars, in place of the workflow's"),
+    scope: str = typer.Option("all", "--scope", help="all, until, selection or branch"),
+    target: Optional[List[str]] = typer.Option(None, "--target", help="Node of the scope (repeatable)"),
+    allow_partial_code: bool = typer.Option(False, "--allow-partial-code",
+                                            help="Write it also when the language cannot do some of the nodes: the "
+                                                 "script stops there and says why"),
+    sql_table: Optional[List[str]] = typer.Option(None, "--sql-table",
+                                                  help="With --lang sql: table of a source, NAME=TABLE (repeatable)"),
+    sql_order_column: Optional[str] = typer.Option(None, "--sql-order-column",
+                                                   help="With --lang sql: column of the tables that says the order of "
+                                                        "their rows"),
+    overwrite: bool = typer.Option(False, "--overwrite", help="Replace the output file if it exists"),
+    trust_code: bool = typer.Option(False, "--trust-code",
+                                    help="Run the Python functions the workflow carries, which the code for pandas and "
+                                         "polars needs"),
+):
+    """Write the script that does what a workflow does, or a part of it."""
+    from databroom import workflow as wf
+    from databroom.core import custom
+
+    inputs, versions = _pairs(input_, "--input"), _pairs(component, "--component")
+    values, tables = _pairs(param, "--param", "ID=VALUE"), _pairs(sql_table, "--sql-table", "NAME=TABLE")
+    read = [*inputs.values(), *versions.values(), workflow_file, *([] if params_file is None else [params_file])]
+    try:
+        flow = wf.load_workflow(workflow_file)
+        if output is not None:
+            _check_file(output, "code", read, overwrite)
+        components = {key: wf.read_component(path) for key, path in versions.items()}
+        with custom.trusted() if trust_code else nullcontext():
+            code = wf.workflow_code(flow, lang, inputs=inputs, parameters=_values(flow, params_file, values),
+                                    scope=scope, targets=target or (), strict=not allow_partial_code,
+                                    engine=engine, base_dir=workflow_file.parent, components=components,
+                                    sql_tables=tables, sql_order_column=sql_order_column)
+        text = code.notebook() if output is not None and output.suffix.lower() == ".ipynb" else code.code
+        if output is None:
+            typer.echo(text, nl=False)
+        else:
+            output.write_text(text, encoding="utf-8")
+    except wf.UntranslatableWorkflowError as exc:
+        typer.echo(f"There is no {exc.label} code that does the same (--allow-partial-code writes the rest):", err=True)
+        for problem in exc.problems:
+            typer.echo(f"  {problem}", err=True)
+        raise typer.Exit(1) from exc
+    except wf.WorkflowError as exc:
+        typer.echo(f"Error ({exc.code}): {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    except (OSError, ValueError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    for problem in code.problems:
+        typer.echo(f"The script stops at {problem}", err=True)
+    for note in code.notes:
+        typer.echo(f"Note: {note}", err=True)
+    if output is not None:
+        console.print(f"Written: {escape(str(output))}", style="green", soft_wrap=True)
+
+
+def _check_file(path: Path, what: str, others: List, overwrite: bool) -> None:
     from databroom.workflow import WorkflowError
     from databroom.workflow.output import _is_one_of
 
-    if not report.parent.is_dir() or report.is_dir():
-        raise WorkflowError("invalid_target", f"The folder of '{report}' does not exist")
-    if _is_one_of(report, others):
-        raise WorkflowError("protected_path", f"The report cannot go to '{report}': it is another file of the run")
-    if report.exists() and not overwrite:
-        raise WorkflowError("file_exists", f"'{report}' already exists")
+    if not path.parent.is_dir() or path.is_dir():
+        raise WorkflowError("invalid_target", f"The folder of '{path}' does not exist")
+    if _is_one_of(path, others):
+        raise WorkflowError("protected_path", f"The {what} cannot go to '{path}': it is another file of the run")
+    if path.exists() and not overwrite:
+        raise WorkflowError("file_exists", f"'{path}' already exists")
 
 
 def _publish(result, targets: Dict[str, str], overwrite: bool, allow_partial: bool, read: List) -> None:

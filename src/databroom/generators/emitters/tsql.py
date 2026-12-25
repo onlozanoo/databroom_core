@@ -69,6 +69,16 @@ def _schema(step: Step, state: EmitState) -> Tuple[List[str], Dict[str, str]]:
     return list(st["columns"]), dict(st["dtypes"])
 
 
+def _own_name(name: str, state: EmitState) -> str:
+    """The name of a table or a variable that only one step uses: another one if a step before has it (all the steps of
+    a macro have the same number)."""
+    used, chosen, number = _st(state).setdefault("names", []), name, 2
+    while chosen in used:
+        chosen, number = f"{name}_{number}", number + 1
+    used.append(chosen)
+    return chosen
+
+
 def _cols_sql(columns: List[str], qualifier: str = "") -> str:
     return ", ".join([qualifier + ROW] + [qualifier + sql_ident(c) for c in columns])
 
@@ -129,7 +139,8 @@ def _translate(func):
             st["columns"] = list(piece.columns)
             dtypes = dict(piece.dtypes)
             if step.columns_after is not None and step.dtypes_after is not None and not step.origin:
-                dtypes.update(dict(zip(step.columns_after, step.dtypes_after)))
+                dtypes.update({column: dtype for column, dtype in zip(step.columns_after, step.dtypes_after)
+                               if dtype != "object" or not _is_known(dtypes, column)})
             st["dtypes"] = dtypes
         return piece
     return wrapper
@@ -271,8 +282,7 @@ def _select_columns(step, state):
 def _filter(step, state):
     columns, dtypes = _schema(step, state)
     printer = _printer(dtypes)
-    node = parse_condition(step.params["where"])
-    cond = printer.condition(node)
+    cond = printer.condition(parse_condition(step.params["where"]))
     where = cond if step.params["keep"] else f"NOT ({cond})"
     return Piece([_select(columns, {}, where=where)], columns, dtypes)
 
@@ -295,7 +305,7 @@ def _derive(step, state):
         node = parse_expression(text)
         value = printer.value(node)
         new = columns if alias in columns else columns + [alias]
-        dst = DST if i == len(step.params["expressions"]) - 1 else f"#d{step.index}_{i}"
+        dst = DST if i == len(step.params["expressions"]) - 1 else _own_name(f"#d{step.index}_{i}", state)
         for divisor in printer.prechecks:
             statements.append(
                 f"IF EXISTS (SELECT 1 FROM {src} WHERE ({divisor}) = 0)\n    "
@@ -360,10 +370,10 @@ def _missing(step, state):
         sql = _select(new_cols, exprs, qualifier="t.")
         return Piece([sql], new_cols, new_dtypes)
     elif strategy in ("ffill", "bfill"):
-        desc = strategy == "bfill"
+        desc = strategy == "bfill"  # the other way round: what is missing goes first
         order = []
         for o in p["order_by"] or []:
-            order += _order_items(o, desc, True, dtypes)
+            order += _order_items(o, desc, not desc, dtypes)
         order.append(ROW + (" DESC" if desc else ""))
         over = f"({partition} ORDER BY {', '.join(order)} ROWS UNBOUNDED PRECEDING)"
         part_cols = ", ".join(i for g in group for i in _key(g, dtypes))
@@ -392,10 +402,10 @@ def _dups(step, state):
     if p["keep"] == "none":
         rank = f"COUNT(*) OVER (PARTITION BY {partition})"
     else:
-        desc = p["keep"] == "last"
+        desc = p["keep"] == "last"  # the other way round: what is missing goes first
         order = []
         for o in p["order_by"] or []:
-            order += _order_items(o, desc, True, dtypes)
+            order += _order_items(o, desc, not desc, dtypes)
         order.append(ROW + (" DESC" if desc else ""))
         rank = f"ROW_NUMBER() OVER (PARTITION BY {partition} ORDER BY {', '.join(order)})"
     inner = f"SELECT *, {rank} AS [_db_rank] FROM {SRC}"
@@ -641,8 +651,8 @@ def _one_hot(step, state):
 # Integration
 # ---------------------------------------------------------------------------
 
-def _dataset_table(alias: str) -> str:
-    return f"#ds_{alias}"
+def _dataset_table(alias: str, state: EmitState) -> str:
+    return state.dataset(alias, f"#ds_{alias}")
 
 
 def _key_cond(lk, rk, ldt, rdt) -> str:
@@ -674,10 +684,10 @@ def _join(step, state):
     else:
         lk, rk = list(p["left_on"]), list(p["right_on"])
     mapping, coalesce = output_plan(columns, other["columns"], rk, p["on"], how, p["suffix"], p["indicator"])
-    table = _dataset_table(p["other"])
+    table = _dataset_table(p["other"], state)
     cond = _key_cond(lk, rk, dtypes, odt) if lk else "1 = 1"
     statements = []
-    var = f"@db_rows_{step.index}"
+    var = _own_name(f"@db_rows_{step.index}", state)
     for side, keys, src_table, dts, label in (("left", lk, SRC, dtypes, "the current data"),
                                               ("right", rk, table, odt, "the other dataset")):
         needed = ("1:1", "1:m") if side == "left" else ("1:1", "m:1")
@@ -746,7 +756,7 @@ def _concat(step, state):
         raise Unsupported("the datasets' schema was not recorded (re-run the pipeline)")
     schemas = step.resolved["others"]
     if p["how"] == "horizontal":
-        sources = [("m", SRC, columns)] + [(f"o{i}", _dataset_table(a), s["columns"])
+        sources = [("m", SRC, columns)] + [(f"o{i}", _dataset_table(a, state), s["columns"])
                                           for i, (a, s) in enumerate(zip(p["others"], schemas))]
         froms = []
         for i, (alias, table, _) in enumerate(sources):
@@ -761,7 +771,8 @@ def _concat(step, state):
         return Piece([sql], new_cols, new_dtypes)
     plan_columns, casts = step.resolved["plan"]
     parts = []
-    tables = [(SRC, columns, "main")] + [(_dataset_table(a), s["columns"], a) for a, s in zip(p["others"], schemas)]
+    tables = [(SRC, columns, "main")] + [(_dataset_table(a, state), s["columns"], a)
+                                         for a, s in zip(p["others"], schemas)]
     for i, (table, cols, label) in enumerate(tables):
         items = [f"{i} AS [_db_src]", ROW]
         for c in plan_columns:
@@ -795,6 +806,11 @@ def _num(x: str) -> str:
 
 def _is_bool(dtypes, column) -> bool:
     return str(dtypes.get(column) or "").lower() in ("bool", "boolean")
+
+
+def _is_known(dtypes, column) -> bool:
+    """Whether a column is known to have something that pandas may have as objects."""
+    return _is_bool(dtypes, column) or str(dtypes.get(column) or "").lower().startswith("date")
 
 
 def _agg_sql(a, dtypes, total_sql, extra_inner, idx):
@@ -869,17 +885,16 @@ def _aggregate(step, state):
     first = f"MIN({ROW})" if group else "1"
     grouped = (f"SELECT {first} AS [_db_first], " + ", ".join(key_items + [f"{e} AS {sql_ident(a)}" for a, e in exprs])
                + f"\nFROM {source}{group_sql}")
+    new_dtypes = {g: dtypes.get(g) for g in group}
+    for a in aggs:
+        new_dtypes[a["alias"]] = dtypes.get(a["column"]) if a["func"] in ("min", "max", "first", "last") else "float64"
     order = []
     for c in p["sort_by"] or []:
-        order += [f"CASE WHEN {sql_ident(c)} IS NULL THEN 1 ELSE 0 "
-                  f"END", sql_ident(c) + (" DESC" if p["descending"] else "")]
+        order += _order_items(c, p["descending"], True, new_dtypes)
     order.append("[_db_first]")
     new_cols = group + [a["alias"] for a in aggs]
     sql = (f"SELECT ROW_NUMBER() OVER (ORDER BY {', '.join(order)}) AS {ROW}, "
            f"{', '.join(sql_ident(c) for c in new_cols)}\nINTO {DST}\nFROM ({grouped}) AS g;")
-    new_dtypes = {g: dtypes.get(g) for g in group}
-    for a in aggs:
-        new_dtypes[a["alias"]] = dtypes.get(a["column"]) if a["func"] in ("min", "max", "first", "last") else "float64"
     return Piece([sql], new_cols, new_dtypes)
 
 
@@ -1045,10 +1060,11 @@ def _validate(step, state):
         else:
             cols, ocols = special["columns"], special["other_columns"]
             nulls = " OR ".join(f"t.{sql_ident(c)} IS NULL" for c in cols)
+            other = _dataset_table(special["other"], state)
             conds = []
             for c, o in zip(cols, ocols):
                 conds.append(_eq(f"t.{sql_ident(c)}", f"r.{sql_ident(o)}", _is_text(dtypes, c)))
-            value = (f"CAST(CASE WHEN {nulls} THEN 1 WHEN EXISTS (SELECT 1 FROM {_dataset_table(special['other'])} "
+            value = (f"CAST(CASE WHEN {nulls} THEN 1 WHEN EXISTS (SELECT 1 FROM {other} "
                      f"AS r WHERE {' AND '.join(conds)}) THEN 1 ELSE 0 END AS BIT)")
         exprs[plan["flag"]] = value
         new_cols.append(plan["flag"])
@@ -1057,7 +1073,7 @@ def _validate(step, state):
             exprs[plan["magnitude"]] = _printer(dtypes).value(parse_expression(plan["magnitude_expr"]))
             new_cols.append(plan["magnitude"])
             new_dtypes[plan["magnitude"]] = "float64"
-    flags_table = f"#v{step.index}"
+    flags_table = _own_name(f"#v{step.index}", state)
     flags_sql = _select(new_cols, exprs, qualifier="t.").replace(DST, flags_table)
     statements = [f"DROP TABLE IF EXISTS {flags_table};", flags_sql]
     if p["mode"] == "flag":
@@ -1086,7 +1102,7 @@ def _reconcile(step, state):
     numeric = set(step.resolved["numeric"])
     other = step.resolved["other"]
     odt = dict(zip(other["columns"], other["dtypes"]))
-    table = _dataset_table(p["other"])
+    table = _dataset_table(p["other"], state)
     statements = []
     for src_table, k, dts, label in ((SRC, keys, dtypes, "the current data"), (table, rkeys, odt, "the other dataset")):
         notnull = " AND ".join(f"{sql_ident(c)} IS NOT NULL" for c in k)
@@ -1128,7 +1144,7 @@ def _reconcile(step, state):
     out_cols.append("_match")
     out_dtypes["_match"] = "bool"
     order = f"CASE WHEN l.{ROW} IS NULL THEN 1 ELSE 0 END, l.{ROW}, r.{ROW}"
-    detail_table = f"#r{step.index}"
+    detail_table = _own_name(f"#r{step.index}", state)
     statements.append(f"DROP TABLE IF EXISTS {detail_table};")
     statements.append(f"SELECT ROW_NUMBER() OVER (ORDER BY {order}) AS {ROW}, {', '.join(items)}\n"
                       f"INTO {detail_table}\nFROM {SRC} AS l FULL OUTER JOIN {table} AS r ON {cond};")
@@ -1138,7 +1154,7 @@ def _reconcile(step, state):
     if p["mode"] == "mismatches":
         statements.append(f"SELECT {_cols_sql(out_cols)}\nINTO {DST}\nFROM {detail_table}\nWHERE [_match] = 0;")
         return Piece(statements, out_cols, out_dtypes)
-    keys_table = f"#rk{step.index}"
+    keys_table = _own_name(f"#rk{step.index}", state)
     statements.append(f"DROP TABLE IF EXISTS {keys_table};")
     statements.append(f"SELECT *, CAST(CASE WHEN [_status] <> N'left_only' THEN 1 ELSE 0 END AS BIT) AS [__in_right], "
                       f"CAST(CASE WHEN [_status] <> N'right_only' THEN 1 ELSE 0 END AS BIT) AS [__in_left]\n"

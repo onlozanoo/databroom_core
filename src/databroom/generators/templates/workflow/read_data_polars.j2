@@ -1,0 +1,29 @@
+def read_data(path, sep=",", encoding=None, sheet_name=None):
+    """Read a CSV / TXT / Excel / JSON / Parquet file with polars (sep, encoding: delimited text only;
+    sheet_name: Excel only). Without an encoding, text that is not UTF-8 is read as latin-1, as Databroom does."""
+    lower = path.lower()
+    if lower.endswith((".xlsx", ".xls")):
+        if isinstance(sheet_name, int):
+            return pl.read_excel(path, sheet_id=sheet_name + 1)  # pandas counts sheets from 0
+        return pl.read_excel(path, sheet_name=sheet_name) if sheet_name else pl.read_excel(path)
+    if lower.endswith((".ndjson", ".jsonl")):
+        return pl.read_ndjson(path)
+    if lower.endswith(".json"):
+        return pl.read_json(path)
+    if lower.endswith((".parquet", ".pq")):
+        return pl.read_parquet(path)
+{% if "pickle" in (kinds or []) %}
+    if lower.endswith((".pkl", ".pickle")):  # reading a pickle can run code: only open files you trust
+        data = pd.read_pickle(path)
+        return pl.from_pandas(pickled_table(data)) if isinstance(data, pd.DataFrame) else data
+{% endif %}
+    if encoding is None:
+        try:
+            return pl.read_csv(path, separator=sep)
+        except Exception as exc:  # text that is not UTF-8
+            if "utf" not in str(exc).lower():
+                raise
+            encoding = "latin-1"
+    if encoding.lower().replace("-", "").replace("_", "") == "utf8":
+        encoding = "utf8"
+    return pl.read_csv(path, separator=sep, encoding=encoding)

@@ -190,6 +190,16 @@ def _validate_replace(df, columns, mapping, match, unmapped, default) -> Dict[st
     return result
 
 
+def repaired(resolved, before, after):
+    """What a replacement found out (``_resolve_replace``) with another mapping, for a column whose values were taken as
+    they were written; ``resolved`` as it is for the others."""
+    pairs = [list(pair) for pair in _pairs(before)]
+    if not resolved.get("pairs") or any(own != pairs or [type(old) for old, _ in own] != [type(old) for old, _ in pairs]
+                                        for own in resolved["pairs"].values()):
+        return resolved
+    return {**resolved, "pairs": {column: [list(pair) for pair in _pairs(after)] for column in resolved["pairs"]}}
+
+
 def _resolve_replace(df, columns, mapping, match="exact", unmapped="keep", default=None):
     pairs = _validate_replace(df, columns, mapping, match, unmapped, default)
     has_dates = any(hasattr(v, "isoformat") for col_pairs in pairs.values() for pair in col_pairs for v in pair)

@@ -389,6 +389,12 @@ def plan_nodes(workflow: WorkflowDefinition, *, scope: str = "all",
     needs nothing but the decisions that say whether its branch runs, and ``all`` leaves out the nodes that only feed
     one. What only feeds the branches of a decision goes after it.
     """
+    return tuple(_sorted(*planned(workflow, scope=scope, targets=targets)))
+
+
+def planned(workflow: WorkflowDefinition, *, scope: str = "all",
+            targets: Sequence[str] = ()) -> Tuple[Set[str], List[Tuple[str, str]]]:
+    """The nodes of :func:`plan_nodes`, and ``(before, after)`` for all that says which of them go first."""
     nodes = [node["id"] for node in workflow.nodes]
     edges = dependencies(workflow)
     pairs = _pairs(edges)
@@ -415,6 +421,4 @@ def plan_nodes(workflow: WorkflowDefinition, *, scope: str = "all",
     if len(order) < len(wanted):
         raise _cycles(_neighbours(wanted, pairs))[0]
     waits = decisions_before(workflow, order, targets)[1]
-    if waits:
-        order = _sorted(wanted, pairs + [(decision, node) for node, found in waits.items() for decision in found])
-    return tuple(order)
+    return wanted, pairs + [(decision, node) for node, found in waits.items() for decision in sorted(found)]

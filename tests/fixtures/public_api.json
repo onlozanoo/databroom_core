@@ -110,6 +110,27 @@
    "<input_file>",
    "<pipeline_file>"
   ],
+  "workflow code": [
+   "--allow-partial-code",
+   "--component",
+   "--engine",
+   "--input",
+   "--lang",
+   "--output",
+   "--overwrite",
+   "--param",
+   "--params-file",
+   "--scope",
+   "--sql-order-column",
+   "--sql-table",
+   "--target",
+   "--trust-code",
+   "-i",
+   "-l",
+   "-o",
+   "-p",
+   "<workflow_file>"
+  ],
   "workflow run": [
    "--allow-partial",
    "--cache-dir",
@@ -4302,6 +4323,24 @@
     "type": "tuple",
     "value": "('pinned', 'live')"
    },
+   "CodeSpan": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, node, first, last, inside=None)"
+     },
+     "inside": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
    "DEFAULT_CACHE_BYTES": {
     "kind": "constant",
     "type": "int",
@@ -4361,6 +4400,35 @@
      "__init__": {
       "kind": "method",
       "signature": "(self, engine, level)"
+     }
+    }
+   },
+   "ExportOrder": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, mode, nodes, choices=<factory>, added=(), removed=(), moved=())"
+     },
+     "added": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "changed": {
+      "kind": "property"
+     },
+     "moved": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "removed": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
      }
     }
    },
@@ -4500,6 +4568,11 @@
      }
     }
    },
+   "ORDER_MODES": {
+    "kind": "constant",
+    "type": "tuple",
+    "value": "('automatic', 'assisted', 'manual')"
+   },
    "PARAMETER_TYPES": {
     "kind": "constant",
     "type": "tuple",
@@ -4634,6 +4707,75 @@
      }
     }
    },
+   "UntranslatableWorkflowError": {
+    "bases": [
+     "databroom.workflow.model.WorkflowError",
+     "builtins.ValueError",
+     "builtins.Exception",
+     "builtins.BaseException"
+    ],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, label, problems)"
+     },
+     "inside": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "inside_edge": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "published": {
+      "kind": "attribute",
+      "value": "{}"
+     },
+     "values": {
+      "kind": "attribute",
+      "value": "()"
+     }
+    }
+   },
+   "WorkflowCode": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, language, label, code, spans=(), problems=(), notes=(), order=<factory>, title='', variables=<factory>, parts=())"
+     },
+     "notebook": {
+      "kind": "method",
+      "signature": "(self, title=None)"
+     },
+     "notes": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "parts": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "problems": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "spans": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "title": {
+      "kind": "attribute",
+      "value": "''"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
    "WorkflowDefinition": {
     "bases": [],
     "kind": "class",
@@ -4715,6 +4857,10 @@
    "describe_nodes": {
     "kind": "function",
     "signature": "()"
+   },
+   "export_order": {
+    "kind": "function",
+    "signature": "(workflow, *, scope='all', targets=())"
    },
    "graph_notices": {
     "kind": "function",
@@ -4839,6 +4985,14 @@
    "validate_graph": {
     "kind": "function",
     "signature": "(workflow, node_ids=None)"
+   },
+   "with_export_order": {
+    "kind": "function",
+    "signature": "(workflow, mode, order=())"
+   },
+   "workflow_code": {
+    "kind": "function",
+    "signature": "(workflow, language='python', *, inputs=None, parameters=None, scope='all', targets=(), strict=True, engine=None, base_dir=None, components=None, project_parameters=None, global_parameters=None, sql_tables=None, sql_order_column=None)"
    },
    "workflow_schema": {
     "kind": "function",

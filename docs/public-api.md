@@ -30,6 +30,7 @@ and parameters, CLI options and expression functions.
 | Read the data files of a folder | `databroom.core.folders`: `scan_folder(...)` lists them, `read_folder(...)` reads them, one `Broom` per file |
 | Run saved steps again | `Broom.run_pipeline(...)` or `databroom run` |
 | Read, write and run graphs of operations over several datasets | `databroom.workflow`, `databroom workflow run` ([workflows.md](workflows.md)) |
+| Write the code of a graph, in five languages | `databroom.workflow.workflow_code(...)`, `databroom workflow code` ([workflows.md](workflows.md#the-code-of-a-workflow)) |
 | Compare a dataset with a reference (types, records, values with tolerances) | `databroom.validation`: `open_dataset(...)`, `ValidationSpec`, `validate(...)` |
 | Build an interface on top of Core | `databroom.core.execution`, `history`, `snapshots`, `file_io`, `folders`, `engine`, `cells`, `registry`, `guides`, `i18n` (what Databroom GUI uses) |
 | Your own operations | `databroom.core.custom`, `databroom.core.macros` and the types in `databroom.custom` ([custom-operations.md](custom-operations.md)) |
@@ -51,6 +52,7 @@ Every error of Databroom is a `ValueError`, so `except ValueError` catches them 
 | `SnapshotError` | `snapshots` | A snapshot is missing or its content is not the one recorded (SHA-256) |
 | `UntrustedPickleError` | `file_io` | A pickle file was read without `trust_pickle=True` |
 | `UntranslatableStepError` | `generators.base` | A language cannot express a step (`strict=True`); Databroom never writes different code instead |
+| `UntranslatableWorkflowError` | `workflow` | The same, for a workflow (a `WorkflowError`): `problems` has every node and why |
 
 `DatabroomFallbackWarning` (a `UserWarning`) says that polars could not read a file and pandas read it instead
 (`LoadReport` has the reason). Files that do not exist raise the usual `FileNotFoundError`; unknown engine or language
@@ -524,6 +526,19 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - `graph_notices(workflow)`: What does not stop the workflow but may not be what was meant: ``choices_without_case``, a ``switch`` that looks at a parameter some of whose ``choices`` are in none of its cases (they are its ``values``). The switches inside loops too.
 - `loop_body(workflow, node_id)`: What is inside a loop, as a workflow of its own: its nodes and connections, the parameters it can use (those of the workflow, and the value of the round) and how it is drawn. To look at it: it runs only as part of the loop (:func:`run_workflow`, :func:`run_round`).
 - `run_round(workflow, node_id, *, targets=(), inputs=None, mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None, limits=None, default_limits=None, interrupt=None, components=None, parameters=None, project_parameters=None, global_parameters=None, loop_rounds=None)`: Run one round of a loop to see what is inside: what the loop ``node_id`` needs, and then, of its body, ``targets`` and what they need (everything, without any); with ``targets``, the rest of the body can be unfinished. The result is about the nodes inside, with all their tables, and ``RunResult.loop`` says which round it is. Nothing of it is an output of the workflow. What does not depend on a node that fails goes on. The round is the first one, or that of ``loop_rounds``.
+- `ORDER_MODES` = `('automatic', 'assisted', 'manual')`
+- class `ExportOrder(mode, nodes, choices=<factory>, added=(), removed=(), moved=())`: The order in which the nodes are written.
+  - `ExportOrder.changed` (property): Whether the preference had to be put right.
+  - `ExportOrder.to_dict()`: The order as JSON data.
+- `export_order(workflow, *, scope='all', targets=())`: The order in which a script writes the nodes, from the preference of the workflow and what its graph is now.
+- `with_export_order(workflow, mode, order=())`: The workflow with another preference for the order of its nodes in scripts. What it does does not change.
+- `workflow_code(workflow, language='python', *, inputs=None, parameters=None, scope='all', targets=(), strict=True, engine=None, base_dir=None, components=None, project_parameters=None, global_parameters=None, sql_tables=None, sql_order_column=None)`: The script that does what a workflow does, or the part of it that ``scope`` and ``targets`` need (see :func:`plan_nodes`): the code of a node has that of all it depends on.
+- class `WorkflowCode(language, label, code, spans=(), problems=(), notes=(), order=<factory>, title='', variables=<factory>, parts=())`: The code of a workflow.
+  - `WorkflowCode.notebook(title=None)`: The script as a Jupyter notebook (the text of an ``.ipynb`` file): a cell that prepares it all, one for each node, or for the nodes of a branch or a loop together, and one with the results. Its kernel is ``python3``, or ``ir`` for R.
+  - `WorkflowCode.to_dict()`: The code and what is known of it as JSON data.
+- class `CodeSpan(node, first, last, inside=None)`: The lines of a script that a node wrote: from ``first`` to ``last``, counted from 1. ``inside``: the loop it is in, whose own span has these lines too.
+  - `CodeSpan.to_dict()`: The span as JSON data.
+- exception `UntranslatableWorkflowError` (WorkflowError): A language (``label``: how it is called) cannot do what some nodes do. ``problems``: which ones, and why.
 
 ### `databroom.validation`
 

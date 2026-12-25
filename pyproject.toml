@@ -105,6 +105,7 @@ exclude = ["databroom.tests*"]
 [tool.setuptools.package-data]
 databroom = [
     "generators/templates/*.j2",
+    "generators/templates/workflow/*.j2",
     "generators/templates/*.html",
     "workflow/*.json",
     "tests/data/*"

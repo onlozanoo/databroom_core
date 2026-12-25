@@ -77,6 +77,8 @@ _R_ENCODINGS = {"utf8": "UTF-8", "latin1": "ISO-8859-1", "iso88591": "ISO-8859-1
 #: Placeholder of the steps while the template renders: it tells on which line of the script the steps begin.
 _STEPS_MARK = "\x00databroom-steps\x00"
 
+NO_NOTEBOOK = "Notebooks are available for Python and R code, not for SQL Server scripts."
+
 #: Kernel of the notebooks of each target (SQL Server scripts have none).
 _KERNELS = {
     "python": ({"name": "python3", "display_name": "Python 3", "language": "python"}, {"name": "python"}),
@@ -131,6 +133,11 @@ def _py_read_kwargs(source: Optional[Dict[str, Any]]) -> str:
 _R_PICKLE = "R cannot read pickle files. Convert it to Parquet first: databroom convert FILE --trust-pickle"
 
 
+#: arrow leaves the dates without a time zone in the one of the computer, where they can be of another day.
+_R_DATES = ('mutate(across(where(~ inherits(.x, "POSIXct") && is.null(attr(.x, "tzone"))), '
+            '~ lubridate::with_tz(.x, "UTC")))')
+
+
 def _r_string(value: str) -> str:
     import json
 
@@ -146,7 +153,7 @@ def _r_reader(source: Optional[Dict[str, Any]], fallback: str = "data.csv") -> s
     if kind == "pickle":
         return f"stop({_r_string(_R_PICKLE)})"
     if kind == "parquet":
-        return f"arrow::read_parquet({path})"
+        return f"arrow::read_parquet({path}) %>%\n  {_R_DATES}"
     if kind == "excel":
         sheet = options.get("sheet_name")
         if isinstance(sheet, int):
@@ -413,7 +420,7 @@ class CodeGenerator:
         scripts have no notebook.
         """
         if self.target == "tsql":
-            raise ValueError("Notebooks are available for Python and R code, not for SQL Server scripts.")
+            raise ValueError(NO_NOTEBOOK)
         script = self.render_script(data_filename=data_filename, engine=engine, strict=strict,
                                     source=source, **options)
         lines = script.split("\n")
@@ -440,13 +447,7 @@ class CodeGenerator:
                 if any(isinstance(piece, Unsupported) for _, piece in group):
                     break  # the script stops here too
             cells.append(_code_cell(_without_banner("\n".join(lines[last:]))))
-        cells = [cell for cell in cells if cell["source"]]
-        for number, cell in enumerate(cells, start=1):
-            cell["id"] = f"databroom-{number}"
-        kernel, language = _KERNELS["r" if self.target == "r" else "python"]
-        notebook = {"cells": cells, "metadata": {"kernelspec": kernel, "language_info": language},
-                    "nbformat": 4, "nbformat_minor": 5}
-        return json.dumps(notebook, indent=1, ensure_ascii=False) + "\n"
+        return _notebook(cells, self.target)
 
     def export_code(self, filename, data_filename=None, engine=None, strict: bool = True, **options):
         """Write the complete script to ``filename``."""
@@ -472,6 +473,17 @@ def _code_cell(text: str) -> Dict[str, Any]:
 
 def _markdown_cell(text: str) -> Dict[str, Any]:
     return {"cell_type": "markdown", "metadata": {}, "source": _source(text)}
+
+
+def _notebook(cells: List[Dict[str, Any]], target: str) -> str:
+    """The notebook file with these cells, without the empty ones."""
+    cells = [cell for cell in cells if cell["source"]]
+    for number, cell in enumerate(cells, start=1):
+        cell["id"] = f"databroom-{number}"
+    kernel, language = _KERNELS["r" if target == "r" else "python"]
+    notebook = {"cells": cells, "metadata": {"kernelspec": kernel, "language_info": language},
+                "nbformat": 4, "nbformat_minor": 5}
+    return json.dumps(notebook, indent=1, ensure_ascii=False) + "\n"
 
 
 def _without_banner(code: str) -> str:

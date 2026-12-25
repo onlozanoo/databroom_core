@@ -89,11 +89,10 @@ def join(left: pl.DataFrame, right: pl.DataFrame, left_on: List[str], right_on: 
         rows = rows.sort([(pl.col(_L) < 0).cast(pl.Int8), pl.col(_L), pl.col(_R)], maintain_order=True)
 
     lpos = left.with_row_index(_L).with_columns(pl.col(_L).cast(pl.Int64))
-    rsel = right.select(list(right_columns)).rename(right_columns) if right_columns else right.select([])
-    extra_keys = []
-    if coalesce_keys:
-        extra_keys = [f"__databroom_key_{i}__" for i in range(len(right_on))]
-        rsel = rsel.with_columns([right.get_column(k).alias(t) for k, t in zip(right_on, extra_keys)])
+    extra_keys = [f"__databroom_key_{i}__" for i in range(len(right_on))] if coalesce_keys else []
+    # all at once: a table without columns has no rows to add the keys to
+    rsel = right.select([*(pl.col(c).alias(t) for c, t in right_columns.items()),
+                         *(pl.col(k).alias(t) for k, t in zip(right_on, extra_keys))])
     rpos = rsel.with_row_index(_R).with_columns(pl.col(_R).cast(pl.Int64))
     result = rows.join(lpos, on=_L, how="left", maintain_order="left") \
         .join(rpos, on=_R, how="left", maintain_order="left")

@@ -49,7 +49,7 @@ workflow.save_workflow(flow, "monthly.json")    # written apart, then moved into
 | `definition` | what runs: `nodes` and `edges` (required) and `parameters` |
 | `execution` | `mode` (`manual`, `hybrid`, `reactive`: when an interface runs it while it is edited; `run_workflow` runs it when it is called), `error_policy` (`fail_fast` or `fail_branch`: [when a node fails](#when-a-node-fails)), `engine` (`inherit`, `auto`, `pandas`, `polars`), `cache_policy` (`auto`, `memory`, `disk`, `off`: [where results may be kept](#cache)), `limits` (`memory_mb`, `disk_mb`, `parallel`: [what a run may use](#limits)) |
 | `presentation` | how it is drawn: the position of each node, [groups and annotations](#groups-and-annotations) and the viewport. It changes no result |
-| `export_preferences` | the order in which code is written for it |
+| `export_preferences` | the order in which [its code](#the-order-of-the-script) is written |
 | `metadata` | a description |
 
 - Ids of nodes, edges and parameters are unique; labels and positions can change without breaking a connection.
@@ -841,6 +841,80 @@ an output as what reaches it. `origin.fingerprint` is `None` when nobody could t
 something else took the place of a node that failed, or a file it comes from changed after the run. The workflow does not
 change, and running it again does not change the file.
 
+## The code of a workflow
+
+```bash
+databroom workflow code monthly.json -i loans=loans.csv -i clients=clients.csv --lang pandas -o monthly.py
+databroom workflow code monthly.json -i loans=loans.csv -i clients=clients.csv --lang r -o monthly.ipynb   # a notebook
+```
+
+```python
+code = workflow.workflow_code(flow, "pandas", inputs={"loans": "loans.csv", "clients": "clients.csv"})
+code.code                    # the script
+code.notebook()              # the text of an .ipynb file, with a cell for each node, branch or loop
+code.spans                   # the lines each node wrote: CodeSpan(node="large", first=61, last=63, inside=None)
+code.notes, code.problems    # what the script does in another way, and what the language cannot do
+```
+
+The script has the nodes one after the other, and each output of a node is a variable called as its node, its source or
+its output. The [parameters](#parameters) are at the top, with the value they have now. A decision is an `if`, with the
+nodes of each branch inside, and a loop is a loop. What comes from the data (a `value` node, a measure, a collection) is
+computed by the script, not written with the number it gives today. Each operation is written as in the code of
+[a pipeline](pipelines.md), and the script gives the same tables as `run_workflow`.
+
+| | `python` (Databroom) | `pandas` | `polars` | `r` | `sql` (SQL Server) |
+|---|---|---|---|---|---|
+| Sources, operations, `combine`, `validate`, subpipelines, macros, outputs | yes | yes | yes | [what R can do](coverage.md) | [what T-SQL can do](coverage.md) |
+| `value` nodes, parameters and bindings | yes | yes | yes | yes | yes |
+| `if`, `switch`, `select`, `show` | yes | yes | yes | yes | no |
+| `assert`, loops, collections, `on_error.fallback` | yes | yes | yes | no | no |
+| Your own Python functions | yes | yes | yes | no | no |
+
+- **The data.** Databroom's own script needs none. The others depend on the columns and the types of every table, so
+  all the nodes are computed once, with the whole data, also those of the branches that are not taken now. A script is
+  good for other data with the same columns and types. The functions of the user run for it only when your code
+  [allows it](custom-operations.md) (`--trust-code`).
+- **A part.** `scope` and `targets` (`--scope`, `--target`) are those of `plan_nodes`: the code of a node has that of
+  all it depends on.
+- **What a language cannot do** is never written as something else: `UntranslatableWorkflowError` (code
+  `untranslatable`) has all the nodes and the reasons in `problems`. With `strict=False` (`--allow-partial-code`) the
+  script is written with an error in the place of each of those nodes, so it stops there.
+- **What it does in another way** is in `notes` and at the top of the script: it does not try again a node that fails,
+  nor goes on with the other branches; a frozen node is read from its snapshot; a table with no file is read from a
+  Parquet file with its name; all of it works in one engine; a loop over an empty table stops; and a few parameters of
+  an operation are written with the value they have now.
+- **SQL Server** reads tables, not files: `sql_tables={"loans": "[dbo].[Loans]"}` (`--sql-table loans=[dbo].[Loans]`)
+  says which ones; else, one called as the source. Its tables have no order: `sql_order_column` (`--sql-order-column`)
+  is the column that has it, which operations such as `keep="first"` need to give the same rows. There is no notebook
+  for it.
+- The files the script reads are written with their whole path, and the lines that save each output are there, as a
+  comment.
+
+### The order of the script
+
+It says nothing of how the workflow runs, and it changes neither its results nor its [cache](#cache). It is kept in the
+file, in `export_preferences`:
+
+| `order_mode` | Order of the nodes |
+|---|---|
+| `"automatic"` | always the same for the same graph, with the nodes of a branch together |
+| `"assisted"` | the automatic one, but where several nodes could go, those of `preferred_order` go before |
+| `"manual"` | the whole order is `preferred_order` |
+
+```python
+order = workflow.export_order(flow)
+order.nodes       # ("n_clients", "n_loans", "large", "joined", "out_totals")
+order.choices     # {"n_clients": ("n_loans",)}: where another node could go, and which ones
+flow = workflow.with_export_order(flow, "assisted", ["n_loans"])     # another workflow, with that preference
+```
+
+- `with_export_order` refuses (`invalid_order`) a node that is not in the workflow, and a manual order that lacks a node
+  or puts one before something it depends on.
+- When the graph changes later, the preference is put right each time it is used, and never makes a wrong script:
+  `added` are the new nodes a manual order does not have, `removed` those that are not there any more, and `moved` those
+  that had to wait for something they depend on. `changed` says whether there was any.
+- The nodes inside a loop go in the automatic order.
+
 ## Errors
 
 `workflow.WorkflowError` is a `ValueError` with a `code` and, when it is about one of them, its `node_id` and
@@ -857,4 +931,5 @@ connection:
 | Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `live_component`, `bound_values`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
 | Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result, or `checks_failed` when its table does not meet a critical rule. `run_round`: also `no_rounds`, `unknown_round`, `inputs_failed`, `cancelled` |
 | Taking a snapshot | `invalid_request`, `no_data`, `not_kept`, `fallback_used`, `changed`, `snapshot_failed` |
+| Writing its code | `untranslatable` (its `problems` are the nodes and the reasons), `invalid_order` and the codes of planning |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish`; `publish_table`: `not_publishable`, `no_data`, `not_kept`, `snapshot_failed` |
