@@ -16,7 +16,7 @@ import datetime
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Collection, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from databroom.core import custom
 from databroom.core import engine as eng
@@ -173,7 +173,7 @@ def _source(node_id: str, value: Any, base: Optional[Path], code: str, needed: b
 
 
 def resolve_sources(workflow: WorkflowDefinition, plan: Sequence[str], inputs: Optional[Mapping[str, Any]],
-                    base_dir: Any = None, may_fail: bool = False) -> Dict[str, Source]:
+                    base_dir: Any = None, may_fail: Collection[str] = ()) -> Dict[str, Source]:
     """The source of every source node in ``plan``, before anything runs.
 
     ``inputs`` are looked up by node id and then by the name in ``config.source``; a name no source node has is
@@ -182,7 +182,7 @@ def resolve_sources(workflow: WorkflowDefinition, plan: Sequence[str], inputs: O
     input replaces both.
 
     A file that is not there is refused, unless something was said for when a node fails: a rule of its own, or
-    ``may_fail`` (the run goes on without it). It is then that node which fails, when its turn comes.
+    ``may_fail`` (the nodes that the run can go on without). It is then that node which fails, when its turn comes.
 
     A node with a snapshot, of any kind, reads its file and takes no input.
     """
@@ -195,11 +195,11 @@ def resolve_sources(workflow: WorkflowDefinition, plan: Sequence[str], inputs: O
                                                    "remove the 'snapshot' of its node to give it another input")
         raise WorkflowError("invalid_request", f"There is no source '{given}' in the workflow")
     base = None if base_dir is None else Path(base_dir)
-    found = {node["id"]: resolve_source(node, inputs, base, not (may_fail or own_rule(node)))
+    found = {node["id"]: resolve_source(node, inputs, base, not (node["id"] in may_fail or own_rule(node)))
              for node in live if node["id"] in plan}
     for node in workflow.nodes:
         if "snapshot" in node and node["id"] in plan:
-            found[node["id"]] = _frozen(node, base, not may_fail)
+            found[node["id"]] = _frozen(node, base, node["id"] not in may_fail)
     return found
 
 

@@ -3,6 +3,9 @@
 A binding (``node["bindings"][target]``) goes either into a parameter of the operation that holds one value (a number, a
 text, a column…), or into a name that the expressions of the node use. What holds an expression, a list or an object
 takes none: a value is always a value, and never read as an expression.
+
+The nodes that decide (``if``, ``switch``) or check (``assert``) take values too, which can also be a measure of the
+table they get. Theirs stay in ``bindings``, written as constants once they are known.
 """
 
 import copy
@@ -11,8 +14,13 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 
 from databroom.core import custom, macros, pipeline_io, registry
-from databroom.core.expr import bind_names, free_names
+from databroom.core.expr import ExpressionError, bind_names, free_names, parse_expression
+from databroom.workflow.decisions import DATUM, DATUM_TYPES, DECISION_KINDS, expressions_of, names_of
 from databroom.workflow.model import PARAMETER_TYPES, type_of
+
+ASSERT = "assert"
+# The kinds whose values may be a measure of the table they get, and stay in their "bindings"
+MEASURING_KINDS = (*DECISION_KINDS, ASSERT)
 
 # The types that each kind of parameter of an operation takes
 _KIND_TYPES = {"int": ("integer",), "float": ("float", "integer"), "bool": ("bool",), "str": ("string",),
@@ -79,6 +87,11 @@ _INSIDE = {("derive", "expressions"): _columns,
            ("validate", "checks"): _each({"expr": _condition, "min": _operand, "max": _operand})}
 
 
+def change_checks(checks: Any, change: Change) -> Any:
+    """The rules of ``validate`` or of an ``assert`` with ``change`` made to each expression in them."""
+    return _INSIDE["validate", "checks"](checks, change)
+
+
 def _changed(spec: registry.OperationSpec, name: str, value: Any, change: Change) -> Any:
     """The value of a parameter with ``change`` made to each expression in it."""
     if (spec.name, name) in _INSIDE:
@@ -131,16 +144,52 @@ def _steps(node: Mapping[str, Any]) -> List[Dict[str, Any]]:
 @dataclass(frozen=True)
 class Takes:
     """What a node can be given: the ``params`` of its operation (none in a subpipeline, whose steps have their own),
-    those that have a value already (``filled``) and the ``names`` that its expressions use, in all its steps."""
+    those that have a value already (``filled``) and the ``names`` that its expressions use, in all its steps, with the
+    ``types`` that they take when it is not any."""
 
     spec: Optional[registry.OperationSpec]
     params: Dict[str, registry.Param]
     filled: FrozenSet[str]
     names: FrozenSet[str]
+    types: Tuple[str, ...] = tuple(SAMPLES)
+
+
+def _taken_to_look(node: Mapping[str, Any]) -> Takes:
+    """What a node that decides or checks can be given."""
+    if node["kind"] in DECISION_KINDS:
+        names = names_of(node)
+        by_value = names == {DATUM} and node["config"].get("mode") == DATUM
+        return Takes(None, {}, frozenset(), frozenset(names), DATUM_TYPES if by_value else tuple(SAMPLES))
+    names = set()
+
+    def collect(text: str) -> str:
+        names.update(free_names(text))
+        return text
+
+    change_checks(node["config"].get("checks"), collect)
+    return Takes(None, {}, frozenset(), frozenset(names))
+
+
+def unreadable(node: Mapping[str, Any]) -> Optional[str]:
+    """What is wrong with the first expression that cannot be read of a node that decides or checks: its names are not
+    known."""
+    texts: List[str] = []
+    if node["kind"] in DECISION_KINDS:
+        texts = expressions_of(node)
+    elif node["kind"] == ASSERT:
+        change_checks(node["config"].get("checks"), lambda text: (texts.append(text), text)[1])
+    for text in texts:
+        try:
+            parse_expression(text)
+        except ExpressionError as exc:
+            return str(exc)
+    return None
 
 
 def takes(node: Mapping[str, Any]) -> Optional[Takes]:
     """What a node can be given, or ``None`` when what it does cannot be read."""
+    if node["kind"] in MEASURING_KINDS:
+        return _taken_to_look(node)
     try:
         if node["kind"] == "subpipeline":
             return Takes(None, {}, frozenset(), frozenset(
@@ -163,7 +212,11 @@ def literal(kind: Optional[str], value: Any) -> Any:
 
 
 def with_values(node: Mapping[str, Any], values: Mapping[str, Tuple[Optional[str], Any]]) -> Dict[str, Any]:
-    """The node with ``values`` (target -> its type and the value) in their place, and without those bindings."""
+    """The node with ``values`` (target -> its type and the value) in their place, and without those bindings. One that
+    decides or checks has them in its bindings, as constants."""
+    if node["kind"] in MEASURING_KINDS:
+        return {**node, "bindings": {**(node.get("bindings") or {}), **{
+            name: {"value": value, **({"type": kind} if kind else {})} for name, (kind, value) in values.items()}}}
     found = takes(node)
     if found is None or not values:
         return dict(node)

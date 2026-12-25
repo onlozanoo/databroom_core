@@ -28,7 +28,7 @@ import tempfile
 import uuid
 from importlib import resources
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 FORMAT_NAME = "databroom-workflow"
 FORMAT_VERSION = 1
@@ -42,7 +42,7 @@ ENGINES = ("inherit", "auto", "pandas", "polars")
 CACHE_POLICIES = ("auto", "memory", "disk", "off")
 LIMITS = ("memory_mb", "disk_mb", "parallel")
 COMPONENT_MODES = ("pinned", "live")
-BINDING_SOURCES = ("value", "parameter", "node", "expression")
+BINDING_SOURCES = ("value", "parameter", "node", "expression", "measure")
 MAX_PARALLEL = 16
 _EXECUTION = {"mode": EXECUTION_MODES, "error_policy": ERROR_POLICIES, "engine": ENGINES,
               "cache_policy": CACHE_POLICIES}
@@ -57,6 +57,7 @@ class WorkflowError(ValueError):
     when it is about one."""
 
     published: Dict[str, str] = {}  # the files a ``partial_publish`` did write
+    values: Tuple[Any, ...] = ()  # the choices that a ``choices_without_case`` is about
 
     def __init__(self, code: str, message: str, node_id: Optional[str] = None, edge_id: Optional[str] = None):
         super().__init__(message)
@@ -262,8 +263,8 @@ def _check_definition(definition: Dict[str, Any]) -> None:
 
 
 def _check_binding(node_id: str, target: str, source: Any) -> None:
-    """Where one value of a node comes from: ``{"value", "type"?}``, ``{"parameter"}``, ``{"node", "port"?}`` or
-    ``{"expression"}``."""
+    """Where one value of a node comes from: ``{"value", "type"?}``, ``{"parameter"}``, ``{"node", "port"?}``,
+    ``{"expression"}`` or ``{"measure", "column"?, "type"}``, of the table the node gets."""
     what = f"Node '{node_id}': the value of '{target}'"
     said = [key for key in BINDING_SOURCES if key in source] if isinstance(source, dict) else []
     if len(said) != 1:
@@ -271,6 +272,8 @@ def _check_binding(node_id: str, target: str, source: Any) -> None:
     if said[0] != "value":
         if not _text(source[said[0]]) or not _text(source.get("port", "value")):
             raise _invalid(f"{what}: '{said[0]}' must be a non-empty string", node_id)
+        if said[0] == "measure" and source.get("type") not in PARAMETER_TYPES:
+            raise _invalid(f"{what}: a measure says its 'type', one of {', '.join(PARAMETER_TYPES)}", node_id)
         return
     value, kind = source["value"], source.get("type")
     if value is not None and type_of(value) is None:

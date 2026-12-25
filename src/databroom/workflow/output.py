@@ -73,7 +73,9 @@ def publish_outputs(result: RunResult, targets: Mapping[str, Any], *, overwrite:
     """
     Write outputs of a successful full run. ``targets``: output node id (or unique output name) -> file, whose
     extension gives the format. ``allow_partial``: also those of a ``"partial"`` run, where something they do not
-    depend on failed. Returns the keys given and what was written, which is also added to ``result.artifacts``.
+    depend on failed. Returns the keys given and what was written, which is also added to ``result.artifacts``. An
+    output in a branch that no decision chose (``result.skipped_outputs``) has nothing to write: it is not in what is
+    returned, and a file that is there stays as it was.
 
     Raises:
         WorkflowError: ``not_publishable`` (a preview, or a run that did not succeed or did only in part),
@@ -86,6 +88,11 @@ def publish_outputs(result: RunResult, targets: Mapping[str, Any], *, overwrite:
                                                "of the others")
     if result.mode != "full" or result.status not in (SUCCESS, PARTIAL):
         raise WorkflowError("not_publishable", "Only the results of a successful full run are written")
+    skipped = {key for key in targets if key not in result.outputs and key not in result.outputs.values()
+               and (key in result.skipped_outputs or list(result.skipped_outputs.values()).count(key) == 1)}
+    if skipped and skipped == set(targets):
+        return {}
+    targets = {key: path for key, path in targets.items() if key not in skipped}
     paths = check_targets(result.outputs, targets, overwrite=overwrite,
                           protected_paths=[*result.source_files, *protected_paths])
     keys = dict(zip(paths, targets))  # node id -> the key it was asked with

@@ -9,7 +9,8 @@ import pandas as pd
 import pytest
 
 from databroom import workflow as wf
-from tests.workflow.graphs import codes, edge, flow, operation, output
+from tests.workflow.branching import ROWS, assert_, by_conditions, if_
+from tests.workflow.graphs import codes, edge, flow, operation, output, source
 from tests.workflow.runs import BIG_CLIENTS, LOANS, SUM_BY_SEGMENT, chain, files, loans, records, statuses, totals
 
 ENGINES = ("pandas", "polars")
@@ -218,6 +219,14 @@ def test_it_is_taken_from_a_complete_result_only(tmp_path):
     assert refused(full, "nothing", tmp_path) == "no_data"
     failed = wf.run_workflow(chain(operation("f", "filter_rows", where="missing > 0")), inputs=loans(tmp_path))
     assert refused(failed, "f", tmp_path) == "no_data"
+
+
+@pytest.mark.parametrize("node", [
+    if_("d"), by_conditions("d", {"n_rows": ROWS}, a="n_rows > 0"),
+    assert_("d", {"type": "table", "expr": "n_rows > 0", "severity": "critical"}, n_rows=ROWS)])
+def test_a_node_that_looks_at_its_table_each_time_is_not_frozen(tmp_path, node):
+    result = wf.run_workflow(flow([source("s", "loans"), node], [edge("s", "d")]), inputs=loans(tmp_path))
+    assert result.status == "success" and refused(result, "d", tmp_path) == "invalid_request"
 
 
 def test_it_is_not_taken_from_an_alternative(tmp_path):

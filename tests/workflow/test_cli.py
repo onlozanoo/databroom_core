@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from databroom import workflow as wf
 from databroom.cli.main import app
+from tests.workflow.branching import ROWS, assert_, branch, by_conditions
 from tests.workflow.graphs import edge, flow, operation, output, source
 from tests.workflow.runs import chain, files, records, totals
 
@@ -268,3 +269,37 @@ def test_the_report_says_the_values(tmp_path):
     written(tmp_path, "--param", "min_balance=150", "--report", str(tmp_path / "run.json"))
     report = json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))
     assert report["parameters"][0] == {"id": "min_balance", "type": "float", "value": 150, "level": "run"}
+
+
+def test_it_says_what_the_decisions_chose_and_does_not_write_what_they_left_out(tmp_path):
+    inputs, kept = files(tmp_path), tmp_path / "small.csv"
+    kept.write_text("old\n", encoding="utf-8")
+    cases = by_conditions("size", {"n_rows": ROWS}, big="n_rows > 1", any="n_rows > 0")
+    cases["config"]["cases"][0]["label"] = "Many loans"
+    path = saved(tmp_path, flow([source("s", "loans"), cases, operation("few"), output("big"),
+                                 output("small")],
+                                [edge("s", "size"), branch("size", "case:big", "big"),
+                                 branch("size", "other", "few"), edge("few", "small")]))
+    done = run(path, "-i", f"loans={inputs['loans']}", "-o", f"big={tmp_path / 'big.csv'}", "-o", f"small={kept}",
+               "--overwrite", "--report", tmp_path / "run.json")
+    assert done.exit_code == 0, done.output
+    assert "Node 'size': it chose 'Many loans' (also met: 'any'). Left out: few, small" in done.output
+    assert "Not written: 'small' is in a branch that 'size' did not choose" in done.output
+    assert "stays as it was" in done.output and kept.read_text(encoding="utf-8") == "old\n"
+    assert (tmp_path / "big.csv").exists()
+    said = json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))
+    assert said["skipped_outputs"] == {"small": "small"} and [item["name"] for item in said["artifacts"]] == ["big"]
+
+
+@pytest.mark.parametrize("limits, code", [({"warning": 0}, 0), ({"info": 0}, 0), ({"critical": 0}, 1)])
+def test_it_says_the_rules_that_are_not_met(tmp_path, limits, code):
+    inputs, target = files(tmp_path), tmp_path / "out.csv"
+    rule = {"type": "range", "column": "balance", "min": 150, "name": "enough", "limits": limits}
+    rules = assert_("rules", rule, {"type": "table", "expr": "n_rows > 0"}, n_rows=ROWS)
+    path = saved(tmp_path, flow([source("s", "loans"), rules, output("out")],
+                                [edge("s", "rules"), edge("rules", "out", source_port="data")]))
+    done = run(path, "-i", f"loans={inputs['loans']}", "-o", f"out={target}")
+    assert done.exit_code == code and target.exists() == (code == 0), done.output
+    assert "Node 'rules': 1 of 2 rules met" in done.output
+    assert ("Warnings: 1" in done.output) == ("warning" in limits)
+    assert "'enough' (" in done.output

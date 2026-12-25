@@ -14,6 +14,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence
 
 from databroom.core import engine as eng
 from databroom.workflow.model import ENGINES, WorkflowDefinition, WorkflowError
+from databroom.workflow.registry import PASSING_KINDS
 
 INHERIT = "inherit"
 
@@ -40,7 +41,8 @@ def checked_engine(value: Any, what: str = "'engine'", node_id: Optional[str] = 
 def resolve_engines(workflow: WorkflowDefinition, *, engine: Optional[str] = None,
                     default_engine: Optional[str] = None,
                     dataset_engines: Optional[Mapping[str, Optional[str]]] = None) -> Dict[str, EngineChoice]:
-    """The engine set for every node that makes a table (an output gives the one it gets), by node id.
+    """The engine set for every node that makes a table, by node id. An output and the nodes that choose a branch or
+    check a table give the one they get.
 
     Args:
         engine: the one a run is asked for: it takes the place of the workflow's.
@@ -53,7 +55,7 @@ def resolve_engines(workflow: WorkflowDefinition, *, engine: Optional[str] = Non
     shared = [("workflow", own), ("default", checked_engine(default_engine, "'default_engine'"))]
     found = {}
     for node in workflow.nodes:
-        if node["kind"] == "output":
+        if node["kind"] in PASSING_KINDS and "snapshot" not in node:
             continue
         node_id, config = node["id"], node["config"]
         levels = [("node", checked_engine(config.get("engine"), f"Node '{node_id}': 'engine'", node_id,

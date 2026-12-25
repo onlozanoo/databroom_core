@@ -4401,17 +4401,25 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, cached_in=None, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, failures=<factory>, fallback=None, snapshot=None, component=None, values=<factory>, value=None, error=None)"
+      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, cached_in=None, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, failures=<factory>, fallback=None, snapshot=None, component=None, values=<factory>, value=None, decision=None, omitted_by=None, branches=None, checks=None, warnings=<factory>, error=None)"
      },
      "approximate": {
       "kind": "attribute",
       "value": "False"
+     },
+     "branches": {
+      "kind": "attribute",
+      "value": "None"
      },
      "cached": {
       "kind": "attribute",
       "value": "False"
      },
      "cached_in": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "checks": {
       "kind": "attribute",
       "value": "None"
      },
@@ -4424,6 +4432,10 @@
       "value": "None"
      },
      "component": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "decision": {
       "kind": "attribute",
       "value": "None"
      },
@@ -4440,6 +4452,10 @@
       "value": "None"
      },
      "message": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "omitted_by": {
       "kind": "attribute",
       "value": "None"
      },
@@ -4537,11 +4553,11 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files, seconds=0.0, started_at='', error_policy='fail_fast', engine='auto', sources=<factory>, artifacts=<factory>, parameters=<factory>)"
+      "signature": "(self, run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files, seconds=0.0, started_at='', error_policy='fail_fast', engine='auto', sources=<factory>, artifacts=<factory>, parameters=<factory>, skipped_outputs=<factory>)"
      },
      "data": {
       "kind": "method",
-      "signature": "(self, node_id, offset=0, limit=None)"
+      "signature": "(self, node_id, offset=0, limit=None, port=None)"
      },
      "engine": {
       "kind": "attribute",
@@ -4550,6 +4566,10 @@
      "error_policy": {
       "kind": "attribute",
       "value": "'fail_fast'"
+     },
+     "failing_rows": {
+      "kind": "method",
+      "signature": "(self, node_id, check, columns=None, offset=0, limit=None)"
      },
      "kept": {
       "kind": "method",
@@ -4566,6 +4586,9 @@
      "to_dict": {
       "kind": "method",
       "signature": "(self)"
+     },
+     "warnings": {
+      "kind": "property"
      }
     }
    },
@@ -4627,6 +4650,10 @@
      "published": {
       "kind": "attribute",
       "value": "{}"
+     },
+     "values": {
+      "kind": "attribute",
+      "value": "()"
      }
     }
    },
@@ -4653,6 +4680,10 @@
    "describe_nodes": {
     "kind": "function",
     "signature": "()"
+   },
+   "graph_notices": {
+    "kind": "function",
+    "signature": "(workflow)"
    },
    "input_edges": {
     "kind": "function",

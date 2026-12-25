@@ -134,7 +134,7 @@ def run_command(
             result = wf.run_workflow(flow, inputs=inputs, engine=engine, scope=scope, targets=target or (),
                                      base_dir=workflow_file.parent, error_policy=error_policy, cache=cache,
                                      limits=limits, keep="results", components=components, parameters=parameters)
-        _report(result)
+        _report(result, flow)
         try:
             _publish(result, targets, overwrite, allow_partial, read)
         finally:
@@ -164,9 +164,19 @@ def _check_report(report: Path, others: List, overwrite: bool) -> None:
 
 
 def _publish(result, targets: Dict[str, str], overwrite: bool, allow_partial: bool, read: List) -> None:
-    """Write what can be written: everything, or with --allow-partial what a partial run did finish."""
+    """Write what can be written: everything the run chose, or with --allow-partial what a partial run did finish."""
     from databroom import workflow as wf
 
+    if result.status == "success" or result.status == "partial" and allow_partial:
+        targets = dict(targets)
+        for key in list(targets):
+            left_out = [node_id for node_id, name in result.skipped_outputs.items() if key in (node_id, name)]
+            if left_out and key not in result.outputs and key not in result.outputs.values():
+                stays = f"; '{targets[key]}' stays as it was" if Path(targets[key]).exists() else ""
+                console.print(f"Not written: '{escape(key)}' is in a branch that "
+                              f"'{escape(result.nodes[left_out[0]].omitted_by['node'])}' did not choose{escape(stays)}",
+                              style="yellow", soft_wrap=True)
+                del targets[key]
     if result.status == "partial" and allow_partial:
         done = {key: path for key, path in targets.items() if key in result.outputs or key in result.outputs.values()}
         for key in targets.keys() - done.keys():
@@ -197,7 +207,42 @@ def _note_histories(flow, inputs: Dict[str, str]) -> None:
                           style="dim", soft_wrap=True)
 
 
-def _report(result) -> None:
+def _report_branches(result, flow) -> None:
+    """What the decisions chose, and what they left out."""
+    outputs = {node["id"]: {f"case:{case['id']}": case.get("label") or case["id"] for case in node["config"]["cases"]}
+               for node in flow.nodes if node["kind"] == "switch"}
+    left_out: Dict[str, List[str]] = {}
+    for node in result.nodes.values():
+        if node.status == "skipped":
+            left_out.setdefault(node.omitted_by["node"], []).append(node.node_id)
+    for node in result.nodes.values():
+        if node.decision is None:
+            continue
+        names = outputs.get(node.node_id, {})
+        chosen, *also = [f"'{names.get(port, port)}'" for port in (node.decision["port"], *node.decision["also"])]
+        text = f"Node '{node.node_id}': it chose {chosen}" + (f" (also met: {', '.join(also)})" if also else "")
+        if node.node_id in left_out:
+            text += f". Left out: {', '.join(left_out[node.node_id])}"
+        console.print(escape(text), style="cyan", soft_wrap=True)
+
+
+def _report_checks(result) -> None:
+    """The rules that are not met. What the critical ones say is the message of the node that failed."""
+    from databroom.workflow.checks import said
+
+    for node in result.nodes.values():
+        if node.checks is None:
+            continue
+        met = sum(item["passed"] for item in node.checks)
+        console.print(f"Node '{escape(node.node_id)}': {met} of {len(node.checks)} rules met", style="dim",
+                      soft_wrap=True)
+        for item in node.checks:
+            if item["severity"] in ("info", "warning"):
+                console.print(f"Node '{escape(node.node_id)}': {item['severity']}, {escape(said(item))}",
+                              style="yellow" if item["severity"] == "warning" else "dim", soft_wrap=True)
+
+
+def _report(result, flow) -> None:
     table = Table(title=f"Run {result.run_id}: {result.status}")
     for name in ("Node", "Status", "Rows", "Engine"):
         table.add_column(name)
@@ -205,6 +250,8 @@ def _report(result) -> None:
         table.add_row(escape(node.node_id), node.status, "" if node.rows is None else str(node.rows),
                       node.engine or "")
     console.print(table)
+    if result.warnings:
+        console.print(f"Warnings: {len(result.warnings)}", style="yellow")
     for item in result.parameters:
         if item["level"] is not None:
             console.print(f"Parameter '{escape(item['id'])}': {escape(json.dumps(item['value'], ensure_ascii=False))} "
@@ -217,6 +264,8 @@ def _report(result) -> None:
             taken = f" of {node.snapshot['taken_at']}" if node.snapshot["taken_at"] else ""
             console.print(f"Node '{escape(node.node_id)}': its snapshot{escape(str(taken))} is used, nothing is "
                           "computed", style="cyan", soft_wrap=True)
+    _report_branches(result, flow)
+    _report_checks(result)
     for node in result.nodes.values():
         if node.component is not None:
             console.print(f"Node '{escape(node.node_id)}': version {node.component['digest'][:12]} of "

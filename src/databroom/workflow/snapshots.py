@@ -25,12 +25,15 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from databroom.core import engine as eng
 from databroom.core import pipeline_io
 from databroom.core.snapshots import FILE_TYPE, SUFFIX, SnapshotError, file_sha256, write_snapshot
+from databroom.workflow import checks
+from databroom.workflow.branches import EXPECTED, SELECT, joins_branches
 from databroom.workflow.cache import digest
+from databroom.workflow.decisions import DECISION_KINDS
 from databroom.workflow.graph import frozen_nodes, incoming
 from databroom.workflow.limits import DISK, MEMORY, resolve_cache_policies
 from databroom.workflow.model import WorkflowDefinition, WorkflowError, parse_workflow
 from databroom.workflow.parameters import own_values
-from databroom.workflow.registry import FALLBACK, VALUE
+from databroom.workflow.registry import ASSERT, FALLBACK, VALUE
 from databroom.workflow.sources import Source, resolve_source, utc
 
 
@@ -115,19 +118,40 @@ class _Fingerprints:
             return None
         return digest({"snapshot": node["snapshot"]["sha256"]}) if "snapshot" in node else self.of(node_id)
 
+    def _through(self, end: Mapping[str, str]) -> Optional[str]:
+        """What comes out of one of the outputs of a node. An ``assert`` lets its table go by, or nothing."""
+        node_id, port = end["node"], end["port"]
+        kind = self.nodes.get(node_id, {}).get("kind")
+        if kind == ASSERT and port != checks.REPORT:
+            name = f"{node_id}\0{port}"
+            if name not in self.found:
+                self.found[name] = None  # for a cycle
+                edges = self.into[node_id].get("input")
+                self.found[name] = self._through(edges[0]["from"]) if edges else None
+            return self.found[name]
+        given = self.given(node_id)
+        return digest({"port": port, "of": given}) if given and kind in (*DECISION_KINDS, ASSERT) else given
+
     def _made(self, node: Dict[str, Any]) -> Optional[str]:
         config = node["config"]
         if node["kind"] == "source":
             return self._read(self.sources.get(node["id"]))
-        if any("node" not in source for source in (node.get("bindings") or {}).values()):  # a parameter has no value
+        bound = node.get("bindings") or {}
+        if any("parameter" in source or "expression" in source for source in bound.values()):  # it has no value
             return None
-        inputs = [[port, self.given(edge["from"]["node"])]
+        inputs = [[port, self._through(edge["from"])]
                   for port, edges in sorted(self.into[node["id"]].items()) if port != FALLBACK
                   for edge in edges]
         if not inputs or any(given is None for _, given in inputs):
             return None
         if node["kind"] == "output":  # the table it gets
             return inputs[0][1]
+        if node["kind"] in DECISION_KINDS or node["kind"] == ASSERT:
+            # the names of the nodes that give it values are not part of what it does
+            values = {target: source for target, source in bound.items() if "node" not in source}
+            return digest({"looks": [node["kind"], config], "bindings": values, "inputs": inputs})
+        if node["kind"] == SELECT:
+            return digest({"select": [bool(config.get("optional")), config.get(EXPECTED)], "inputs": inputs})
         if node["kind"] == VALUE:
             return digest({"value": [config["measure"], config.get("column"), config["type"]], "inputs": inputs})
         if node["kind"] == "subpipeline":
@@ -136,7 +160,8 @@ class _Fingerprints:
                 alias: source["sha256"] for alias, source in document["datasets"].items()
                 if isinstance(source, dict) and source.get("sha256")}}
         else:
-            does = {"steps": _does([{**config, "function": config["operation"]}])}
+            does = {"steps": _does([{**config, "function": config["operation"]}]),
+                    **({"without_branches": config.get(EXPECTED)} if joins_branches(node) else {})}
         return digest({**does, "inputs": inputs})
 
     @staticmethod
@@ -259,7 +284,8 @@ def take_snapshot(result: Any, node_id: str, folder: Any, *, base_dir: Any = Non
         base_dir: the folder of the workflow's file: ``path`` is relative to it. Without it, ``path`` is absolute.
 
     Raises:
-        WorkflowError: ``invalid_request`` (a preview, an output or a node that gave a snapshot already), ``no_data`` or
+        WorkflowError: ``invalid_request`` (a preview, a node that gives the table it gets, as an output or one that
+            decides or checks, or one that gave a snapshot already), ``no_data`` or
             ``not_kept`` (see :meth:`RunResult.data`), ``fallback_used`` (the node, or one before it, failed and
             something else was used in its place), ``changed`` (a file it comes from is not the one that was read) or
             ``snapshot_failed`` (the table cannot be written).
@@ -270,6 +296,9 @@ def take_snapshot(result: Any, node_id: str, folder: Any, *, base_dir: Any = Non
         raise WorkflowError("invalid_request", "A snapshot holds every row: take it from a full run", node_id)
     if node.get("kind") == "output":
         raise WorkflowError("invalid_request", f"Node '{node_id}': an output gives the table it gets; freeze the node "
+                                               "before it", node_id)
+    if node.get("kind") in (*DECISION_KINDS, ASSERT):
+        raise WorkflowError("invalid_request", f"Node '{node_id}' has to look at the table each time; freeze the node "
                                                "before it", node_id)
     if "snapshot" in node:
         raise WorkflowError("invalid_request", f"Node '{node_id}' gave its snapshot in this run: run it live to take "

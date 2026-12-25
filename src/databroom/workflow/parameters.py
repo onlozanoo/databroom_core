@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import pandas as pd
 
 from databroom.core.expr import ExpressionError, bind_names, columns_used, evaluate_pandas, free_names, parse_expression
-from databroom.workflow.bindings import SAMPLES, accepted_types, literal, takes, with_values
+from databroom.workflow.bindings import SAMPLES, accepted_types, literal, takes, unreadable, with_values
 from databroom.workflow.model import (WorkflowDefinition, WorkflowError, parse_parameters, parse_workflow, type_of,
                                       value_problem)
 
@@ -196,10 +196,13 @@ def target_types(node: Mapping[str, Any], target: str) -> Optional[Tuple[str, ..
                                                   "can", node["id"])
         return types
     if target not in found.names:
+        problem = unreadable(node)
+        if problem is not None:
+            raise WorkflowError("invalid_config", f"Node '{node['id']}': {problem}", node["id"])
         raise WorkflowError("invalid_config", f"Node '{node['id']}': nothing uses the value given to '{target}': it is "
                                               "neither a parameter of the operation nor a name in its expressions",
                             node["id"])
-    return tuple(SAMPLES)
+    return found.types
 
 
 def _check_type(node: Mapping[str, Any], target: str, types: Tuple[str, ...], kind: str) -> None:
@@ -244,7 +247,7 @@ def put_values(workflow: WorkflowDefinition, known: Sequence[ParameterValue]) ->
     for index, node in enumerate(nodes):
         found: Dict[str, Tuple[Optional[str], Any]] = {}
         for target, source in (node.get("bindings") or {}).items():
-            if "node" in source:
+            if "node" in source or "measure" in source:  # known when it runs
                 continue
             try:
                 types = target_types(node, target)
@@ -294,7 +297,8 @@ def sampled(node: Dict[str, Any], types: Mapping[str, Optional[str]]) -> Dict[st
 
 
 def bound_types(node: Mapping[str, Any], declared: Mapping[str, str], given: Mapping[str, str]) -> Dict[str, Any]:
-    """The type of each value still bound, where it is known: that of its parameter (``declared``) or of the node that
-    gives it (``given``)."""
-    return {target: declared.get(source["parameter"]) if "parameter" in source else given.get(source.get("node", ""))
+    """The type of each value still bound, where it is known: that of its parameter (``declared``), of the node that
+    gives it (``given``) or of the measure."""
+    return {target: declared.get(source["parameter"]) if "parameter" in source else
+            source.get("type") if "measure" in source else given.get(source.get("node", ""))
             for target, source in (node.get("bindings") or {}).items()}

@@ -87,6 +87,10 @@ What a canvas draws besides the nodes. It computes nothing: it creates no connec
 | `custom` | `operation` (`custom_function` or `macro`), `kwargs`: one of [your own operations](custom-operations.md), carried whole | `input` | `result` |
 | `subpipeline` | `pipeline`: a [pipeline document](pipelines.md), kept inside the node | `input` and one `ref:<alias>` per dataset it needs | `result` |
 | `value` | `measure`, `column`, `type`: [one value](#values-of-other-nodes) taken out of a table | `input` | `value` |
+| `if` | `condition`: [which branch runs](#choosing-a-branch) | `input` | `true`, `false` |
+| `switch` | `mode` (`value` or `conditions`) and `cases` | `input` | one `case:<id>` per case, `other` |
+| `select` | `optional`, `expected_columns`: [the branch that ran](#bringing-branches-together) | `inputs`, two or more | `result` |
+| `assert` | `checks`: [rules the table has to meet](#rules-a-table-has-to-meet) | `input` and one `ref:<alias>` per referential rule | `data`, `report` |
 | `output` | `name`: the name of the result | `input` | none |
 
 - An operation is the catalog's, with the parameters it has everywhere else. A parameter that names another dataset is
@@ -173,6 +177,7 @@ are only read.
 | `{"value": 1000}` | a constant. A date says its type: `{"value": "2026-12-31", "type": "date"}` |
 | `{"parameter": "min_balance"}` | a parameter of the workflow |
 | `{"node": "n_max"}` | the [value another node gives](#values-of-other-nodes) |
+| `{"measure": "sum", "column": "balance", "type": "float"}` | a measure of the table that the node itself gets, with the measures of a `value` node. Only for `if`, `switch` and `assert` |
 | `{"expression": "min_balance * 1.1"}` | an [expression](operations.md#expression-language) whose names are parameters; it has no columns nor values of nodes |
 
 It goes to one of two places:
@@ -212,6 +217,128 @@ A `value` node takes one value out of a table, for others to use:
 - `result.nodes["n_max"].value` is the value, and `result.data("n_max")` the table of one row that holds it. In a
   preview it comes from the first rows, so what uses it is `approximate` too.
 - It can be [frozen](#snapshots). It has no `fallback`: no table can take the place of a value.
+
+## Choosing a branch
+
+An `if` or a `switch` looks at the whole table, gives it as it is through one of its outputs, and what is connected to
+the others does not run. It never splits the rows: for that, use two filters.
+
+```json
+{"id": "enough", "kind": "if", "config": {"condition": "n_rows > 0 and total > low"},
+ "bindings": {"n_rows": {"measure": "size", "type": "integer"},
+              "total": {"measure": "sum", "column": "balance", "type": "float"},
+              "low": {"parameter": "min_total"}}}
+```
+
+- A condition is an [expression](operations.md#expression-language) whose names are all in `bindings`: it has no columns.
+- An `if` has the outputs `true` and `false`. A `switch` has one per case, `case:<id>`, and `other`:
+
+```json
+{"id": "by_segment", "kind": "switch",
+ "config": {"mode": "value", "cases": [{"id": "c1", "label": "Companies", "values": ["SME", "Corporate"]},
+                                       {"id": "c2", "values": ["Retail"]}]},
+ "bindings": {"value": {"parameter": "segment"}}}
+```
+
+```json
+{"id": "by_size", "kind": "switch",
+ "config": {"mode": "conditions", "cases": [{"id": "c1", "label": "Large", "condition": "n_rows > 100000"},
+                                            {"id": "c2", "label": "Medium", "condition": "n_rows > 1000"}]},
+ "bindings": {"n_rows": {"measure": "size", "type": "integer"}}}
+```
+
+| `mode` | How it chooses | What it refuses |
+|---|---|---|
+| `value` | The case that has the value of the binding `value`, compared as it is: a text, an integer, a date, true or false | A decimal number (use conditions), a value in two cases, values of another type |
+| `conditions` | The first case, in their order, whose condition is met. The others that are met too are in `decision["also"]` | Two cases with the same condition |
+
+- When no case is met, it is `other`. An output can be left without connections in an `if`, and the workflow ends there.
+  In a `switch`, the node fails when it has to go through `other` and nothing is connected to it, and says the value.
+- **What is missing is not false.** When a value that the condition needs is missing (the maximum of an empty table) the
+  node fails. `is_null(x)` and `coalesce(x, y)` say what to do then.
+- `result.nodes["by_size"].decision` is `{"port": "case:c1", "also": ["case:c2"]}`, and `.values` what it looked at.
+- `graph_notices(flow)` lists what can be a mistake without being one: `choices_without_case`, for the `choices` of a
+  parameter that no case of a `switch` has (in its `values`).
+- They have no engine, no `on_error` and no `snapshot`. What follows the output that was chosen is not computed again
+  when only the condition changes.
+
+### What is left out
+
+A node that lacks something it needs because a decision chose another output is `skipped`, and so is what only feeds
+nodes that are skipped: it is not computed. It is not a failure: it does not stop the run, is not tried again and uses no
+`fallback`.
+
+- `result.nodes[…].omitted_by` says which decision it was and what it chose: `{"node": "enough", "port": "false"}`.
+- An output that is skipped is in `result.skipped_outputs` and is not published: a file that was there stays as it was.
+  The command line says so.
+- Files that only a skipped source needs do not have to be there.
+- Decisions run before what only their branches need. That is part of the order that `plan_nodes` gives.
+- A preview (`mode="preview"`) that is asked for one node of a branch that is not chosen runs it as if it were, to work on
+  it, and its `omitted_by` says that a full run would not. A preview decides with the first rows: when the condition
+  measures the table, the node has the warning `decided_on_sample`.
+
+### Bringing branches together
+
+A `select` gives the table of the only one of its inputs that ran:
+
+```json
+{"id": "either", "kind": "select",
+ "config": {"optional": false, "expected_columns": [{"name": "loan_id", "type": "integer"}, {"name": "fee", "type": "float"}]}}
+```
+
+- When several ran, it fails and says which ones: it never chooses. When none did, it fails, or it is `skipped` with
+  `"optional": true`. It is skipped too when the decision of its branches was in a branch left out.
+- A branch that failed is not one that was left out: the `select` is `blocked`.
+- `result.nodes["either"].branches` is `{"used": ["retail"], "missing": ["companies"]}`.
+
+A `concat` with `"allow_skipped": true` in its `config`, beside `kwargs`, joins the tables of the branches that ran.
+Without it, it is skipped when one is missing. With none, it is skipped.
+
+`expected_columns`, in a `select` or in such a `concat`, are the columns the result has whichever branch ran, first and in
+that order; any other goes after them. One that is not there is added with all its values missing. One of another type
+makes the node fail, because nothing is converted. The types are those of the rule `dtype`: `numeric`, `integer`,
+`float`, `text`, `boolean`, `datetime`, `category`.
+
+## Rules a table has to meet
+
+An `assert` stops the workflow when its table does not meet a rule that matters, and gives it as it is when it does:
+
+```json
+{"id": "ready", "kind": "assert",
+ "config": {"checks": [
+   {"type": "table", "name": "It has rows", "expr": "n_rows > 0", "severity": "critical"},
+   {"type": "unique", "columns": ["loan_id"]},
+   {"type": "not_null", "column": "balance", "limits": {"warning": 1, "critical": 5}},
+   {"type": "in_set", "column": "segment", "values": ["Retail", "SME"], "limits": {"info": 0}}]},
+ "bindings": {"n_rows": {"measure": "size", "type": "integer"}}}
+```
+
+- The rules are those of [`validate`](operations.md), with `limits` in place of `max_failed_pct`: the percentage of rows
+  that may fail before each severity. Without `limits`, it is `{"critical": 0}`.
+- A rule of the type `table` is a condition about the whole table, as that of an `if`, and says its `severity`
+  (`critical` without it).
+- The names in `bindings` can also be used in the rules about rows, as in `validate`.
+
+| Severity | What it does |
+|---|---|
+| `info` | It is only written down |
+| `warning` | The run goes on, and `result.warnings` says it |
+| `critical` | The node fails (`checks_failed`), and what comes after follows [its rule](#when-a-node-fails) |
+
+- All the rules are checked, also after one that stops the node. `result.nodes["ready"].checks` has what each one gave:
+  `check` (its position), `name`, `type`, `columns`, `limits`, `passed`, `severity`, `n_rows`, `n_failed`, `pct_failed`,
+  `reason` and `values`.
+- A rule that cannot be checked, because a column is not there or is of another type, is **not met**, at the most serious
+  of its limits, and `reason` says why.
+- On an empty table no row fails, so only a rule about the table can stop it: the first one of the example.
+- `result.failing_rows("ready", 2, limit=100)` gives the rows that do not meet the rule in that position.
+- The output `report` is a table with one row per rule. It can go to an output, to be published, or to any other node.
+  When the node fails nothing comes out of it, but `result.data("ready", port="report")` still gives it.
+- It cannot be tried again (it would say the same) nor go on with the table it refused (`"fallback": "input"`).
+  `"fallback": "connection"` uses the other table connected to it.
+- In a preview the rules look at the first rows. One that would stop a full run is the warning `checks_failed`, and the
+  table goes on, so that the rest can be worked on.
+- When only the rules change, nothing that was made from the table is computed again.
 
 ## Subpipelines
 
@@ -421,7 +548,9 @@ A node can also have its own rule, which comes first:
   worked in the end, and `fallback` says what was used (`{"kind", "node"}`). The command line says both.
 - A fallback is never kept in the cache as the result of the node, and changing it makes the node and what follows
   old, like any change of what is computed. `retries` changes nothing of that.
-- Outputs have no rule, and a node with one cannot be put in a subpipeline (`own_error_rule`).
+- Outputs have no rule, nor have `if`, `switch` and `select`; an `assert` can only have a `fallback` of the kind
+  `"connection"`. A node with a rule cannot be put in a subpipeline (`own_error_rule`).
+- A node that a decision [left out](#what-is-left-out) is `skipped`, and not a failure.
 
 ### The record of a run
 
@@ -510,7 +639,7 @@ The node gets a `snapshot`, and gives the table of that file instead of computin
               "origin": {"fingerprint": "9a…", "run_id": "run_…"}}}
 ```
 
-- Any node but an output can have one. Its configuration and its connections stay, to go back to them, and are still
+- Any node but an output, an `if`, a `switch` or an `assert` can have one. Its configuration and its connections stay, to go back to them, and are still
   checked, but it depends on nothing: what only feeds a frozen node is not run, its files do not have to be there, and
   an input given to a frozen source is refused.
 - The file is checked with its `sha256` each time: one that is not there (`snapshot_missing`) or is another one is
@@ -556,7 +685,8 @@ else.
 ### Publishing
 
 `publish_outputs` writes outputs of a successful full run, or with `allow_partial=True` (`--allow-partial`) those a
-`partial` one did finish, as CSV, Excel, JSON or Parquet (the extension decides).
+`partial` one did finish, as CSV, Excel, JSON or Parquet (the extension decides). An output that a decision
+[left out](#what-is-left-out) is not written, and it is not an error to ask for it.
 It never replaces a file the run read, asks for `overwrite` to replace any other, and writes every file apart before
 moving it into place: a failure or a cancellation leaves what was there. Several files are not one transaction:
 `partial_publish` says in `published` which were written. The command line ends with an error code whenever something
@@ -591,6 +721,6 @@ change, and running it again does not change the file.
 | Parameters and bindings | `unknown_parameter`, `missing_parameter`, `locked_parameter`, `incompatible_type`, `invalid_value`, `invalid_config`, `unknown_node`, `unknown_port` |
 | Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
 | Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `live_component`, `bound_values`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
-| Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result |
+| Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result, or `checks_failed` when its table does not meet a critical rule |
 | Taking a snapshot | `invalid_request`, `no_data`, `not_kept`, `fallback_used`, `changed`, `snapshot_failed` |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish`; `publish_table`: `not_publishable`, `no_data`, `not_kept`, `snapshot_failed` |
