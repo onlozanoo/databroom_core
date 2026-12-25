@@ -114,7 +114,7 @@ class WorkflowCode:
         """The code and what is known of it as JSON data."""
         return {"language": self.language, "label": self.label, "code": self.code,
                 "spans": [span.to_dict() for span in self.spans],
-                "problems": [{"node": item.node, "inside": item.inside, "reason": item.reason}
+                "problems": [{"node": item.node, "inside": item.inside, "reason": item.reason, "code": item.code}
                              for item in self.problems],
                 "notes": [note.to_dict() for note in self.notes], "order": self.order.to_dict(),
                 "variables": {node_id: dict(names) for node_id, names in self.variables.items()},

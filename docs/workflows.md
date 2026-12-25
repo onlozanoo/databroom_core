@@ -880,8 +880,10 @@ computed by the script, not written with the number it gives today. Each operati
 - **A part.** `scope` and `targets` (`--scope`, `--target`) are those of `plan_nodes`: the code of a node has that of
   all it depends on.
 - **What a language cannot do** is never written as something else: `UntranslatableWorkflowError` (code
-  `untranslatable`) has all the nodes and the reasons in `problems`. With `strict=False` (`--allow-partial-code`) the
-  script is written with an error in the place of each of those nodes, so it stops there.
+  `untranslatable`) has all the nodes and the reasons in `problems`; when the language has nothing for what a node does,
+  the problem also has a `code`: `loop`, `decision`, `branches`, `join_branches`, `expected_columns`, `rules`, `text`,
+  `alternative`, `function` or `loop_summary`. With `strict=False` (`--allow-partial-code`) the script is written with an
+  error in the place of each of those nodes, so it stops there.
 - **What it does in another way** is in `notes` and at the top of the script: it does not try again a node that fails,
   nor goes on with the other branches; a frozen node is read from its snapshot; a table with no file is read from a
   Parquet file with its name; all of it works in one engine; a loop over an empty table stops; and a few parameters of

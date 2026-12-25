@@ -47,26 +47,28 @@ def refused(workflow, language, folder, **options):
 
 # -- what a language cannot do -------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("language,node,reason", [
-    ("tsql", if_("d"), "chooses between branches"),
-    ("tsql", shows("d", "hello"), "says a text"),
-    ("tsql", assert_("d", {"type": "unique", "columns": ["loan_id"]}), "checks the rules"),
-    ("r", assert_("d", {"type": "unique", "columns": ["loan_id"]}), "checks the rules"),
-    ("tsql", loop("d", *row(entry(), gives())), "it is a loop"),
-    ("r", loop("d", *row(entry(), gives())), "it is a loop"),
-    ("r", custom("d"), "a function of the user"),
-    ("tsql", custom("d"), "a function of the user"),
-    ("tsql", operation("d", "transform_text", columns=["segment"], steps=["remove_accents"]), "remove_accents"),
-    ("r", {**where("d", "balance > 1"), "on_error": {"fallback": "input"}}, "alternative"),
-    ("tsql", {**where("d", "balance > 1"), "on_error": {"fallback": "input"}}, "alternative"),
+@pytest.mark.parametrize("language,node,reason,code", [
+    ("tsql", if_("d"), "chooses between branches", "decision"),
+    ("tsql", shows("d", "hello"), "says a text", "text"),
+    ("tsql", assert_("d", {"type": "unique", "columns": ["loan_id"]}), "checks the rules", "rules"),
+    ("r", assert_("d", {"type": "unique", "columns": ["loan_id"]}), "checks the rules", "rules"),
+    ("tsql", loop("d", *row(entry(), gives())), "it is a loop", "loop"),
+    ("r", loop("d", *row(entry(), gives())), "it is a loop", "loop"),
+    ("r", custom("d"), "a function of the user", "function"),
+    ("tsql", custom("d"), "a function of the user", "function"),
+    ("tsql", operation("d", "transform_text", columns=["segment"], steps=["remove_accents"]), "remove_accents", None),
+    ("r", {**where("d", "balance > 1"), "on_error": {"fallback": "input"}}, "alternative", "alternative"),
+    ("tsql", {**where("d", "balance > 1"), "on_error": {"fallback": "input"}}, "alternative", "alternative"),
 ])
-def test_what_a_language_cannot_say_is_refused_with_its_node(tmp_path, language, node, reason):
+def test_what_a_language_cannot_say_is_refused_with_its_node(tmp_path, language, node, reason, code):
     coding.files(tmp_path, loans=coding.LOANS.replace("6,40,,50", "6,40,SME,50"))
     workflow = flow([source("s", "loans"), node, output("All")], [edge("s", "d"), edge("s", "All")])
     with own_code.trusted(), pytest.raises(wf.UntranslatableWorkflowError) as caught:
         wf.workflow_code(workflow, language, inputs={"loans": str(tmp_path / "loans.csv")})
     problem, = caught.value.problems
-    assert problem.node == "d" and reason in problem.reason
+    assert problem.node == "d" and reason in problem.reason and problem.code == code
+    partial = wf.workflow_code(workflow, language, inputs={"loans": str(tmp_path / "loans.csv")}, strict=False)
+    assert partial.to_dict()["problems"] == [{"node": "d", "inside": None, "reason": problem.reason, "code": code}]
 
 
 def test_every_problem_is_said_at_once(tmp_path):

@@ -70,10 +70,20 @@ class Problem:
     node: str
     reason: str
     inside: Optional[str] = None
+    #: What of the node the language has not, for who says it in other words; None: only ``reason`` says it
+    code: Optional[str] = None
 
     def __str__(self) -> str:
         where = f"'{self.node}' (inside '{self.inside}')" if self.inside else f"'{self.node}'"
         return f"{where}: {self.reason}"
+
+
+class NotInLanguage(Unsupported):
+    """The language has nothing for what a node does, whatever the data is. ``code``: what that is."""
+
+    def __init__(self, reason: str, code: str):
+        super().__init__(reason)
+        self.code = code
 
 
 @dataclass
@@ -217,10 +227,10 @@ class Writer:
         try:
             self._written(scope, node)
         except (Unsupported, UntranslatableStepError) as exc:
-            self._refused(scope, node, getattr(exc, "reason", str(exc)))
+            self._refused(scope, node, getattr(exc, "reason", str(exc)), getattr(exc, "code", None))
 
-    def _refused(self, scope: _Scope, node: Mapping[str, Any], reason: str) -> None:
-        self.problems.append(Problem(node["id"], reason, scope.inside))
+    def _refused(self, scope: _Scope, node: Mapping[str, Any], reason: str, code: Optional[str] = None) -> None:
+        self.problems.append(Problem(node["id"], reason, scope.inside, code))
         title, makes = self._as(scope, node), []
         said = Problem(title, reason, scope.inside and self.titles[None, scope.inside])
         for port in ports_of(dict(node))[1] or []:
@@ -459,7 +469,7 @@ class Writer:
 
         if node["kind"] == "custom" and node["config"]["operation"] == custom.OPERATION \
                 and not self.target.own_functions:
-            raise Unsupported("it is a function of the user, written in Python")
+            raise NotInLanguage("it is a function of the user, written in Python", "function")
         text = self._steps(scope, node, MAIN, make, src, others, name, variables)
         scope.tables[node["id"], port] = name
         self._try(scope, node, [*lines, text], name)
@@ -472,7 +482,8 @@ class Writer:
         fallback = rule.get("fallback")
         if fallback:
             if not self.target.alternatives:
-                raise Unsupported(f"it has an alternative for when it fails, and {self.target.scripts} have none")
+                raise NotInLanguage(f"it has an alternative for when it fails, and {self.target.scripts} have none",
+                                    "alternative")
             edges = scope.edges[node["id"]].get(FALLBACK, []) if fallback == "connection" else [scope.into(node)[0][1]]
             origin, port = edges[0]["from"]["node"], edges[0]["from"]["port"]
             other = self._table(scope, edges[0])
@@ -624,7 +635,7 @@ class Writer:
 
     def _decision(self, scope: _Scope, node: Dict[str, Any]) -> None:
         if not self.target.branches:
-            raise Unsupported(f"it chooses between branches, and {self.target.scripts} have none")
+            raise NotInLanguage(f"it chooses between branches, and {self.target.scripts} have none", "decision")
         node_id, config = node["id"], node["config"]
         edge = scope.into(node)[0][1]
         table = self._table(scope, edge)
@@ -682,7 +693,8 @@ class Writer:
     def _joined(self, scope: _Scope, node: Dict[str, Any]) -> None:
         """A node that goes on without the branches that did not run."""
         if not self.target.branches:
-            raise Unsupported(f"it goes on with the branches that ran, and {self.target.scripts} have none")
+            raise NotInLanguage(f"it goes on with the branches that ran, and {self.target.scripts} have none",
+                                "branches")
         config, maybe = node["config"], node["id"] in scope.needs.maybe
         lines, variables = self._bound(scope, node)
         tables = [self._branch(scope, node, edge) for _, edge in scope.into(node)]
@@ -692,7 +704,8 @@ class Writer:
             code = self.target.call("chosen_branch", *tables, **optional)
         else:
             if not self.target.rules:
-                raise Unsupported(f"it joins the branches that ran, which {self.target.scripts} do not do")
+                raise NotInLanguage(f"it joins the branches that ran, which {self.target.scripts} do not do",
+                                    "join_branches")
             params = dict(registry.get("concat").bind(config.get("args") or [], config.get("kwargs") or {}))
             given = {key: self.target.literal(value) for key, value in params.items()
                      if value is not None and key in ("how", "align", "source_column")}
@@ -701,8 +714,9 @@ class Writer:
         lines.append(self.target.assign(name, code))
         if config.get(EXPECTED):
             if not self.target.rules:
-                raise Unsupported("it says which columns its result always has, which "
-                                  f"{self.target.scripts} do not do")
+                raise NotInLanguage("it says which columns its result always has, which "
+                                    f"{self.target.scripts} do not do",
+                                    "expected_columns")
             expected = self.target.assign(name, self.target.call("with_expected", name, repr(config[EXPECTED])))
             lines += [f"if {self.target.there(name)}:", f"    {expected}"] if maybe else [expected]
         scope.tables[node["id"], ports_of(node)[1][0].name] = name
@@ -711,7 +725,7 @@ class Writer:
     # -- rules and texts -------------------------------------------------------------------------------
     def _assert(self, scope: _Scope, node: Dict[str, Any]) -> None:
         if not self.target.rules:
-            raise Unsupported(f"it checks the rules of a table, which {self.target.scripts} do not do")
+            raise NotInLanguage(f"it checks the rules of a table, which {self.target.scripts} do not do", "rules")
         node_id, edges, title = node["id"], scope.into(node), self._as(scope, node)
         src = self._table(scope, edges[0][1])
         others = {port[len("ref:"):]: self._table(scope, edge) for port, edge in edges[1:]}
@@ -781,7 +795,7 @@ class Writer:
 
     def _show(self, scope: _Scope, node: Dict[str, Any]) -> None:
         if not self.target.branches:
-            raise Unsupported(f"it says a text, which {self.target.scripts} do not do")
+            raise NotInLanguage(f"it says a text, which {self.target.scripts} do not do", "text")
         edges, config = scope.into(node), node["config"]
         table = self._table(scope, edges[0][1]) if edges else None
         lines, variables = self._bound(scope, node, table)
@@ -816,10 +830,11 @@ class Writer:
     # -- loops -----------------------------------------------------------------------------------------
     def _loop(self, scope: _Scope, node: Dict[str, Any]) -> None:
         if not self.target.loops:
-            raise Unsupported(f"it is a loop, and {self.target.scripts} have none")
+            raise NotInLanguage(f"it is a loop, and {self.target.scripts} have none", "loop")
         node_id, config, over = node["id"], node["config"], node["config"]["over"]
         if (node_id, SUMMARY) in scope.used:
-            raise Unsupported("something uses the summary of its rounds, which the script does not make")
+            raise NotInLanguage("something uses the summary of its rounds, which the script does not make",
+                                "loop_summary")
         self._facts(scope, node) if self.facts is not None and (None, node_id) in self.facts.unknown else None
         edges = scope.into(node)
         each = [edge for port, edge in edges if not port.startswith(TABLE)]
