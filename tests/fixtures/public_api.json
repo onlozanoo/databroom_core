@@ -4678,6 +4678,10 @@
       "kind": "attribute",
       "value": "None"
      },
+     "inside_edge": {
+      "kind": "attribute",
+      "value": "None"
+     },
      "published": {
       "kind": "attribute",
       "value": "{}"

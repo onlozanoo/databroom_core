@@ -198,8 +198,6 @@ def check_loop(node: Mapping[str, Any]) -> None:
     if config.get("on_round_error", STOP) not in ROUND_ERRORS:
         raise LoopProblem(f"'on_round_error' is one of {', '.join(ROUND_ERRORS)}")
     _check_body(node)
-    if not any(inner["kind"] in GIVING_KINDS for inner in inner_nodes(node)):
-        raise LoopProblem("nothing comes out of it: put inside an output, a collection or a node that shows something")
 
 
 def place_problem(node: Mapping[str, Any], inside: Optional[str]) -> Optional[WorkflowError]:

@@ -428,14 +428,22 @@ def test_what_is_only_for_the_inside(node):
     ({"over": values_of("integer", "a")}, "'a' is not a integer"), ({"variable": "2x"}, "'variable' is the name"),
     ({"variable": "True"}, "'variable' is the name"), ({"tables": ["a", "a"]}, "have the same name"),
     ({"max_rounds": 0}, "from 1 to 10000"), ({"on_round_error": "skip"}, "is one of stop, continue"),
-    ({"body": {"nodes": [entry()], "edges": []}}, "nothing comes out of it"),
-    ({"body": {"nodes": [], "edges": []}}, "nothing comes out of it"),
 ])
 def test_a_loop_that_is_badly_configured(change, message):
     node = loop("f", *row(entry(), gives()))
     node["config"].update(change)
     found = problems(node)
     assert found[0][:2] == ("invalid_config", "f") and message in found[0][3], found
+
+
+@pytest.mark.parametrize("nodes", [[], [entry()]])
+def test_a_loop_that_gives_nothing(nodes):
+    node = loop("f", nodes, [])
+    workflow = alone(node, "summary")
+    assert [(item.code, item.node_id) for item in wf.check_graph(workflow)] == [("nothing_given", "f")]
+    assert [port["name"] for port in wf.node_ports(node)["outputs"]] == ["summary"]  # its ports are known all the same
+    with pytest.raises(wf.WorkflowError, match="nothing comes out of it"):
+        run(workflow, {"loans": loans()})
 
 
 @pytest.mark.parametrize("inner, message", [

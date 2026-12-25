@@ -200,6 +200,22 @@ def test_one_round_that_fails_says_where_and_goes_on_with_the_rest():
     assert ran(result) == {"failed": {"bad"}, "blocked": {"o"}, "success": {"i", "t", "p"}}
 
 
+def test_one_round_of_a_loop_that_is_being_built():
+    nodes = [entry(), tagged(), operation("lost", "filter_rows"), gives("o", ""), gives("p", "o")]
+    unfinished = alone(loop("f", nodes, [inside("i", "t")]))
+    looked = wf.run_round(unfinished, "f", inputs={"loans": loans()}, targets=["t"])
+    assert looked.status == "success" and list(looked.nodes) == ["i", "t"]
+    with pytest.raises(wf.WorkflowError):
+        wf.run_round(unfinished, "f", inputs={"loans": loans()})  # all of it
+    nothing_out = alone(loop("f", [entry(), tagged()], [inside("i", "t")]))
+    for targets in ([], ["t"]):
+        assert list(wf.run_round(nothing_out, "f", inputs={"loans": loans()}, targets=targets).nodes) == ["i", "t"]
+    wrong = alone(loop("f", [entry(), operation("n", "filter_rows")], [inside("i", "n")]))
+    with pytest.raises(wf.WorkflowError) as error:
+        wf.run_round(wrong, "f", inputs={"loans": loans()}, targets=["n"])
+    assert (error.value.node_id, error.value.inside) == ("f", "n")
+
+
 def test_one_round_uses_what_the_loop_had_computed(path, worked):
     cache, inputs = wf.MemoryCache(), {"loans": str(path)}
     done(each(tagged()), inputs, cache=cache)

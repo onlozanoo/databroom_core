@@ -32,11 +32,11 @@ from databroom.workflow.collected import COLLECTION
 from databroom.workflow.components import changed_components, given_components
 from databroom.workflow.decisions import CASE, DATUM, DECISION_KINDS, IF, OTHER, constants, decide
 from databroom.workflow.engines import EngineChoice, resolve_engines, working_engine
-from databroom.workflow.graph import (decisions_before, dependencies, edges_into, incoming, plan_nodes, validate_graph,
-                                      whole_order)
+from databroom.workflow.graph import (NOTHING_GIVEN, check_graph, decisions_before, dependencies, edges_into, incoming,
+                                      plan_nodes, validate_graph, whole_order)
 from databroom.workflow.limits import DISK, MEMORY, OFF, resolve_cache_policies, resolve_limits
 from databroom.workflow.loops import LOOP_INPUT, OUT, ROUND, SUMMARY, TABLE
-from databroom.workflow.model import ERROR_POLICIES, FOR_EACH, WorkflowDefinition, WorkflowError
+from databroom.workflow.model import ERROR_POLICIES, FOR_EACH, WorkflowDefinition, WorkflowError, parse_workflow
 from databroom.workflow.parameters import parameter_values, put_values
 from databroom.workflow.registry import (ASSERT, FALLBACK, ONLY, PASSING_KINDS, VALUE, ports_of, runs_own_code,
                                          unsafe_retry)
@@ -551,6 +551,16 @@ def _body(workflow: WorkflowDefinition, node: Mapping[str, Any], pinned: Mapping
                  {node_id: pinned[node_id] for node_id in plan if node_id in pinned})
 
 
+def _only_for(workflow: WorkflowDefinition, node: Mapping[str, Any], targets: Sequence[str]) -> WorkflowDefinition:
+    """The workflow with only what ``targets`` need inside a loop: the rest can be unfinished."""
+    flow, document = loops.body_of(workflow, node), workflow.document
+    plan = set(plan_nodes(flow, scope="until", targets=targets))
+    body = {"nodes": [inner for inner in flow.nodes if inner["id"] in plan],
+            "edges": [edge for edge in flow.edges if edge["to"]["node"] in plan]}
+    next(item for item in document["definition"]["nodes"] if item["id"] == node["id"])["config"]["body"] = body
+    return parse_workflow(document)
+
+
 @dataclass
 class _Look:
     """One round of a loop to look at: its inside is what the run gives. ``found``: what it was, once it ran."""
@@ -641,9 +651,10 @@ def run_round(workflow: WorkflowDefinition, node_id: str, *, targets: Sequence[s
               loop_rounds: Optional[Mapping[str, Any]] = None) -> RunResult:
     """
     Run one round of a loop to see what is inside: what the loop ``node_id`` needs, and then, of its body, ``targets``
-    and what they need (everything, without any). The result is about the nodes inside, with all their tables, and
-    ``RunResult.loop`` says which round it is. Nothing of it is an output of the workflow. What does not depend on a
-    node that fails goes on. The round is the first one, or that of ``loop_rounds``.
+    and what they need (everything, without any); with ``targets``, the rest of the body can be unfinished. The result
+    is about the nodes inside, with all their tables, and ``RunResult.loop`` says which round it is. Nothing of it is an
+    output of the workflow. What does not depend on a node that fails goes on. The round is the first one, or that of
+    ``loop_rounds``.
 
     The other arguments are those of :func:`run_workflow`; ``progress`` is told of the nodes inside.
 
@@ -655,6 +666,8 @@ def run_round(workflow: WorkflowDefinition, node_id: str, *, targets: Sequence[s
     look = _Look(node_id, tuple(targets), progress)
     if "snapshot" in node:
         raise _request_error(f"Node '{node_id}' gives its snapshot: it has no rounds")
+    if targets:
+        workflow = _only_for(workflow, node, targets)
     return _run_workflow(workflow, look, inputs=inputs, scope="until", targets=(node_id,), mode=mode,
                          sample_rows=sample_rows, engine=engine, default_engine=default_engine, cache=cache,
                          cancel=cancel, base_dir=base_dir, progress=None, error_policy=ERROR_POLICIES[0],
@@ -698,7 +711,12 @@ def _run_workflow(workflow: WorkflowDefinition, look: Optional[_Look], *, inputs
     for problem in wrong:  # a node that gives its snapshot uses none of its values
         if problem.node_id in plan and "snapshot" not in nodes[problem.node_id]:
             raise problem
-    validate_graph(workflow, node_ids=plan)
+    if look is None:
+        validate_graph(workflow, node_ids=plan)
+    else:  # the loop itself does not have to give anything
+        for problem in check_graph(workflow, node_ids=plan):
+            if (problem.code, problem.node_id) != (NOTHING_GIVEN, look.node_id):
+                raise problem
     for node_id in plan:
         if nodes[node_id]["kind"] not in RUNNABLE_KINDS:
             raise WorkflowError("unsupported_capability",

@@ -12,11 +12,13 @@ from databroom.workflow.bindings import links
 from databroom.workflow.branches import decisions_first, may_leave_out
 from databroom.workflow.components import component_problem
 from databroom.workflow.decisions import DECISION_KINDS, type_problem, uncovered_choices
-from databroom.workflow.loops import LoopProblem, body_of, is_loop_over_tables, place_problem, table_names
+from databroom.workflow.loops import (GIVING_KINDS, LoopProblem, body_of, inner_nodes, is_loop_over_tables,
+                                      place_problem, table_names)
 from databroom.workflow.model import FOR_EACH, WorkflowDefinition, WorkflowError
 from databroom.workflow.parameters import bound_types, own_values, sampled, target_types
 
 SCOPES = ("all", "until", "selection", "branch")
+NOTHING_GIVEN = "nothing_given"  # by a loop: it stops the workflow, but not a look at what is inside
 
 
 def _neighbours(nodes: Iterable[str], edges: Iterable[Tuple[str, str]]) -> Dict[str, List[str]]:
@@ -204,6 +206,9 @@ def _check_loop(workflow: WorkflowDefinition, node: Dict[str, Any]) -> List[Work
         except (LoopProblem, AttributeError) as exc:  # what is wrong with 'names' is said by its own check
             if isinstance(exc, LoopProblem):
                 problems.append(WorkflowError("invalid_config", f"Node '{node_id}': {exc}", node_id))
+    if not any(inner["kind"] in GIVING_KINDS for inner in inner_nodes(node)):
+        problems.append(WorkflowError(NOTHING_GIVEN, f"Node '{node_id}': nothing comes out of it: put inside an "
+                                                     "output, a collection or a node that shows something", node_id))
     for problem in _check_graph(body_of(workflow, node), None, node_id):
         found = WorkflowError(problem.code, f"Inside '{node_id}': {problem.message}", node_id)
         found.inside, found.inside_edge = problem.node_id, problem.edge_id

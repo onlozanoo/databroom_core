@@ -425,6 +425,7 @@ result.round_tables("by_segment", "Due")                    # {"Retail": table, 
 
 inside = workflow.run_round(flow, "by_segment", inputs=inputs, loop_rounds={"by_segment": "SME"})
 inside.nodes["due"].rows, inside.data("due"), inside.loop   # the nodes inside, in one round
+workflow.run_round(flow, "by_segment", inputs=inputs, targets=["due"])   # up to there: the rest can be unfinished
 workflow.loop_body(flow, "by_segment")                      # what is inside, as a workflow to look at
 ```
 
@@ -849,7 +850,7 @@ connection:
 | Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config`, `unresolved_component`, `component_changed`, `wrong_place`, `nested_loop` |
 | Components | `invalid_component`, `invalid_request`, `unknown_node` |
 | Parameters and bindings | `unknown_parameter`, `missing_parameter`, `locked_parameter`, `incompatible_type`, `invalid_value`, `invalid_config`, `unknown_node`, `unknown_port` |
-| Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
+| Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle`, `nothing_given` (a loop with nothing inside that gives or shows something) |
 | Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `live_component`, `bound_values`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
 | Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result, or `checks_failed` when its table does not meet a critical rule. `run_round`: also `no_rounds`, `unknown_round`, `inputs_failed`, `cancelled` |
 | Taking a snapshot | `invalid_request`, `no_data`, `not_kept`, `fallback_used`, `changed`, `snapshot_failed` |
