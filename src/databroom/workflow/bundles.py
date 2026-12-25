@@ -25,6 +25,7 @@ from databroom.workflow.archive import Bundle, BundleItem, bundle_path, installe
 from databroom.workflow.components import LIVE, every_node, resolve_components
 from databroom.workflow.model import WorkflowDefinition, WorkflowError, parse_workflow
 from databroom.workflow.parameters import parameter_values
+from databroom.workflow.paths import real_path
 from databroom.workflow.sources import resolve_source
 
 WORKFLOW = "workflow"
@@ -103,7 +104,7 @@ def _steps(document: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
             yield {"function": config["operation"], "kwargs": config.get("kwargs") or {}}
         for holder in (config.get("definition"), config.get("pipeline")):
             steps = holder.get("steps") if isinstance(holder, dict) else holder if isinstance(holder, list) else None
-            yield from (step for step in steps or [] if isinstance(step, Mapping))
+            yield from (step for step in (steps if isinstance(steps, list) else []) if isinstance(step, Mapping))
 
 
 def _requires(document: Dict[str, Any], inside: Collection[str]) -> List[Dict[str, Any]]:
@@ -166,7 +167,7 @@ def _with_inputs(workflow: WorkflowDefinition, inputs: Mapping[str, Any], base: 
     used = set()
     for node in document["definition"]["nodes"]:
         config = node["config"]
-        key = next((key for key in (node["id"], config.get("source")) if key in inputs), None)
+        key = next((key for key in (node["id"], config.get("source")) if isinstance(key, str) and key in inputs), None)
         if node["kind"] != "source" or key is None:
             continue
         used.add(key)
@@ -191,7 +192,7 @@ def _whole(workflow: WorkflowDefinition, base_dir: Any, inputs: Optional[Mapping
     document = resolve_components(_with_inputs(workflow, inputs or {}, base), components or {}).document
     found: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for place in _places(document):
-        origin = os.path.realpath(base / place.entry["path"])
+        origin = real_path(base / place.entry["path"])
         item = found.setdefault((place.role, os.path.normcase(origin)), {
             "role": place.role, "name": place.name, "nodes": [], "path": origin, "bytes": None, "needed": False,
             "refused": None, "sha256": None, "entries": []})

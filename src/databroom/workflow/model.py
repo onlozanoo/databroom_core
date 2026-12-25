@@ -215,7 +215,7 @@ def _items(values: list, what: str) -> Dict[str, Dict[str, Any]]:
     """The objects of ``values`` by their id, which each one must have and no other repeat."""
     found: Dict[str, Dict[str, Any]] = {}
     for index, item in enumerate(values):
-        if not isinstance(item, dict) or not _text(item.get("id")):
+        if not isinstance(item, dict) or not _text(item.get("id")) or "\0" in item["id"]:
             raise _invalid(f"{what} {index + 1} must be an object with an 'id'")
         if item["id"] in found:
             raise WorkflowError("duplicate_id", f"Two {what.lower()}s have the id '{item['id']}'")

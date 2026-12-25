@@ -419,6 +419,8 @@ def _pinned(node: Dict[str, Any], alias: str, source: Any) -> bool:
         return False
     if not isinstance(source.get("path"), str) or not source["path"]:
         raise _wrong(node, f"the snapshot '{alias}' needs a 'path'")
+    if not isinstance(source.get("read_options") or {}, dict):
+        raise _wrong(node, f"the 'read_options' of the snapshot '{alias}' must be an object")
     return True
 
 

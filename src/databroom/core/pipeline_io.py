@@ -124,6 +124,8 @@ def migrate(document: Any) -> Dict[str, Any]:
 
     if not isinstance(doc["datasets"], dict):
         raise PipelineFormatError("'datasets' must be an object mapping aliases to sources")
+    if not isinstance(doc["steps"], list):
+        raise PipelineFormatError("'steps' must be a list")
     steps = []
     for index, step in enumerate(doc["steps"]):
         if not isinstance(step, dict) or not isinstance(step.get("function"), str):

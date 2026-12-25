@@ -26,6 +26,7 @@ from databroom.core.execution import _apply_at, register_datasets
 from databroom.core.snapshots import FILE_TYPE, SnapshotInfo, file_sha256, verify_snapshot
 from databroom.workflow.cache import digest
 from databroom.workflow.model import WorkflowDefinition, WorkflowError
+from databroom.workflow.paths import real_path
 from databroom.workflow.registry import CURRENT, ORIGINAL, own_rule
 
 _KEYS = {"path", "file_type", "read_options", "sha256", "steps", "datasets", "engine"}
@@ -94,7 +95,7 @@ def _located(node_id: str, path: Any, base: Optional[Path], needed: bool = True,
         target = base / target
     if needed and not target.is_file():
         raise WorkflowError(code, f"Node '{node_id}': {what} '{target}' was not found", node_id)
-    return str(target.resolve())
+    return real_path(target)
 
 
 def _wrong(node_id: str, code: str) -> WorkflowError:
@@ -143,7 +144,8 @@ def _history(node_id: str, value: Mapping[str, Any], base: Optional[Path], code:
             other = other.source()
         if isinstance(other, (str, os.PathLike)):
             other = {"path": other}
-        if not isinstance(other, Mapping) or not isinstance(other.get("path"), (str, os.PathLike)):
+        if not isinstance(other, Mapping) or not isinstance(other.get("path"), (str, os.PathLike)) \
+                or not isinstance(other.get("read_options") or {}, Mapping):
             raise _wrong(node_id, code)
         found[alias] = {**other, "path": _located(node_id, other["path"], base, needed),
                         "read_options": _options(other.get("read_options"))}
@@ -162,8 +164,9 @@ def _source(node_id: str, value: Any, base: Optional[Path], code: str, needed: b
         value = value.source()
     if isinstance(value, (str, os.PathLike)):
         value = {"path": value}
-    if not isinstance(value, Mapping) or not set(value) <= _KEYS or not isinstance(value.get("path"),
-                                                                                   (str, os.PathLike)):
+    if not isinstance(value, Mapping) or not set(value) <= _KEYS \
+            or not isinstance(value.get("path"), (str, os.PathLike)) \
+            or not isinstance(value.get("read_options") or {}, Mapping):
         raise _wrong(node_id, code)
     steps, datasets = _history(node_id, value, base, code, needed, state)
     return Source(node_id, path=_located(node_id, value["path"], base, needed),
@@ -205,18 +208,21 @@ def resolve_sources(workflow: WorkflowDefinition, plan: Sequence[str], inputs: O
 
 def _names(sources: Sequence[Mapping[str, Any]]) -> Set[Any]:
     """What the input of each source can be given by."""
-    return {node["id"] for node in sources} | {node["config"].get("source") for node in sources}
+    names = [node["config"].get("source") for node in sources]
+    return {node["id"] for node in sources} | {name for name in names if isinstance(name, str)}
 
 
 def resolve_source(node: Mapping[str, Any], inputs: Mapping[str, Any], base: Optional[Path],
                    needed: bool = True) -> Source:
     """What a source node reads (see :func:`resolve_sources`). ``needed``: a file that is not there is refused."""
     node_id, config = node["id"], node["config"]
-    state, definition = config.get("state"), config.get("definition")
-    key = next((key for key in (node_id, config["source"]) if key in inputs), None)
+    state, definition, name = config.get("state"), config.get("definition"), config.get("source")
+    if not isinstance(name, str):
+        raise WorkflowError("invalid_config", f"Node '{node_id}': 'source' must be a non-empty string", node_id)
+    key = next((key for key in (node_id, name) if key in inputs), None)
     if key is None:
         if definition is None:
-            raise WorkflowError("unresolved_source", f"Node '{node_id}': give the input '{config['source']}'", node_id)
+            raise WorkflowError("unresolved_source", f"Node '{node_id}': give the input '{name}'", node_id)
         return _source(node_id, definition, base, "invalid_config", needed, state)
     if not isinstance(definition, Mapping) or isinstance(inputs[key], Mapping):
         return _source(node_id, inputs[key], None, "invalid_request", needed, state)

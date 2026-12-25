@@ -31,6 +31,7 @@ from databroom.workflow.bindings import takes
 from databroom.workflow.cache import digest
 from databroom.workflow.loops import inner_nodes
 from databroom.workflow.model import COMPONENT_MODES, WorkflowDefinition, WorkflowError, parse_workflow
+from databroom.workflow.paths import real_path
 from databroom.workflow.registry import COMPONENT_KINDS, ports_of
 
 PINNED, LIVE = COMPONENT_MODES
@@ -354,7 +355,7 @@ def read_component(path: Any) -> Dict[str, Any]:
                 content = {"pipeline": pipeline_io.migrate(document)}
                 for source in content["pipeline"]["datasets"].values():
                     if isinstance(source, dict) and isinstance(source.get("path"), str):
-                        source["path"] = str((file.parent / source["path"]).resolve())
+                        source["path"] = real_path(file.parent / source["path"])
         else:
             raise _invalid(f"'{file}': a component is a .json or a .py file")
     except (ValueError, OperationError) as exc:
