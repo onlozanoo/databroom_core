@@ -31,6 +31,7 @@ and parameters, CLI options and expression functions.
 | Run saved steps again | `Broom.run_pipeline(...)` or `databroom run` |
 | Read, write and run graphs of operations over several datasets | `databroom.workflow`, `databroom workflow run` ([workflows.md](workflows.md)) |
 | Write the code of a graph, in five languages | `databroom.workflow.workflow_code(...)`, `databroom workflow code` ([workflows.md](workflows.md#the-code-of-a-workflow)) |
+| Send a graph with its data, or open one that you were sent | `databroom.workflow.bundle_workflow(...)`, `read_bundle`, `extract_bundle`, `databroom workflow bundle` ([workflows.md](workflows.md#bundles)) |
 | Compare a dataset with a reference (types, records, values with tolerances) | `databroom.validation`: `open_dataset(...)`, `ValidationSpec`, `validate(...)` |
 | Build an interface on top of Core | `databroom.core.execution`, `history`, `snapshots`, `file_io`, `folders`, `engine`, `cells`, `registry`, `guides`, `i18n` (what Databroom GUI uses) |
 | Your own operations | `databroom.core.custom`, `databroom.core.macros` and the types in `databroom.custom` ([custom-operations.md](custom-operations.md)) |
@@ -539,6 +540,22 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - class `CodeSpan(node, first, last, inside=None)`: The lines of a script that a node wrote: from ``first`` to ``last``, counted from 1. ``inside``: the loop it is in, whose own span has these lines too.
   - `CodeSpan.to_dict()`: The span as JSON data.
 - exception `UntranslatableWorkflowError` (WorkflowError): A language (``label``: how it is called) cannot do what some nodes do. ``problems``: which ones, and why.
+- `BUNDLE_SUFFIX` = `'.broomflow'`
+- `bundle_workflow(workflow, path, *, base_dir=None, inputs=None, components=None, data=False, snapshots=False, extra=(), written_by=None, overwrite=False, cancel=None)`: Write a workflow to a ``.broomflow`` file, to send it or to keep it. ``workflow`` is not changed and nothing runs.
+- `workflow_files(workflow, *, base_dir=None, inputs=None, components=None)`: The files with data that a workflow uses, to choose what goes in its bundle. The arguments are those of :func:`bundle_workflow`. Of each one: its ``role`` (``"data"`` or ``"snapshot"``), the ``name`` that the workflow gives it, the ``nodes`` it is for, its ``path``, its ``bytes``, whether the workflow does not run without it (``needed``), and ``refused``: why it cannot go in one (``"missing"``, ``"pickle"``) or ``None``.
+- `read_bundle(path)`: Look at a bundle: what it holds, what it needs and the code it carries. Nothing is written, run or installed, and everything that can be told without unpacking its data is checked. Of a workflow, ``requires`` and ``functions`` are read from the workflow itself, not from what the bundle says of it.
+- `bundled_workflow(bundle)`: The workflow of a bundle, to look at it without taking it out: its files are named as they are inside. Nothing runs.
+- `extract_bundle(path, folder, *, cancel=None)`: Take the files of a bundle out to ``folder``, which is new or empty, and check each one. When something is wrong nothing is left there. The file to start with is ``folder / bundle.main``: of a workflow, one that :func:`load_workflow` reads and :func:`run_workflow` runs with ``base_dir=folder``.
+- class `Bundle(source, kind, name, main, files, created_at='', written_by=<factory>, requires=(), functions=(), python=None, packages=())`: What a bundle says it holds. ``requires``: what it needs and does not have (``kind``: ``data``, ``snapshot``, ``component`` or ``parameter``, and its ``name``). ``functions``: the code of users it carries, by ``name`` and ``sha256``. ``python`` and ``packages``: what that code was used with.
+  - `Bundle.size_bytes` (property): What its files take once they are taken out.
+  - `Bundle.read(path, max_bytes=20000000)`: One of its files, checked, without taking it out.
+  - `Bundle.missing_packages()`: The ``packages`` that are not installed here. Nothing is imported.
+  - `Bundle.to_dict()`: The bundle as JSON data.
+- class `BundleFile(path, role, bytes, sha256)`: A file of a bundle. ``path``: its name inside, with ``/``. ``role``: what it is (``workflow``, ``data``, ``snapshot``, …).
+- class `BundleItem(path, role, content, sha256=None)`: A file to put in a bundle. ``content``: its bytes, or the path of the file they are read from. ``sha256``: what they have to be, when it is known.
+- `write_bundle(path, items, *, kind, name, main, requires=(), functions=(), python=None, packages=(), written_by=None, overwrite=False, cancel=None)`: Write a bundle of any kind (:func:`bundle_workflow` writes that of a workflow). It is written apart and then moved into place, so a failure leaves the file there was.
+- `bundle_path(folder, name, taken=())`: A name in ``folder`` for a file called ``name`` that is not in ``taken`` and is right on every system.
+- `used_packages(sources)`: The packages that Python code (each of ``sources``) imports, and databroom, pandas and polars, with the version of each one that is installed here (``None``: it is not): ``{"name", "module", "version"}``. The code is read, never run.
 
 ### `databroom.validation`
 

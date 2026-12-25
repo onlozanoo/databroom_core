@@ -442,6 +442,7 @@ needed. It is a JSON file, drawn in Databroom GUI's Pipeline Builder or written 
 databroom workflow run monthly.json -i loans=loans.csv -i clients=clients.csv -o totals=totals.csv
 databroom workflow run monthly.json -i loans=may.csv -i clients=clients.csv --param min_balance=5000   # for this run
 databroom workflow code monthly.json -i loans=loans.csv -i clients=clients.csv --lang pandas -o monthly.py   # its code
+databroom workflow bundle monthly.json -i loans=loans.csv --data -o monthly.broomflow   # in one file, to send it
 ```
 
 ```python
