@@ -858,7 +858,8 @@ code.notes[0].code           # each note is a text, with a code and its values t
 ```
 
 The script has the nodes one after the other, and each output of a node is a variable called as its node, its source or
-its output. The [parameters](#parameters) are at the top, with the value they have now. A decision is an `if`, with the
+its output. A node is called as its `label`, if it has one, or as `names={"n_1": "Large loans"}` says; else, as its id
+(`code.names`). The [parameters](#parameters) are at the top, with the value they have now. A decision is an `if`, with the
 nodes of each branch inside, and a loop is a loop. What comes from the data (a `value` node, a measure, a collection) is
 computed by the script, not written with the number it gives today. Each operation is written as in the code of
 [a pipeline](pipelines.md), and the script gives the same tables as `run_workflow`.

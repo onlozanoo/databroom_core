@@ -32,7 +32,7 @@ from databroom.workflow.trace import facts_of
 from databroom.workflow.target_r import RTarget
 from databroom.workflow.target_tsql import TsqlTarget
 from databroom.workflow.tree import Lines, Names, Note, with_real_names
-from databroom.workflow.writer import Given, Problem, Writer
+from databroom.workflow.writer import Given, Problem, Titles, Writer, titles_of
 
 UNTRANSLATABLE = "untranslatable"
 
@@ -71,7 +71,7 @@ class WorkflowCode:
     says too; each is a text with a ``code`` and its ``values``. ``order``: the order of the nodes. ``variables``: how
     the script calls each output of a node (the node -> the output -> its variable), without those inside a loop.
     ``parts``: where each part of the script that can be run by itself is, after those before it: ``(its nodes, its
-    first line, its last one)``."""
+    first line, its last one)``. ``names``: what the script calls each node, without those inside a loop."""
 
     language: str
     label: str
@@ -83,6 +83,7 @@ class WorkflowCode:
     title: str = ""
     variables: Dict[str, Dict[str, str]] = field(default_factory=dict)
     parts: Tuple[Tuple[Tuple[str, ...], int, int], ...] = ()
+    names: Dict[str, str] = field(default_factory=dict)
 
     def notebook(self, title: Optional[str] = None) -> str:
         """The script as a Jupyter notebook (the text of an ``.ipynb`` file): a cell that prepares it all, one for each
@@ -99,9 +100,10 @@ class WorkflowCode:
                                 f"{datetime.datetime.now():%Y-%m-%d %H:%M} - {self.label}. Run the cells in order."),
                  _code_cell(_without_banner("\n".join(lines[:begin])))]
         for nodes, first, last in self.parts:
-            own, heading = lines[first - 1:last], ", ".join(f"`{node_id}`" for node_id in nodes)
-            if len(nodes) == 1 and own[0].startswith(f"# {nodes[0]}: "):
-                heading, own = heading + own[0][len(f"# {nodes[0]}"):], own[1:]
+            names = [self.names.get(node_id, node_id) for node_id in nodes]
+            own, heading = lines[first - 1:last], ", ".join(f"`{name}`" for name in names)
+            if len(names) == 1 and f"{own[0]}: ".startswith(f"# {names[0]}: "):
+                heading, own = heading + own[0][len(f"# {names[0]}"):], own[1:]
             cells += [_markdown_cell(f"## {heading}"), _code_cell("\n".join(own).strip("\n"))]
         rest = "\n".join(lines[end:]).strip("\n")
         if rest:
@@ -116,6 +118,7 @@ class WorkflowCode:
                              for item in self.problems],
                 "notes": [note.to_dict() for note in self.notes], "order": self.order.to_dict(),
                 "variables": {node_id: dict(names) for node_id, names in self.variables.items()},
+                "names": dict(self.names),
                 "parts": [{"nodes": list(nodes), "first": first, "last": last} for nodes, first, last in self.parts]}
 
 
@@ -166,7 +169,7 @@ def workflow_code(workflow: WorkflowDefinition, language: str = "python", *,
                   project_parameters: Optional[Sequence[Mapping[str, Any]]] = None,
                   global_parameters: Optional[Sequence[Mapping[str, Any]]] = None,
                   sql_tables: Optional[Mapping[str, str]] = None, sql_order_column: Optional[str] = None,
-                  default_engine: Optional[str] = None,
+                  names: Optional[Mapping[str, str]] = None, default_engine: Optional[str] = None,
                   cancel: Optional[Callable[[], bool]] = None) -> WorkflowCode:
     """
     The script that does what a workflow does, or the part of it that ``scope`` and ``targets`` need (see
@@ -185,6 +188,8 @@ def workflow_code(workflow: WorkflowDefinition, language: str = "python", *,
         sql_tables: for SQL Server, the table of each source, by its name (``{"loans": "[dbo].[Loans]"}``). Without
             it, one called as the source.
         sql_order_column: for SQL Server, the column that says the order of the rows of its tables.
+        names: what the script calls some nodes, by their id: its variables, comments and messages. The others are
+            called as their label or, without one, their id. For a source it is also the table of SQL Server.
         default_engine: for Databroom, the engine when the workflow sets none.
         cancel: called before each node is computed: ``True`` gives it up (``cancelled``).
 
@@ -212,7 +217,7 @@ def workflow_code(workflow: WorkflowDefinition, language: str = "python", *,
         if nodes[node_id]["kind"] not in RUNNABLE_KINDS:
             raise WorkflowError("unsupported_capability", f"Node '{node_id}': '{nodes[node_id]['kind']}' nodes cannot "
                                                           "run yet", node_id)
-    order = export_order(workflow, scope=scope, targets=targets)
+    order, titles = export_order(workflow, scope=scope, targets=targets), titles_of(workflow, names)
     workflow = _alone(workflow)
     sources = _sources(workflow, plan, inputs, base_dir, language != "broom")
     pinned = pinned_datasets(workflow, plan, base_dir)
@@ -220,15 +225,15 @@ def workflow_code(workflow: WorkflowDefinition, language: str = "python", *,
         if nodes[node_id]["kind"] == FOR_EACH and "snapshot" not in nodes[node_id]:
             inside = loops.body_of(workflow, nodes[node_id])
             pinned.update(pinned_datasets(inside, [node["id"] for node in inside.nodes], base_dir))
-    names, notes = Names(), []
-    target: Any = RTarget(names) if language == "r" else TsqlTarget(
-        names, sql_tables, sql_order_column, notes) if language == "tsql" else PythonTarget(
-        language, names, _reads_in(workflow, plan, engine, default_engine, sources, notes))
+    variables, notes = Names(), []
+    target: Any = RTarget(variables) if language == "r" else TsqlTarget(
+        variables, _tables(sql_tables or {}, nodes, titles), sql_order_column, notes) if language == "tsql" else \
+        PythonTarget(language, variables, _reads_in(workflow, plan, engine, default_engine, sources, notes))
     facts = None if target.engine is None else facts_of(workflow, plan, target.engine, known, sources, pinned,
-                                                        cancel=cancel)
+                                                        cancel=cancel, titles=titles)
     if facts is not None:
         target.columns = facts.columns()
-    writer = Writer(target, names, facts, sources, pinned, known)
+    writer = Writer(target, variables, facts, sources, pinned, known, titles)
     writer.notes = notes
     writer.write(workflow, order.nodes, targets)
     if workflow.document.get("execution", {}).get("error_policy") == "fail_branch":
@@ -237,6 +242,13 @@ def workflow_code(workflow: WorkflowDefinition, language: str = "python", *,
     if writer.problems and strict:
         raise UntranslatableWorkflowError(label, writer.problems)
     return _script(workflow, target, writer, order, label)
+
+
+def _tables(given: Mapping[str, str], nodes: Mapping[str, Mapping[str, Any]], titles: Titles) -> Dict[str, str]:
+    """The tables of the server, also by the name that the script gives to the sources that read them."""
+    return {**given, **{titles[None, node_id]: given[node["config"]["source"]] for node_id, node in nodes.items()
+                        if node["kind"] == "source" and "snapshot" not in node and titles[None, node_id] != node_id
+                        and node["config"].get("source") in given}}
 
 
 def _reads_in(workflow: WorkflowDefinition, plan: Sequence[str], engine: Optional[str],
@@ -318,7 +330,8 @@ def _script(workflow: WorkflowDefinition, target: Any, writer: Writer, order: Ex
                            if name in chosen}
                  for node_id, names in writer.variables.items()}
     return WorkflowCode(target.language, label, code, spans, tuple(writer.problems), notes, order, title, variables,
-                        tuple((nodes, first + offset, last + offset) for nodes, first, last in parts_of))
+                        tuple((nodes, first + offset, last + offset) for nodes, first, last in parts_of),
+                        {node_id: writer.titles[None, node_id] for node_id in order.nodes})
 
 
 __all__ = ["CodeSpan", "UntranslatableWorkflowError", "WorkflowCode", "workflow_code"]

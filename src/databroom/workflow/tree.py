@@ -5,6 +5,7 @@ the other share a block, and a variable made in one branch and used after it is 
 run.
 """
 
+import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -53,6 +54,11 @@ def _identifier(hint: str) -> str:
     plain = "".join(letter for letter in unicodedata.normalize("NFKD", hint) if not unicodedata.combining(letter))
     text = re.sub(r"\W+", "_", plain, flags=re.ASCII).strip("_").lower()[:80].rstrip("_")
     return text if text and not text[0].isdigit() else f"t_{text}" if text else "table"
+
+
+def in_text(text: str) -> str:
+    """A text as it is inside the ``f"..."`` of a script in Python."""
+    return json.dumps(text, ensure_ascii=False)[1:-1].replace("{", "{{").replace("}", "}}")
 
 
 def with_real_names(code: str, chosen: Mapping[str, str]) -> str:

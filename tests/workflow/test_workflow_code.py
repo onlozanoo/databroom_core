@@ -14,7 +14,7 @@ from tests.workflow.branching import assert_, branch, if_, measured
 from tests.workflow.coding import EVERY, PYTHON, asked, code_of
 from tests.workflow.graphs import edge, flow, operation, output, source
 from tests.workflow.graphs_own import custom, macro
-from tests.workflow.looping import derived, entry, gives, loop, row, shows
+from tests.workflow.looping import alone, derived, entry, gives, loop, row, shows
 
 assert coded.__all__
 
@@ -321,6 +321,74 @@ def test_who_asks_for_the_code_can_give_it_up(tmp_path, inside):
             written(workflow, "pandas", tmp_path, cancel=lambda: asked_.append(1) or len(asked_) == number)
         assert caught.value.code == "cancelled" and len(asked_) == number
     assert written(workflow, "python", tmp_path, cancel=lambda: True).code  # nothing is computed for it
+
+
+# -- what it calls the nodes ---------------------------------------------------------------------------------------
+
+AWKWARD = 'print "{x}" \\ it\'s\n # año'
+
+
+def every_id(workflow):
+    inside = [inner for node in workflow.nodes for inner in (node["config"].get("body") or {}).get("nodes", [])]
+    return [node["id"] for node in (*workflow.nodes, *inside)]
+
+
+@pytest.mark.parametrize("name", coding.cases_of("pandas"))
+def test_whatever_the_nodes_are_called_the_script_does_the_same(tmp_path, name):
+    workflow, options = asked(name, tmp_path)
+    plain = code_of(workflow, "pandas", options)
+    named = code_of(workflow, "pandas", {**options, "names": dict.fromkeys(every_id(workflow), AWKWARD)})
+    one, _ = coding.executed(plain.code, tmp_path)
+    other, _ = coding.executed(named.code, tmp_path)
+    assert named.order == plain.order and [span.node for span in named.spans] == [span.node for span in plain.spans]
+    assert all(title.startswith("print") for title in named.names.values())
+    assert len(set(named.names.values())) == len(named.names)
+    for node_id, ports in plain.variables.items():
+        for port, variable in ports.items():
+            had, has = one.get(variable), other.get(named.variables[node_id][port])
+            assert (had is None) == (has is None)
+            if hasattr(had, "columns"):
+                assert coding.normalize(had) == coding.normalize(has)
+
+
+@pytest.mark.parametrize("language", EVERY)
+def test_a_node_is_called_as_its_label_or_as_who_asks_says(tmp_path, language):
+    big = {**where("n_1", "balance > 1"), "label": "Large loans"}
+    workflow = flow([source("s_0", "loans"), big, where("n_2", "balance > 2"), where("n_3", "balance > 3"),
+                     output("out")], [edge("s_0", "n_1"), edge("n_1", "n_2"), edge("n_2", "n_3"), edge("n_3", "out")])
+    code = written(workflow, language, tmp_path, names={"s_0": "Loans of today", "n_2": "filter_rows",
+                                                        "n_3": "filter_rows"})
+    assert code.names == {"s_0": "Loans of today", "n_1": "Large loans", "n_2": "filter_rows", "n_3": "filter_rows 2",
+                          "out": "out"}
+    mark = "--" if language == "tsql" else "#"
+    for heading in ("Loans of today: source", "Large loans: filter_rows", "filter_rows", "filter_rows 2: filter_rows"):
+        assert f"\n{mark} {heading}\n" in code.code
+    called = [ports["result"].lstrip("#") for node_id, ports in code.variables.items() if node_id[-1] in "123"]
+    assert called == ["large_loans", "filter_rows", "filter_rows_2"] and "n_1" not in code.code
+    if language == "tsql":
+        assert "FROM [dbo].[Loans of today];" in code.code
+        own = written(workflow, "sql", tmp_path, names={"s_0": "Loans of today"}, sql_tables={"loans": "[Loans]"})
+        assert "FROM [Loans];" in own.code
+    else:
+        titles = cells(code.notebook(), "markdown")
+        assert "## `Large loans`: filter_rows" in titles and "## `filter_rows`" in titles
+        assert not any("# Large loans" in cell for cell in cells(code.notebook()))
+
+
+def test_what_the_script_says_of_a_node_has_its_name(tmp_path):
+    node = {**where("n_1", "balance > 1"), "on_error": {"retries": 1}}
+    code = written(line(node), "pandas", tmp_path, names={"n_1": "Large"})
+    assert code.notes[0] == "'Large': the script does not try again when it fails"
+    assert code.notes[0].values == {"node": "n_1"}
+    failing = alone(loop("n_2", *row(entry(), where("n_3", "nothing > 1"), gives())))
+    names = {"n_2": "By segment", "n_3": "Wrong"}
+    problem, = [item for item in written(failing, "pandas", tmp_path, names=names, strict=False).problems
+                if item.node == "n_2"]
+    assert problem.inside is None and problem.reason.startswith("what it does with this data is not known: 'Wrong' "
+                                                                "fails in the round 1")
+    fine = alone(loop("n_2", *row(entry(), where("n_3", "balance > 1"), gives())))
+    refusing = written(fine, "r", tmp_path, names=names, strict=False)
+    assert "databroom: 'By segment': it is a loop" in refusing.code and "n_2" not in refusing.code
 
 
 # -- rules and failures --------------------------------------------------------------------------------------------

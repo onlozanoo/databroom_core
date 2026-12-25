@@ -4744,7 +4744,7 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, language, label, code, spans=(), problems=(), notes=(), order=<factory>, title='', variables=<factory>, parts=())"
+      "signature": "(self, language, label, code, spans=(), problems=(), notes=(), order=<factory>, title='', variables=<factory>, parts=(), names=<factory>)"
      },
      "notebook": {
       "kind": "method",
@@ -4992,7 +4992,7 @@
    },
    "workflow_code": {
     "kind": "function",
-    "signature": "(workflow, language='python', *, inputs=None, parameters=None, scope='all', targets=(), strict=True, engine=None, base_dir=None, components=None, project_parameters=None, global_parameters=None, sql_tables=None, sql_order_column=None, default_engine=None, cancel=None)"
+    "signature": "(workflow, language='python', *, inputs=None, parameters=None, scope='all', targets=(), strict=True, engine=None, base_dir=None, components=None, project_parameters=None, global_parameters=None, sql_tables=None, sql_order_column=None, names=None, default_engine=None, cancel=None)"
    },
    "workflow_schema": {
     "kind": "function",

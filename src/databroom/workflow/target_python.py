@@ -19,7 +19,7 @@ from databroom.generators.emitters import (EmitState, Step, Unsupported, comment
                                            steps_from_history)
 from databroom.workflow import script
 from databroom.workflow.scalars import Scalar, python_literal, python_scalar
-from databroom.workflow.tree import Names
+from databroom.workflow.tree import Names, in_text
 from databroom.workflow.variables import PYTHON
 
 _WIDTH = 110
@@ -104,13 +104,14 @@ class PythonTarget:
         return [f"{name} = float(len({table}))" if kind == "float" else f"{name} = len({table})"]
 
     @staticmethod
-    def instead(lines: Sequence[str], node_id: str, name: str, other: str, may_not: bool) -> List[str]:
+    def instead(lines: Sequence[str], title: str, name: str, other: str, may_not: bool) -> List[str]:
         """The lines of a node, and the table that goes on in the place of ``name`` when they fail. ``may_not``: that
         table may not be there either."""
         inside = [f"    {line}" for text in lines for line in text.split("\n")]
         return ["try:", *inside, "except Exception as exc:", *([f"    if {other} is None:", "        raise"]
                                                                 if may_not else []),
-                f'    print(f"{node_id} failed: {{exc}}. Another table goes on in its place")', f"    {name} = {other}"]
+                f'    print(f"{in_text(title)} failed: {{exc}}. Another table goes on in its place")',
+                f"    {name} = {other}"]
 
     # -- conditions ------------------------------------------------------------------------------------
     @staticmethod
