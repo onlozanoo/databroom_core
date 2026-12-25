@@ -206,7 +206,7 @@ def _check_loop(workflow: WorkflowDefinition, node: Dict[str, Any]) -> List[Work
                 problems.append(WorkflowError("invalid_config", f"Node '{node_id}': {exc}", node_id))
     for problem in _check_graph(body_of(workflow, node), None, node_id):
         found = WorkflowError(problem.code, f"Inside '{node_id}': {problem.message}", node_id)
-        found.inside = problem.node_id
+        found.inside, found.inside_edge = problem.node_id, problem.edge_id
         problems.append(found)
     return problems
 

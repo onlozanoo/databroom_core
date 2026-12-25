@@ -457,6 +457,9 @@ def test_the_problems_of_the_nodes_inside_are_of_the_loop():
     found = problems(loop("f", nodes, [inside("i", "n"), inside("n", "o")]))
     assert ("missing_input", "f", "t2") in [item[:3] for item in found]
     assert all(item[3].startswith("Inside 'f': ") for item in found)
+    broken = loop("f", [entry(), gives()], [inside("i", "o"), {**inside("i", "nobody"), "id": "lost"}])
+    assert [(item.code, item.node_id, item.edge_id, item.inside, item.inside_edge)
+            for item in wf.check_graph(alone(broken))] == [("unknown_node", "f", None, None, "lost")]
     with pytest.raises(wf.WorkflowError) as error:
         flow([source("s"), loop("f", [entry(), {"id": "n", "kind": "operation"}], [])], [])
     assert (error.value.code, error.value.node_id, error.value.inside) == ("invalid_format", "f", "n")

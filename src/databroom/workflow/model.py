@@ -60,6 +60,7 @@ class WorkflowError(ValueError):
     published: Dict[str, str] = {}  # the files a ``partial_publish`` did write
     values: Tuple[Any, ...] = ()  # the choices that a ``choices_without_case`` is about
     inside: Optional[str] = None  # the node inside the loop ``node_id`` that it is about
+    inside_edge: Optional[str] = None  # and the connection in there
 
     def __init__(self, code: str, message: str, node_id: Optional[str] = None, edge_id: Optional[str] = None):
         super().__init__(message)
@@ -249,7 +250,7 @@ def _check_body(node_id: str, body: Any) -> None:
         _check_parts(_object(body, "'body'"))
     except WorkflowError as exc:
         problem = WorkflowError(exc.code, f"Inside '{node_id}': {exc.message}", node_id)
-        problem.inside = exc.node_id
+        problem.inside, problem.inside_edge = exc.node_id, exc.edge_id
         raise problem from exc
 
 

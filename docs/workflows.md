@@ -840,7 +840,8 @@ change, and running it again does not change the file.
 ## Errors
 
 `workflow.WorkflowError` is a `ValueError` with a `code` and, when it is about one of them, its `node_id` and
-`edge_id`. When it is about a node inside a loop, `node_id` is the loop and `inside` that node:
+`edge_id`. When it is about something inside a loop, `node_id` is the loop, `inside` that node and `inside_edge` that
+connection:
 
 | Where | Codes |
 |---|---|
