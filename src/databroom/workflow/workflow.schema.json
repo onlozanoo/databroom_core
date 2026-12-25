@@ -36,6 +36,11 @@
         }
       }
     },
+    "presentation": {"$ref": "#/$defs/presentation"},
+    "export_preferences": {"type": "object"},
+    "metadata": {"type": "object"}
+  },
+  "$defs": {
     "presentation": {
       "type": "object",
       "properties": {
@@ -46,13 +51,18 @@
           "type": "object",
           "required": ["x", "y", "zoom"],
           "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "zoom": {"type": "number", "exclusiveMinimum": 0}}
-        }
+        },
+        "inside": {"type": "object", "additionalProperties": {"$ref": "#/$defs/presentation"}}
       }
     },
-    "export_preferences": {"type": "object"},
-    "metadata": {"type": "object"}
-  },
-  "$defs": {
+    "body": {
+      "type": "object",
+      "required": ["nodes", "edges"],
+      "properties": {
+        "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}}
+      }
+    },
     "size": {
       "type": "object",
       "required": ["width", "height"],
@@ -124,6 +134,8 @@
     "node": {
       "type": "object",
       "required": ["id", "kind", "config"],
+      "if": {"properties": {"kind": {"const": "for_each"}}},
+      "then": {"properties": {"config": {"properties": {"body": {"$ref": "#/$defs/body"}}}}},
       "properties": {
         "id": {"$ref": "#/$defs/text"},
         "kind": {"$ref": "#/$defs/text"},

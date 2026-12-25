@@ -27,11 +27,13 @@ import pandas as pd
 
 from databroom.core.expr import ExpressionError, bind_names, columns_used, evaluate_pandas, free_names, parse_expression
 from databroom.workflow.bindings import SAMPLES, accepted_types, literal, takes, unreadable, with_values
+from databroom.workflow.loops import body_of, inner_nodes
 from databroom.workflow.model import (WorkflowDefinition, WorkflowError, parse_parameters, parse_workflow, type_of,
                                       value_problem)
 
 RUN, WORKFLOW, PROJECT, GLOBAL = "run", "workflow", "project", "global"
 MISSING = "missing_parameter"
+_ROUND = "waits_for_round"  # of the value of a round, until there is one
 _OUTSIDE = {PROJECT: "of the project", GLOBAL: "of the computer"}
 
 
@@ -192,8 +194,8 @@ def target_types(node: Mapping[str, Any], target: str) -> Optional[Tuple[str, ..
         types = accepted_types(found.spec, found.params[target])
         if not types:
             raise WorkflowError("invalid_config", f"Node '{node['id']}': '{target}' cannot come from another value, "
-                                                  "because it does not hold a single one; the names in its expressions "
-                                                  "can", node["id"])
+                                                  "because it does not hold one; the names in its expressions can",
+                                node["id"])
         return types
     if target not in found.names:
         problem = unreadable(node)
@@ -235,6 +237,32 @@ def _value_of(node: Mapping[str, Any], target: str, source: Mapping[str, Any], t
     return kind, value
 
 
+def _inside(workflow: WorkflowDefinition, node: Dict[str, Any], known: Sequence[ParameterValue],
+            problems: List[WorkflowError]) -> Dict[str, Any]:
+    """A loop with the values in the nodes of its body. The value of the round is not known yet: what uses it stays
+    bound, with the other values already in its expression."""
+    name = node["config"].get("variable")
+    body = body_of(workflow, node)
+    waiting = ParameterValue(name, next((item["type"] for item in body.parameters if item["id"] == name), "string"),
+                             code=_ROUND)
+    filled, _, wrong = put_values(body, [*(item for item in known if item.id != name), waiting])
+    for problem in wrong:
+        if problem.code != _ROUND:
+            found = WorkflowError(problem.code, f"Inside '{node['id']}': {problem.message}", node["id"])
+            found.inside = problem.node_id
+            problems.append(found)
+    return {**node, "config": {**node["config"], "body": {**node["config"]["body"], "nodes": filled.nodes}}}
+
+
+def _partly(source: Mapping[str, Any], known: Mapping[str, ParameterValue]) -> Mapping[str, Any]:
+    """A binding that waits for the value of the round, with the other values already in its expression."""
+    if "expression" not in source:
+        return source
+    return {**source, "expression": bind_names(source["expression"], {
+        name: literal(known[name].type, known[name].value) for name in free_names(source["expression"])
+        if name in known and known[name].code is None})}
+
+
 def put_values(workflow: WorkflowDefinition, known: Sequence[ParameterValue]) -> Tuple[
         WorkflowDefinition, Dict[str, Dict[str, Any]], List[WorkflowError]]:
     """``(the workflow with the values in its nodes, the ones each node got, what is wrong with the others)``. What has
@@ -245,6 +273,9 @@ def put_values(workflow: WorkflowDefinition, known: Sequence[ParameterValue]) ->
     document = workflow.document
     nodes = document["definition"]["nodes"]
     for index, node in enumerate(nodes):
+        if any(inner.get("bindings") for inner in inner_nodes(node)):
+            nodes[index] = _inside(workflow, node, known, problems)
+            continue
         found: Dict[str, Tuple[Optional[str], Any]] = {}
         for target, source in (node.get("bindings") or {}).items():
             if "node" in source or "measure" in source:  # known when it runs
@@ -255,6 +286,8 @@ def put_values(workflow: WorkflowDefinition, known: Sequence[ParameterValue]) ->
                     found[target] = _value_of(node, target, source, types, by_id)
             except WorkflowError as exc:
                 problems.append(exc)
+                if exc.code == _ROUND:
+                    node["bindings"][target] = _partly(source, by_id)
         if found:
             nodes[index] = with_values(node, found)
             given[node["id"]] = {target: value for target, (_, value) in found.items()}
@@ -280,7 +313,7 @@ def resolve_parameters(workflow: WorkflowDefinition, *, parameters: Optional[Map
 def own_values(workflow: WorkflowDefinition) -> Tuple[WorkflowDefinition, List[WorkflowError]]:
     """The workflow with the values it has by itself, and what is wrong with its bindings. That a parameter has no value
     is not: as the data of a source, it can be given when it runs."""
-    if not any(node.get("bindings") for node in workflow.nodes):
+    if not any(item.get("bindings") for node in workflow.nodes for item in (node, *inner_nodes(node))):
         return workflow, []
     resolved, _, problems = put_values(workflow, parameter_values(workflow))
     return resolved, [problem for problem in problems if problem.code != MISSING]
@@ -296,9 +329,11 @@ def sampled(node: Dict[str, Any], types: Mapping[str, Optional[str]]) -> Dict[st
     return with_values(node, values) if values else node
 
 
-def bound_types(node: Mapping[str, Any], declared: Mapping[str, str], given: Mapping[str, str]) -> Dict[str, Any]:
-    """The type of each value still bound, where it is known: that of its parameter (``declared``), of the node that
-    gives it (``given``) or of the measure."""
+def bound_types(node: Mapping[str, Any], declared: Mapping[str, str],
+                given: Mapping[Tuple[str, str], str]) -> Dict[str, Any]:
+    """The type of each value still bound, where it is known: that of its parameter (``declared``), of the output of
+    the node that gives it (``given``) or of the measure."""
     return {target: declared.get(source["parameter"]) if "parameter" in source else
-            source.get("type") if "measure" in source else given.get(source.get("node", ""))
+            source.get("type") if "measure" in source else
+            given.get((source.get("node", ""), source.get("port", "value")))
             for target, source in (node.get("bindings") or {}).items()}

@@ -134,6 +134,7 @@ EXPRESSIONS = [
     "least(a, x, 5)", "greatest(a, x)", "clip(x, 0, 2)", "clip(a, None, 5)", "coalesce(x, 0)",
     "is_null(x)", "not_null(s)", "if_else(a > b, a, b)", "1 if x > 1 else 0",
     "isin(c, ['A', 'C'])", "c not in ['B']", "between(a, 0, 10)", "between(x, 0.15, 2.5)",
+    "a in [10, 20.5]", "a in [10.0, 3.0]", "x in [1, 2]", "x not in [0.1, 2]", "a in [9007199254740993, 10]",
     "a > b", "a >= 3 and x < 2", "a > 100 or is_null(x)", "not (a > 0)", "c == 'A'", "c != 'A'",
     "s > 'beta'",
     "lower(s)", "upper(s)", "strip(s)", "length(s)", "contains(s, 'lph')", "startswith(s, 'be')",

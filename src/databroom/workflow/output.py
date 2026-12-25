@@ -84,8 +84,8 @@ def publish_outputs(result: RunResult, targets: Mapping[str, Any], *, overwrite:
             replaced) or ``partial_publish`` (``published``: what was written).
     """
     if result.mode == "full" and result.status == PARTIAL and not allow_partial:
-        raise WorkflowError("not_publishable", "Some nodes of the run failed; allow a partial run to write the results "
-                                               "of the others")
+        raise WorkflowError("not_publishable", "Some nodes of the run, or some rounds of a loop, failed; allow a "
+                                               "partial run to write the results of the others")
     if result.mode != "full" or result.status not in (SUCCESS, PARTIAL):
         raise WorkflowError("not_publishable", "Only the results of a successful full run are written")
     skipped = {key for key in targets if key not in result.outputs and key not in result.outputs.values()

@@ -23,12 +23,13 @@ import difflib
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from databroom.core import custom, macros, pipeline_io
 from databroom.core.registry import OperationError
 from databroom.workflow.bindings import takes
 from databroom.workflow.cache import digest
+from databroom.workflow.loops import inner_nodes
 from databroom.workflow.model import COMPONENT_MODES, WorkflowDefinition, WorkflowError, parse_workflow
 from databroom.workflow.registry import COMPONENT_KINDS, ports_of
 
@@ -113,16 +114,29 @@ def component_problem(node: Mapping[str, Any]) -> Optional[WorkflowError]:
                          "make it an independent copy", node["id"])
 
 
+def every_node(nodes: List[Dict[str, Any]]) -> Iterator[Tuple[Optional[str], Dict[str, Any]]]:
+    """``(the loop it is in, the node)`` of each node, and of those inside loops."""
+    for node in nodes:
+        yield None, node
+        for inner in inner_nodes(node):
+            yield node["id"], inner
+
+
 def changed_components(workflow: WorkflowDefinition) -> List[WorkflowError]:
-    """:func:`component_problem` of the pipelines that take values in their steps."""
+    """:func:`component_problem` of the pipelines that take values in their steps, or that are inside a loop."""
     found = []
-    for node in workflow.nodes:
-        if node["kind"] == "subpipeline" and node.get("bindings") and "component" in node:
+    for loop, node in every_node(workflow.nodes):
+        if node["kind"] == "subpipeline" and (node.get("bindings") or loop is not None) and "component" in node:
             try:
-                found.append(component_problem(node))
+                problem = component_problem(node)
             except WorkflowError:  # what it carries is wrong, which its own check says
                 continue
-    return [problem for problem in found if problem is not None]
+            if problem is not None and loop is not None:
+                inside, problem = problem, WorkflowError(problem.code, f"Inside '{loop}': {problem.message}", loop)
+                problem.inside = inside.node_id
+            if problem is not None:
+                found.append(problem)
+    return found
 
 
 def _fields(definition: Any) -> Dict[str, Dict[str, Any]]:
@@ -204,7 +218,7 @@ def resolve_components(workflow: WorkflowDefinition, components: Mapping[str, Ma
         WorkflowError: ``invalid_component``, or ``invalid_request`` when one is not of the kind of its node.
     """
     document, changed = workflow.document, False
-    for node in document["definition"]["nodes"]:
+    for _, node in every_node(document["definition"]["nodes"]):
         component = node.get("component")
         if component is None or component["mode"] != LIVE or component["id"] not in components:
             continue
@@ -215,17 +229,23 @@ def resolve_components(workflow: WorkflowDefinition, components: Mapping[str, Ma
 
 
 def given_components(workflow: WorkflowDefinition, components: Optional[Mapping[str, Mapping[str, Any]]]
-                     ) -> Tuple[WorkflowDefinition, Dict[str, Dict[str, Any]]]:
-    """The workflow as it runs with ``components``, and what a run says of the component of each node."""
-    modes = {node["id"]: node["component"]["mode"] for node in workflow.nodes if "component" in node}
-    followed = {node["component"]["id"] for node in workflow.nodes if modes.get(node["id"]) == LIVE}
+                     ) -> Tuple[WorkflowDefinition, Dict[Any, Dict[str, Any]]]:
+    """The workflow as it runs with ``components``, and what a run says of the component of each node; those inside a
+    loop, by ``(the loop, the node)``."""
+    def named(loop: Optional[str], node: Mapping[str, Any]) -> Any:
+        return node["id"] if loop is None else (loop, node["id"])
+
+    modes = {named(loop, node): node["component"]["mode"] for loop, node in every_node(workflow.nodes)
+             if "component" in node}
+    followed = {node["component"]["id"] for loop, node in every_node(workflow.nodes)
+                if modes.get(named(loop, node)) == LIVE}
     unknown = sorted(set(components or {}) - followed)
     if unknown:
         raise WorkflowError("invalid_request", f"No node follows the latest version of the component '{unknown[0]}'")
     resolved = resolve_components(workflow, components or {})
-    return resolved, {node["id"]: {"id": node["component"]["id"], "name": node["component"].get("name"),
-                                   "mode": modes[node["id"]], "digest": node["component"].get("digest")}
-                      for node in resolved.nodes if "component" in node}
+    return resolved, {named(loop, node): {"id": node["component"]["id"], "name": node["component"].get("name"),
+                                          "mode": modes[named(loop, node)], "digest": node["component"].get("digest")}
+                      for loop, node in every_node(resolved.nodes) if "component" in node}
 
 
 # ---------------------------------------------------------------------------

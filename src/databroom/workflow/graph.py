@@ -12,7 +12,8 @@ from databroom.workflow.bindings import links
 from databroom.workflow.branches import decisions_first, may_leave_out
 from databroom.workflow.components import component_problem
 from databroom.workflow.decisions import DECISION_KINDS, type_problem, uncovered_choices
-from databroom.workflow.model import WorkflowDefinition, WorkflowError
+from databroom.workflow.loops import LoopProblem, body_of, is_loop_over_tables, place_problem, table_names
+from databroom.workflow.model import FOR_EACH, WorkflowDefinition, WorkflowError
 from databroom.workflow.parameters import bound_types, own_values, sampled, target_types
 
 SCOPES = ("all", "until", "selection", "branch")
@@ -178,22 +179,66 @@ def _check_links(nodes: Dict[str, Dict[str, Any]], given: Dict[str, Dict[str, re
     return problems
 
 
+def _values_given(nodes: Dict[str, Dict[str, Any]]) -> Dict[Tuple[str, str], str]:
+    """The type of each output that gives a value, or a collection of them, and not a table."""
+    found = {}
+    for node_id, node in nodes.items():
+        if node["kind"] in (registry.VALUE, FOR_EACH):
+            for port in (registry.fixed_ports(node) or ([], []))[1]:
+                if port.type != "dataset":
+                    found[node_id, port.name] = port.type
+    return found
+
+
+def _check_loop(workflow: WorkflowDefinition, node: Dict[str, Any]) -> List[WorkflowError]:
+    """What is wrong with the graph inside a loop and with what it takes from the workflow."""
+    node_id, name = node["id"], node["config"].get("variable")
+    problems = []
+    if any(parameter["id"] == name for parameter in workflow.parameters):
+        problems.append(WorkflowError("duplicate_id", f"Node '{node_id}': the value of its rounds and a parameter of "
+                                                      f"the workflow are both called '{name}'", node_id))
+    if is_loop_over_tables(node):
+        try:
+            table_names(node, {item["id"]: item for item in workflow.nodes},
+                        input_edges(workflow, node_id).get(registry.EACH_TABLE.name, []))
+        except (LoopProblem, AttributeError) as exc:  # what is wrong with 'names' is said by its own check
+            if isinstance(exc, LoopProblem):
+                problems.append(WorkflowError("invalid_config", f"Node '{node_id}': {exc}", node_id))
+    for problem in _check_graph(body_of(workflow, node), None, node_id):
+        found = WorkflowError(problem.code, f"Inside '{node_id}': {problem.message}", node_id)
+        found.inside = problem.node_id
+        problems.append(found)
+    return problems
+
+
 def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] = None) -> List[WorkflowError]:
     """Every problem of the graph, or of ``node_ids`` and the connections into them: nodes that are not supported or
     badly configured, unknown ports, incompatible types, missing or repeated connections, values that do not fit where
-    they go and cycles. An empty list: it can run, once its sources have data and its parameters a value. (What does
-    not stop it but may not be what was meant is in :func:`graph_notices`.)"""
+    they go and cycles, also inside the loops (``inside``: which of the nodes in there). An empty list: it can run, once
+    its sources have data and its parameters a value. (What does not stop it but may not be what was meant is in
+    :func:`graph_notices`.)"""
+    return _check_graph(workflow, node_ids)
+
+
+def _check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] = None,
+                 loop: Optional[str] = None) -> List[WorkflowError]:
+    """:func:`check_graph` of a workflow, or of the body of ``loop``."""
+    written = workflow
     made_from = {node["id"]: node for node in workflow.nodes if "component" in node}
     workflow, wrong_values = own_values(workflow)
     nodes = {node["id"]: node for node in workflow.nodes}
     checked = set(nodes) if node_ids is None else set(node_ids)
     problems: List[WorkflowError] = [problem for problem in wrong_values if problem.node_id in checked]
     declared = {parameter["id"]: parameter["type"] for parameter in workflow.parameters}
-    measured = {node_id: node["config"].get("type") for node_id, node in nodes.items()
-                if node["kind"] == registry.VALUE}
+    measured = _values_given(nodes)
     ports: Dict[str, Tuple[Dict[str, registry.Port], Dict[str, registry.Port]]] = {}
     partial = set()  # nodes wrongly configured: their ref: inputs cannot be told
     for node_id, node in nodes.items():
+        misplaced = place_problem(node, loop)
+        if misplaced is not None:
+            if node_id in checked:
+                problems.append(misplaced)
+            continue
         try:
             tried = sampled(node, bound_types(node, declared, measured)) if node.get("bindings") else node
             registry.check_measures(node)  # they have a value in the one that is tried
@@ -264,15 +309,27 @@ def check_graph(workflow: WorkflowDefinition, node_ids: Optional[Iterable[str]] 
 
     problems += _check_links(nodes, {node_id: outputs for node_id, (_, outputs) in ports.items()}, checked)
     cycles = _cycles(_neighbours(nodes, _pairs(dependencies(workflow))))
-    return problems + [problem for problem in cycles if problem.node_id in checked]
+    problems += [problem for problem in cycles if problem.node_id in checked]
+    if loop is None:
+        for node in written.nodes:
+            if node["kind"] == FOR_EACH and node["id"] in checked and "snapshot" not in node:
+                problems += [problem for problem in _check_loop(written, node)
+                             if (problem.code, problem.message) not in {(own.code, own.message) for own in problems}]
+    return problems
 
 
 def graph_notices(workflow: WorkflowDefinition) -> List[WorkflowError]:
     """What does not stop the workflow but may not be what was meant: ``choices_without_case``, a ``switch`` that looks
-    at a parameter some of whose ``choices`` are in none of its cases (they are its ``values``)."""
+    at a parameter some of whose ``choices`` are in none of its cases (they are its ``values``). The switches inside
+    loops too."""
     parameters = {parameter["id"]: parameter for parameter in workflow.parameters}
     found = []
     for node in workflow.nodes:
+        if node["kind"] == FOR_EACH:
+            for inner in graph_notices(body_of(workflow, node)):
+                notice = WorkflowError(inner.code, f"Inside '{node['id']}': {inner.message}", node["id"])
+                notice.values, notice.inside = inner.values, inner.node_id
+                found.append(notice)
         left = uncovered_choices(node, parameters)
         if left:
             notice = WorkflowError("choices_without_case", f"Node '{node['id']}': no case has "

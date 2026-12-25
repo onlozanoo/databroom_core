@@ -11,13 +11,17 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from databroom.core import custom, guides, macros, pipeline_io, registry
 from databroom.core.ops.aggregation import NUMERIC_AGGS
-from databroom.workflow import checks, decisions
-from databroom.workflow.bindings import ASSERT, MEASURING_KINDS, accepted_types, names_in, takes
+from databroom.workflow import checks, collected, decisions, loops
+from databroom.workflow.bindings import (ASSERT, COLLECTED, KEEPING_KINDS, MEASURING_KINDS, accepted_types, names_in,
+                                         takes)
 from databroom.workflow.branches import ALLOW_SKIPPED, EXPECTED, SELECT, expected_problem
+from databroom.workflow.collected import COLLECTION
 from databroom.workflow.decisions import DECISION_KINDS, IF, SWITCH
+from databroom.workflow.loops import LOOP_INPUT, LoopProblem
 from databroom.workflow.model import ENGINES as ENGINE_CHOICES
-from databroom.workflow.model import PARAMETER_TYPES, WorkflowError
+from databroom.workflow.model import FOR_EACH, PARAMETER_TYPES, WorkflowError
 from databroom.workflow.parameters import target_types
+from databroom.workflow.show import MAX_SHOWN_ROWS, SHOW, check_show, needs_table
 
 ENGINES = ("pandas", "polars")
 # The operation registry's kind of each node kind that runs one operation
@@ -31,9 +35,9 @@ SOURCE_STATES = (CURRENT, ORIGINAL)
 # The kinds that can be made from a component: a pipeline, or a function or a macro of the user
 COMPONENT_KINDS = ("subpipeline", "custom")
 # The kinds that can take values from somewhere else ("bindings")
-BOUND_KINDS = (*OPERATION_KINDS, *COMPONENT_KINDS, *MEASURING_KINDS)
-# The kinds that give the table they get, in the engine it is in
-PASSING_KINDS = (*DECISION_KINDS, SELECT, ASSERT, "output")
+BOUND_KINDS = (*OPERATION_KINDS, *COMPONENT_KINDS, *KEEPING_KINDS)
+# The kinds that give the table they get, in the engine it is in, or none
+PASSING_KINDS = (*DECISION_KINDS, SELECT, ASSERT, "output", SHOW, LOOP_INPUT, COLLECTION)
 # The node that takes one value out of a table: how, besides taking the only one there is
 VALUE = "value"
 ONLY = "only"
@@ -132,6 +136,8 @@ def own_rule(node: Dict[str, Any]) -> bool:
 def runs_own_code(node: Dict[str, Any]) -> bool:
     """Whether a node runs a function of the user, which may do anything (the history of a source is not here)."""
     config = node["config"]
+    if node["kind"] == FOR_EACH:
+        return any(runs_own_code(inner) for inner in loops.inner_nodes(node))
     if node["kind"] == "custom":
         return config.get("operation") == custom.OPERATION
     if node["kind"] != "subpipeline":
@@ -177,6 +183,11 @@ def check_measures(node: Dict[str, Any]) -> None:
 
 
 def _check_rule(node: Dict[str, Any]) -> None:
+    if node["kind"] == FOR_EACH and own_rule(node):
+        raise _wrong(node, "a loop gives several things, and no table can take their place: it has no 'on_error'. The "
+                           "nodes inside have their own, and 'on_round_error' says what to do when a round fails")
+    if node["kind"] in (SHOW, COLLECTION, LOOP_INPUT) and own_rule(node):
+        raise _wrong(node, "it would do the same again, and no table can take its place: it has no 'on_error'")
     if node["kind"] in (*DECISION_KINDS, SELECT) and own_rule(node):
         raise _wrong(node, "no table can take the place of what it chooses, and trying again would choose the same: it "
                            "has no 'on_error'")
@@ -226,6 +237,14 @@ def fixed_ports(node: Dict[str, Any]) -> Optional[Tuple[List[Port], List[Port]]]
         return [BRANCHES], [RESULT]
     if kind == ASSERT:
         return [Port("input")] + other, ASSERT_OUTPUTS
+    if kind == FOR_EACH:
+        return _loop_inputs(node), _loop_outputs(node)
+    if kind == LOOP_INPUT:
+        return [], [Port("dataset")]
+    if kind == COLLECTION:
+        return [], []
+    if kind == SHOW:
+        return [Port("input", required=False)], []
     name = config.get("operation")
     if kind in OPERATION_KINDS and isinstance(name, str) and registry.exists(name):
         spec = registry.get(name)
@@ -240,6 +259,7 @@ def fixed_ports(node: Dict[str, Any]) -> Optional[Tuple[List[Port], List[Port]]]
 
 RESULT = Port("result")
 BRANCHES = Port("inputs", variadic=True, min=2)
+EACH_TABLE = Port("inputs", variadic=True, min=1)
 ASSERT_OUTPUTS = [Port(checks.DATA), Port(checks.REPORT)]
 
 
@@ -474,9 +494,56 @@ def _assert_ports(node):
     return [Port("input")] + [Port(f"ref:{alias}") for alias in others], ASSERT_OUTPUTS
 
 
+def _loop_inputs(node: Dict[str, Any]) -> List[Port]:
+    return [EACH_TABLE if loops.is_loop_over_tables(node) else Port("input"),
+            *(Port(loops.TABLE + name) for name in loops.fixed_tables(node))]
+
+
+def _loop_outputs(node: Dict[str, Any]) -> List[Port]:
+    """What a loop gives. A frozen one gives the only table it has."""
+    return [Port(name, kind) for name, kind in loops.given_types(node).items()
+            if "snapshot" not in node or name != loops.SUMMARY]
+
+
+def _loop_ports(node):
+    try:
+        loops.check_loop(node)
+    except LoopProblem as exc:
+        problem = _wrong(node, str(exc))
+        problem.inside = exc.inside
+        raise problem from exc
+    if "snapshot" in node and list(loops.given_types(node).values()) != ["dataset", "dataset"]:
+        raise _wrong(node, "a snapshot holds one table, so only a loop that gives a single table can be frozen")
+    return _loop_inputs(node), _loop_outputs(node)
+
+
+def _loop_input_ports(node):
+    return [], [Port("dataset")]
+
+
+def _collection_ports(node):
+    _named(node, "name")
+    problem = collected.collection_problem(node["config"])
+    if problem is not None:
+        raise _wrong(node, problem)
+    if COLLECTED not in (node.get("bindings") or {}):
+        raise _wrong(node, f"say in 'bindings' where the '{COLLECTED}' of each round comes from")
+    return [], []
+
+
+def _show_ports(node):
+    try:
+        check_show(node)
+    except ValueError as exc:
+        raise _wrong(node, str(exc)) from exc
+    return [Port("input", required=needs_table(node))], []
+
+
 for _name in ("dataset", *PARAMETER_TYPES):
     # a whole number is a valid decimal one; nothing else is converted
     register_port_type(_name, ("integer",) if _name == "float" else ())
+for _name in (*collected.LIST_TYPES, *collected.DICT_TYPES):
+    register_port_type(_name, collected.accepted_from(_name))
 
 register_node_type(NodeType("source", _source_ports, ("reads_file",)))
 for _kind in OPERATION_KINDS:
@@ -488,6 +555,10 @@ for _kind in DECISION_KINDS:
     register_node_type(NodeType(_kind, _decision_ports))
 register_node_type(NodeType(SELECT, _select_ports))
 register_node_type(NodeType(ASSERT, _assert_ports))
+register_node_type(NodeType(FOR_EACH, _loop_ports))
+register_node_type(NodeType(LOOP_INPUT, _loop_input_ports))
+register_node_type(NodeType(COLLECTION, _collection_ports))
+register_node_type(NodeType(SHOW, _show_ports))
 register_node_type(NodeType("output", _output_ports, ("writes_file",)))
 
 
@@ -504,13 +575,13 @@ def node_ports(node: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
 def node_bindings(node: Dict[str, Any]) -> Dict[str, List[Any]]:
     """What a node can take from somewhere else with ``bindings``: ``params`` (``{"name", "types"}``), of its operation,
     function or macro, and ``names``: those its expressions use, which are columns unless they are bound. In a node
-    that decides, and in the rules of an ``assert`` about the whole table, every name has to be bound. Nothing when the
-    node takes no values or what it does cannot be read."""
+    that decides, in the rules of an ``assert`` about the whole table and in the text of a ``show``, every name has to
+    be bound. Nothing when the node takes no values or what it does cannot be read."""
     found = takes(node) if node["kind"] in BOUND_KINDS else None
     if found is None:
         return {"params": [], "names": []}
-    if node["kind"] == SWITCH and node["config"].get("mode") == decisions.BY_VALUE:
-        return {"params": [{"name": decisions.DATUM, "types": list(found.types)}], "names": []}
+    if node["kind"] == COLLECTION or node["kind"] == SWITCH and node["config"].get("mode") == decisions.BY_VALUE:
+        return {"params": [{"name": name, "types": list(found.types)} for name in found.names], "names": []}
     params = [] if found.spec is None else [{"name": name, "types": list(accepted_types(found.spec, param))}
                                             for name, param in found.params.items()
                                             if _left_out(found.spec, param) is None]
@@ -552,10 +623,14 @@ def _measures() -> List[Dict[str, Any]]:
 
 def describe_nodes() -> List[Dict[str, Any]]:
     """The node kinds. Those that run an operation list their ``operations`` (parameters and texts are in the
-    operation registry); the others give their ports."""
+    operation registry); the others give their ports. ``places``: where each one can be, in the ``workflow`` or inside
+    a ``loop``."""
     found = []
     for node_type in NODE_TYPES.values():
-        item: Dict[str, Any] = {"kind": node_type.kind, "effects": list(node_type.effects)}
+        item: Dict[str, Any] = {"kind": node_type.kind, "effects": list(node_type.effects),
+                                "places": [place for place, others in (("workflow", loops.INNER_KINDS),
+                                                                       ("loop", loops.OUTER_KINDS))
+                                           if node_type.kind not in others]}
         kind = OPERATION_KINDS.get(node_type.kind)
         if kind is not None:
             item["operations"] = [_operation_entry(spec) for spec in registry.all_operations() if spec.kind == kind]
@@ -574,6 +649,18 @@ def describe_nodes() -> List[Dict[str, Any]]:
             item.update(inputs=[asdict(Port("input"))], outputs=[asdict(port) for port in ASSERT_OUTPUTS],
                         measures=_measures(), severities=list(checks.SEVERITIES),
                         checks=[{"type": name, "keys": checks.check_keys(name)} for name in checks.CHECK_TYPES])
+        elif node_type.kind == FOR_EACH:  # with an input for each fixed table, and an output for each thing it gives
+            item.update(inputs=[asdict(Port("input"))], outputs=[asdict(Port(loops.SUMMARY))],
+                        over=list(loops.LOOPS_OVER), shapes=list(loops.SHAPES), align=list(loops.ALIGNMENTS),
+                        on_round_error=list(loops.ROUND_ERRORS), default_rounds=loops.DEFAULT_ROUNDS,
+                        max_rounds=loops.MAX_ROUNDS)
+        elif node_type.kind == LOOP_INPUT:
+            item.update(inputs=[], outputs=[asdict(Port("dataset"))])
+        elif node_type.kind == COLLECTION:
+            item.update(inputs=[], outputs=[], forms=list(collected.FORMS), types=list(PARAMETER_TYPES))
+        elif node_type.kind == SHOW:
+            item.update(inputs=[asdict(Port("input", required=False))], outputs=[], measures=_measures(),
+                        max_rows=MAX_SHOWN_ROWS)
         elif node_type.kind in DECISION_KINDS:  # a switch has one more output for each of its cases
             names = decisions.outputs_of({"kind": node_type.kind, "config": {}})
             item.update(inputs=[asdict(Port("input"))], outputs=[asdict(Port(name)) for name in names],

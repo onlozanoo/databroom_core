@@ -6,10 +6,10 @@ A workflow is a graph of data operations::
      "definition": {"parameters": [{"id", "type", "default"?, "nullable"?, "required"?, "min"?, "max"?, "choices"?,
                                     "locked"?, "description"?}],
                     "nodes": [{"id", "kind", "config", "bindings"?, "on_error"?, "cache"?,
-                               "snapshot"?, "component"?}],
+                               "snapshot"?, "component"?}],  # config.body of a "for_each": its own nodes and edges
                     "edges": [{"id", "from": {"node", "port"}, "to": {"node", "port"}, "order"?}]},
      "execution": {"mode", "error_policy", "engine", "cache_policy", "limits"},
-     "presentation": {"positions", "groups", "annotations", "viewport"},
+     "presentation": {"positions", "groups", "annotations", "viewport", "inside"?: {node id: the same of its body}},
      "export_preferences": {"order_mode", "preferred_order"},
      "metadata": {"description"}}
 
@@ -43,6 +43,7 @@ CACHE_POLICIES = ("auto", "memory", "disk", "off")
 LIMITS = ("memory_mb", "disk_mb", "parallel")
 COMPONENT_MODES = ("pinned", "live")
 BINDING_SOURCES = ("value", "parameter", "node", "expression", "measure")
+FOR_EACH = "for_each"  # the kind of the nodes that have others inside
 MAX_PARALLEL = 16
 _EXECUTION = {"mode": EXECUTION_MODES, "error_policy": ERROR_POLICIES, "engine": ENGINES,
               "cache_policy": CACHE_POLICIES}
@@ -58,6 +59,7 @@ class WorkflowError(ValueError):
 
     published: Dict[str, str] = {}  # the files a ``partial_publish`` did write
     values: Tuple[Any, ...] = ()  # the choices that a ``choices_without_case`` is about
+    inside: Optional[str] = None  # the node inside the loop ``node_id`` that it is about
 
     def __init__(self, code: str, message: str, node_id: Optional[str] = None, edge_id: Optional[str] = None):
         super().__init__(message)
@@ -238,11 +240,27 @@ def _checked(document: Any) -> Dict[str, Any]:
 
 def _check_definition(definition: Dict[str, Any]) -> None:
     parse_parameters(definition.get("parameters", []))
+    _check_parts(definition)
+
+
+def _check_body(node_id: str, body: Any) -> None:
+    """The nodes and connections inside a loop, which are written as those of the workflow."""
+    try:
+        _check_parts(_object(body, "'body'"))
+    except WorkflowError as exc:
+        problem = WorkflowError(exc.code, f"Inside '{node_id}': {exc.message}", node_id)
+        problem.inside = exc.node_id
+        raise problem from exc
+
+
+def _check_parts(definition: Dict[str, Any]) -> None:
     for node_id, node in _items(_list(definition.get("nodes"), "'nodes'"), "Node").items():
         if not _text(node.get("kind")):
             raise _invalid(f"Node '{node_id}' needs a 'kind'", node_id)
         if not isinstance(node.get("config"), dict):
             raise _invalid(f"Node '{node_id}': 'config' must be an object", node_id)
+        if node["kind"] == FOR_EACH and "body" in node["config"]:
+            _check_body(node_id, node["config"]["body"])
         for target, source in _object(node.get("bindings", {}), f"Node '{node_id}': 'bindings'").items():
             _check_binding(node_id, target, source)
         _check_rule(node_id, node.get("on_error", {}))
@@ -465,3 +483,5 @@ def _check_presentation(presentation: Dict[str, Any]) -> None:
         viewport = _object(presentation["viewport"], "'viewport'")
         if not all(_number(viewport.get(key)) for key in ("x", "y", "zoom")) or viewport["zoom"] <= 0:
             raise _invalid("'viewport' needs the numbers 'x', 'y' and a 'zoom' above 0")
+    for node_id, inside in _object(presentation.get("inside", {}), "'inside'").items():
+        _check_presentation(_object(inside, f"What is drawn inside '{node_id}'"))

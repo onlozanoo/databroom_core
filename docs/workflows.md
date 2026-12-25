@@ -91,6 +91,10 @@ What a canvas draws besides the nodes. It computes nothing: it creates no connec
 | `switch` | `mode` (`value` or `conditions`) and `cases` | `input` | one `case:<id>` per case, `other` |
 | `select` | `optional`, `expected_columns`: [the branch that ran](#bringing-branches-together) | `inputs`, two or more | `result` |
 | `assert` | `checks`: [rules the table has to meet](#rules-a-table-has-to-meet) | `input` and one `ref:<alias>` per referential rule | `data`, `report` |
+| `for_each` | `over`, `variable`, `body`: [a graph that runs once for each group, value or table](#repeating-part-of-a-workflow) | `input` (`inputs` over tables) and one `table:<name>` per table that is the same in every round | one `out:<node id>` per thing it gives, `summary` |
+| `loop_input` | `input` (`round` or `table:<name>`): the data of the round. Only inside a loop | none | `dataset` |
+| `collection` | `name`, `as`, `type`: [a value of each round](#collections). Only inside a loop | none | none |
+| `show` | `text`, `rows`: [something to read in the record of the run](#showing-something) | `input`, optional | none |
 | `output` | `name`: the name of the result | `input` | none |
 
 - An operation is the catalog's, with the parameters it has everywhere else. A parameter that names another dataset is
@@ -102,9 +106,10 @@ What a canvas draws besides the nodes. It computes nothing: it creates no connec
 - A node can have a `snapshot`: the file with the table it gives [instead of computing it](#snapshots).
 - Every output can feed several connections. An input takes one, except a variadic one (`concat`), which takes two or
   more, each with its own `order`: the position of the nodes on the canvas means nothing.
-- Port types: `dataset` and the scalar types `float`, `integer`, `string`, `bool`, `date`. An `integer` can go where a
-  `float` is taken; nothing else is converted. A scalar does not go through a connection: the node that uses it says so
-  in its [`bindings`](#bindings).
+- Port types: `dataset`, the scalar types `float`, `integer`, `string`, `bool`, `date`, and the
+  [collections](#collections) of them, `list<string>` or `dict<string,float>`. An `integer` can go where a `float` is
+  taken; nothing else is converted. A scalar or a collection does not go through a connection: the node that uses it
+  says so in its [`bindings`](#bindings).
 
 ```python
 workflow.describe_nodes()          # node kinds; operations with their ports, configurable params, engines and translations
@@ -176,14 +181,14 @@ are only read.
 |---|---|
 | `{"value": 1000}` | a constant. A date says its type: `{"value": "2026-12-31", "type": "date"}` |
 | `{"parameter": "min_balance"}` | a parameter of the workflow |
-| `{"node": "n_max"}` | the [value another node gives](#values-of-other-nodes) |
-| `{"measure": "sum", "column": "balance", "type": "float"}` | a measure of the table that the node itself gets, with the measures of a `value` node. Only for `if`, `switch` and `assert` |
+| `{"node": "n_max"}` | the [value another node gives](#values-of-other-nodes). With `"port": "out:<node id>"`, a [collection](#collections) that a loop gives |
+| `{"measure": "sum", "column": "balance", "type": "float"}` | a measure of the table that the node itself gets, with the measures of a `value` node. Only for `if`, `switch`, `assert` and `show` |
 | `{"expression": "min_balance * 1.1"}` | an [expression](operations.md#expression-language) whose names are parameters; it has no columns nor values of nodes |
 
 It goes to one of two places:
 
 - **A parameter of the operation** that holds one value: a number, a text, a column, an option, true or false. Also a
-  field of a function or a macro. It is left out of `kwargs`: a value and a binding for the same thing are a problem
+  field of a function or a macro. One that holds several takes a [collection](#collections). It is left out of `kwargs`: a value and a binding for the same thing are a problem
   (`invalid_config`).
 - **A name in the expressions of the node**: in a condition, in the formulas of `derive`, in the rules of `case_when`
   and `validate`, in any `{"expr": …}`, and in all of those of the steps of a subpipeline. There, that name is the value
@@ -191,7 +196,7 @@ It goes to one of two places:
   only read inside `{"expr": …}`.
 
 A value is always a value. A text goes into an expression as a text between quotes, whatever it says, so it cannot
-change what the expression does; a whole condition, a formula, a list or an object cannot come from a binding.
+change what the expression does; a whole condition or a formula cannot come from a binding.
 
 - An `integer` can go where a `float` is taken, and nothing else changes of type. A `date` goes into expressions, and
   where the operation makes a formula of the value. When an expression gives a number without decimals, it can be an
@@ -339,6 +344,129 @@ An `assert` stops the workflow when its table does not meet a rule that matters,
 - In a preview the rules look at the first rows. One that would stop a full run is the warning `checks_failed`, and the
   table goes on, so that the rest can be worked on.
 - When only the rules change, nothing that was made from the table is computed again.
+
+## Repeating part of a workflow
+
+A `for_each` has a graph of its own inside, its `body`, and runs it once for each group of rows, value or table. What
+its rounds give comes out together:
+
+```json
+{"id": "by_segment", "kind": "for_each",
+ "config": {"over": {"kind": "groups", "column": "segment", "type": "string"}, "variable": "segment",
+            "tables": ["rates"], "max_rounds": 100, "on_round_error": "stop",
+            "body": {
+  "nodes": [
+    {"id": "rows", "kind": "loop_input", "config": {}},
+    {"id": "rates", "kind": "loop_input", "config": {"input": "table:rates"}},
+    {"id": "due", "kind": "combine", "config": {"operation": "join", "kwargs": {"on": ["product"]}}},
+    {"id": "all", "kind": "output", "config": {"name": "Due", "round_column": "segment"}}],
+  "edges": [
+    {"id": "e1", "from": {"node": "rows", "port": "dataset"}, "to": {"node": "due", "port": "left"}},
+    {"id": "e2", "from": {"node": "rates", "port": "dataset"}, "to": {"node": "due", "port": "right"}},
+    {"id": "e3", "from": {"node": "due", "port": "result"}, "to": {"node": "all", "port": "input"}}]}}}
+```
+
+| `over` | The rounds |
+|---|---|
+| `{"kind": "groups", "column", "type"}` | One for each different value of a column, with its rows, in the order they appear. The missing ones are a group too, whose value is `null` |
+| `{"kind": "values", "type", "values"}` | One for each value of a list, with the whole table |
+| `{"kind": "tables", "names"?}` | One for each table connected to `inputs`, in the `order` of its connection. Its value is the name of its source or the id of its node; `names` gives another (`{"<node id>:<port>": name}`) |
+
+- `variable` is the name that the value of the round has inside, as one more parameter:
+  `"bindings": {"who": {"parameter": "segment"}}`. The parameters of the workflow are there too. It is of the `type` of
+  the column or of the values, and nothing is converted: a column with something else makes the loop fail.
+- All the data comes in through the connections of the loop: `input`, or `inputs`, and one `table:<name>` for each of
+  `tables`, which are the same in every round. Inside, a `loop_input` gives each of them.
+- `max_rounds` (100 without it, up to 10,000): when there would be more, nothing starts and the message says how many.
+- Inside go all the other nodes, your own functions and pipelines with the permissions they need anywhere. There are no
+  sources (`wrong_place`), no frozen nodes, and **no loop inside a loop** (`nested_loop`): put one after the other, or go
+  over a column that joins both.
+
+### What a loop gives
+
+- Each `output` of its body, as the port `out:<node id>`. `shape` says how the tables of the rounds go together:
+
+| `shape` | The table |
+|---|---|
+| `rows` (without it) | The rows of all the rounds, one after the other in their order. `round_column` is the name of a column with the value of the round. `align` is that of `concat`: `strict` needs the same columns in all, `union` adds the ones missing |
+| `columns` | A column for each round, called as its value, with what it has in the column `value` for each different `keys`. Without `keys`, each round gives a table of one row |
+
+- Each `collection` of its body, also as `out:<node id>`: [a value of each round](#collections).
+- `summary`: a table with a row for each round: `round`, `value`, `status`, `message`, `shown` and `rows_<name>` for
+  each output. It is always there.
+
+The order never depends on which round ends first. A body without an output, a collection or a `show` is a problem
+(`invalid_config`). When a [decision](#choosing-a-branch) inside leaves an output out in some rounds, it has the others;
+if it does in all of them, that output gives nothing and what follows it is [left out](#what-is-left-out); when no output
+gives anything, the loop fails.
+
+A table without rows has no groups: the loop gives its outputs without rows, with the columns that its nodes give without
+data. If one of them cannot work without data, the loop fails and says which.
+
+### How the rounds go
+
+- `result.nodes["by_segment"].rounds` has `total`, the `values`, what became of those that `ran` (`number`, `value`,
+  `status`, `message`, `node`, `rows`, `shown`) and the outputs that gave nothing (`left_out`); `.outputs` what came out
+  by each port. `on_round=` is called with the id of the loop, how many rounds are done and how many there are.
+- With `"on_round_error": "stop"` (without it), a round that fails stops the loop, and the message says which round and
+  which node. With `"continue"` the others go on: the loop gives what they gave, the run is `partial`, and its outputs
+  are written only with `allow_partial`. A node that fails takes its whole round with it. When all fail, so does the
+  loop. A loop has no `on_error`; its nodes have theirs.
+- Rounds share the [limits](#limits) of the run: as many nodes at once as `parallel` says, in all the rounds together.
+- Each round is kept in the [cache](#cache) on its own: when the rows of a group change, only its round is computed again.
+- A loop works in one [engine](#engines), which is the one of its nodes unless they set another.
+- A preview runs a single round: the first one, or that of `loop_rounds={"by_segment": "Retail"}`.
+- A loop can be [frozen](#snapshots) when it gives a single table and nothing uses its `summary`. Its nodes cannot.
+
+```python
+result.data("by_segment", port="Due")                       # by the name of the output, or by its port
+result.data("by_segment", port="Due", round_number=2)       # only the rows of a round
+result.round_tables("by_segment", "Due")                    # {"Retail": table, "SME": table}; form="list" or "tuple"
+
+inside = workflow.run_round(flow, "by_segment", inputs=inputs, loop_rounds={"by_segment": "SME"})
+inside.nodes["due"].rows, inside.data("due"), inside.loop   # the nodes inside, in one round
+workflow.loop_body(flow, "by_segment")                      # what is inside, as a workflow to look at
+```
+
+### Collections
+
+A `collection` takes one value in each round, and the loop gives all of them together:
+
+```json
+{"id": "tops", "kind": "collection", "config": {"name": "Tops", "as": "dict", "type": "float"},
+ "bindings": {"value": {"node": "n_max", "port": "value"}}}
+```
+
+`as` is `list`, `tuple`, `set` (without repeated values, in the order they came) or `dict` (the value of the round and
+the one it gave). `type` is that of the values. `result.collection("by_segment", "Tops")` is the real `list`, `tuple`,
+`set` or `dict`; in the record of the run it says what it is: `{"as": "dict", "key_type": "string", "type": "float",
+"items": [["Retail", 300.0], ["SME", 500.0]]}`.
+
+Another node takes it with `{"node": "by_segment", "port": "out:tops"}`:
+
+| Collection | Where it goes |
+|---|---|
+| `list`, `tuple`, `set` | A name used with `in` (`segment in known`; a missing value is never in it), a parameter that lists columns, `dtypes`, `edges` and `labels`, and a list of a function of yours |
+| `dict` | The mapping of `replace_values`, `rename_columns` and `cast_types`, and a dictionary of a function of yours |
+
+It does not go into a decision nor into the rules of an `assert`.
+
+## Showing something
+
+A `show` says something in the record of the run, as a `print`:
+
+```json
+{"id": "note", "kind": "show",
+ "config": {"text": "{segment}: {n:,} loans, {total:,.2f} in all", "rows": 5},
+ "bindings": {"segment": {"parameter": "segment"}, "n": {"measure": "size", "type": "integer"},
+              "total": {"measure": "sum", "column": "balance", "type": "float"}}}
+```
+
+- `text` has the value of each name between braces, all of them in `bindings`. `:,`, `:.2f`, `:,.1f` and `:.0%` say how a
+  number is written; `{{` is a brace. `rows` (up to 50) are the first rows of its table. It needs one or the other.
+- `result.nodes["note"].shown` is `{"text", "table"}`, and the command line writes it. In a loop it is said in each
+  round (`rounds["ran"][0]["shown"]`), and a loop whose body only shows something is valid.
+- It gives nothing to other nodes, and has no engine, no `on_error` and no `snapshot`.
 
 ## Subpipelines
 
@@ -639,8 +767,9 @@ The node gets a `snapshot`, and gives the table of that file instead of computin
               "origin": {"fingerprint": "9a…", "run_id": "run_…"}}}
 ```
 
-- Any node but an output, an `if`, a `switch` or an `assert` can have one. Its configuration and its connections stay, to go back to them, and are still
-  checked, but it depends on nothing: what only feeds a frozen node is not run, its files do not have to be there, and
+- Any node but an output, an `if`, a `switch`, an `assert`, a `show` or a loop with
+  [several results](#how-the-rounds-go) can have one. Its configuration and its connections stay, to go back to them, and
+  are still checked, but it depends on nothing: what only feeds a frozen node is not run, its files do not have to be there, and
   an input given to a frozen source is refused.
 - The file is checked with its `sha256` each time: one that is not there (`snapshot_missing`) or is another one is
   never used. `path` counts from the folder of the workflow file, so the two can be moved together.
@@ -711,16 +840,16 @@ change, and running it again does not change the file.
 ## Errors
 
 `workflow.WorkflowError` is a `ValueError` with a `code` and, when it is about one of them, its `node_id` and
-`edge_id`:
+`edge_id`. When it is about a node inside a loop, `node_id` is the loop and `inside` that node:
 
 | Where | Codes |
 |---|---|
 | Reading the file | `invalid_format`, `unsupported_version` (a newer format), `duplicate_id`, `incompatible_type` and `invalid_value` (a parameter's default) |
-| Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config`, `unresolved_component`, `component_changed` |
+| Nodes | `unsupported_node`, `unsupported_capability`, `unknown_operation`, `invalid_config`, `unresolved_component`, `component_changed`, `wrong_place`, `nested_loop` |
 | Components | `invalid_component`, `invalid_request`, `unknown_node` |
 | Parameters and bindings | `unknown_parameter`, `missing_parameter`, `locked_parameter`, `incompatible_type`, `invalid_value`, `invalid_config`, `unknown_node`, `unknown_port` |
 | Connections | `unknown_node`, `unknown_port`, `incompatible_type`, `port_in_use`, `missing_input`, `ambiguous_order`, `cycle` |
 | Collapsing into a subpipeline | `not_linear`, `mixed_engines`, `own_error_rule`, `frozen_node`, `live_component`, `bound_values`, `conflicting_datasets`, `invalid_request` and the codes of nodes and connections |
-| Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result, or `checks_failed` when its table does not meet a critical rule |
+| Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result, or `checks_failed` when its table does not meet a critical rule. `run_round`: also `no_rounds`, `unknown_round`, `inputs_failed`, `cancelled` |
 | Taking a snapshot | `invalid_request`, `no_data`, `not_kept`, `fallback_used`, `changed`, `snapshot_failed` |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish`; `publish_table`: `not_publishable`, `no_data`, `not_kept`, `snapshot_failed` |

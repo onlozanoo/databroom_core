@@ -1,11 +1,16 @@
 """What of a node can take its value from somewhere else, and how the value gets there.
 
 A binding (``node["bindings"][target]``) goes either into a parameter of the operation that holds one value (a number, a
-text, a column…), or into a name that the expressions of the node use. What holds an expression, a list or an object
-takes none: a value is always a value, and never read as an expression.
+text, a column…), or into a name that the expressions of the node use. What holds an expression takes none: a value is
+always a value, and never read as an expression.
 
-The nodes that decide (``if``, ``switch``) or check (``assert``) take values too, which can also be a measure of the
-table they get. Theirs stay in ``bindings``, written as constants once they are known.
+The collections that a loop gives (:mod:`databroom.workflow.collected`) go where several values do: a list in what
+lists columns or values and in the names used with ``in``, and a dictionary in what says which value takes the place of
+each one.
+
+The nodes that decide (``if``, ``switch``), check (``assert``) or show something (``show``) take values too, which can
+also be a measure of the table they get. Theirs, and that of a ``collection``, stay in ``bindings``, written as
+constants once they are known.
 """
 
 import copy
@@ -15,24 +20,43 @@ from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Set,
 
 from databroom.core import custom, macros, pipeline_io, registry
 from databroom.core.expr import ExpressionError, bind_names, free_names, parse_expression
+from databroom.workflow.collected import COLLECTION, DICT_TYPES, LIST_TYPES, dict_of, item_type, list_of, sample_of
 from databroom.workflow.decisions import DATUM, DATUM_TYPES, DECISION_KINDS, expressions_of, names_of
 from databroom.workflow.model import PARAMETER_TYPES, type_of
+from databroom.workflow.show import SHOW, names_shown
 
 ASSERT = "assert"
-# The kinds whose values may be a measure of the table they get, and stay in their "bindings"
-MEASURING_KINDS = (*DECISION_KINDS, ASSERT)
+# The kinds whose values may be a measure of the table they get
+MEASURING_KINDS = (*DECISION_KINDS, ASSERT, SHOW)
+# The kinds whose values stay in their "bindings"
+KEEPING_KINDS = (*MEASURING_KINDS, COLLECTION)
+COLLECTED = "value"  # what a "collection" takes
 
 # The types that each kind of parameter of an operation takes
 _KIND_TYPES = {"int": ("integer",), "float": ("float", "integer"), "bool": ("bool",), "str": ("string",),
                "column": ("string",), "new_column": ("string",), "any": ("float", "integer", "string", "bool")}
 # A value of each type, to check an expression before the real one is known
-SAMPLES = {"float": 1.0, "integer": 1, "string": "2000-01-01", "bool": True, "date": "2000-01-01"}
+SAMPLES: Dict[str, Any] = {"float": 1.0, "integer": 1, "string": "2000-01-01", "bool": True, "date": "2000-01-01"}
+SAMPLES.update({kind: sample_of(kind, SAMPLES) for kind in (*LIST_TYPES, *DICT_TYPES)})
+_TEXTS, _TEXT_TO_TEXT = (list_of("string"),), (dict_of("string", "string"),)
+# The parameters of the catalog that hold several values, besides those that list columns, and what they take
+_SEVERAL = {("bin_values", "edges"): (list_of("float"), list_of("integer")), ("bin_values", "labels"): _TEXTS,
+            ("select_columns", "dtypes"): _TEXTS, ("rename_columns", "mapping"): _TEXT_TO_TEXT,
+            ("cast_types", "types"): _TEXT_TO_TEXT, ("cast_types", "formats"): _TEXT_TO_TEXT,
+            ("replace_values", "mapping"): DICT_TYPES}
 
 Change = Callable[[str], str]
 
 
 def accepted_types(spec: registry.OperationSpec, param: registry.Param) -> Tuple[str, ...]:
-    """The types of value a parameter can be given; none when it does not hold a single value."""
+    """The types of value a parameter can be given; none when it holds something that is not a value."""
+    if param.kind == "columns":
+        return _TEXTS
+    if registry.exists(spec.name) and registry.get(spec.name) is spec:
+        if (spec.name, param.name) in _SEVERAL:
+            return _SEVERAL[spec.name, param.name]
+    elif param.kind in ("list", "mapping"):  # of a function or a macro of the user
+        return LIST_TYPES if param.kind == "list" else DICT_TYPES
     if param.kind == "choice":
         return tuple(kind for kind in PARAMETER_TYPES if kind in {type_of(choice) for choice in param.choices})
     found = _KIND_TYPES.get(param.kind, ())
@@ -145,21 +169,27 @@ def _steps(node: Mapping[str, Any]) -> List[Dict[str, Any]]:
 class Takes:
     """What a node can be given: the ``params`` of its operation (none in a subpipeline, whose steps have their own),
     those that have a value already (``filled``) and the ``names`` that its expressions use, in all its steps, with the
-    ``types`` that they take when it is not any."""
+    ``types`` that they take: any, and a list where they are used with ``in``."""
 
     spec: Optional[registry.OperationSpec]
     params: Dict[str, registry.Param]
     filled: FrozenSet[str]
     names: FrozenSet[str]
-    types: Tuple[str, ...] = tuple(SAMPLES)
+    types: Tuple[str, ...] = (*PARAMETER_TYPES, *LIST_TYPES)
 
 
 def _taken_to_look(node: Mapping[str, Any]) -> Takes:
-    """What a node that decides or checks can be given."""
+    """What a node that keeps its values in its bindings can be given."""
     if node["kind"] in DECISION_KINDS:
         names = names_of(node)
         by_value = names == {DATUM} and node["config"].get("mode") == DATUM
-        return Takes(None, {}, frozenset(), frozenset(names), DATUM_TYPES if by_value else tuple(SAMPLES))
+        return Takes(None, {}, frozenset(), frozenset(names), DATUM_TYPES if by_value else PARAMETER_TYPES)
+    if node["kind"] == SHOW:
+        return Takes(None, {}, frozenset(), frozenset(names_shown(node["config"].get("text"))), tuple(SAMPLES))
+    if node["kind"] == COLLECTION:
+        kind = node["config"].get("type")
+        return Takes(None, {}, frozenset(), frozenset({COLLECTED}), PARAMETER_TYPES if kind not in PARAMETER_TYPES
+                     else ("float", "integer") if kind == "float" else (kind,))
     names = set()
 
     def collect(text: str) -> str:
@@ -167,7 +197,7 @@ def _taken_to_look(node: Mapping[str, Any]) -> Takes:
         return text
 
     change_checks(node["config"].get("checks"), collect)
-    return Takes(None, {}, frozenset(), frozenset(names))
+    return Takes(None, {}, frozenset(), frozenset(names), PARAMETER_TYPES)
 
 
 def unreadable(node: Mapping[str, Any]) -> Optional[str]:
@@ -188,7 +218,7 @@ def unreadable(node: Mapping[str, Any]) -> Optional[str]:
 
 def takes(node: Mapping[str, Any]) -> Optional[Takes]:
     """What a node can be given, or ``None`` when what it does cannot be read."""
-    if node["kind"] in MEASURING_KINDS:
+    if node["kind"] in KEEPING_KINDS:
         return _taken_to_look(node)
     try:
         if node["kind"] == "subpipeline":
@@ -206,15 +236,32 @@ def literal(kind: Optional[str], value: Any) -> Any:
     """What a JSON value of a type is in an expression."""
     if value is None:
         return None
+    if kind in LIST_TYPES:  # a missing value is never in a list
+        return [literal(item_type(kind), item) for item in value["items"] if item is not None]
     if kind == "date":
         return datetime.date.fromisoformat(value)
     return float(value) if kind == "float" else value
 
 
+def _filled(param: registry.Param, kind: Optional[str], value: Any) -> Any:
+    """What a JSON value of a type is in a parameter."""
+    if value is None:
+        return None
+    if kind in LIST_TYPES:
+        return list(value["items"])
+    if kind in DICT_TYPES:
+        if param.kind != "mapping":
+            return [list(item) for item in value["items"]]  # its keys may not be texts
+        return {"null" if key is None else str(key): item for key, item in value["items"]}
+    if kind == "date":
+        return {"date": value}
+    return float(value) if kind == "float" else value
+
+
 def with_values(node: Mapping[str, Any], values: Mapping[str, Tuple[Optional[str], Any]]) -> Dict[str, Any]:
     """The node with ``values`` (target -> its type and the value) in their place, and without those bindings. One that
-    decides or checks has them in its bindings, as constants."""
-    if node["kind"] in MEASURING_KINDS:
+    keeps them in its bindings has them there, as constants."""
+    if node["kind"] in KEEPING_KINDS:
         return {**node, "bindings": {**(node.get("bindings") or {}), **{
             name: {"value": value, **({"type": kind} if kind else {})} for name, (kind, value) in values.items()}}}
     found = takes(node)
@@ -234,8 +281,7 @@ def with_values(node: Mapping[str, Any], values: Mapping[str, Tuple[Optional[str
         own = {key: _changed(found.spec, key, value, change) for key, value in _own(node)[1].items()}
         for name, (kind, value) in values.items():
             if name in found.params:
-                own[name] = {"date": value} if kind == "date" and value is not None else (
-                    float(value) if kind == "float" and value is not None else value)
+                own[name] = _filled(found.params[name], kind, value)
         if node["kind"] == "custom":
             config["kwargs"] = {**config.get("kwargs", {}), "params": own}
         else:

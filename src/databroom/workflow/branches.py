@@ -1,4 +1,5 @@
-"""What the decisions of a workflow leave out, and the nodes where its branches come together again.
+"""What the decisions of a workflow leave out, and the nodes where its branches come together again. (An output of a
+loop that none of its rounds gave anything for leaves out what comes after it, as if it were a branch.)
 
 A node that lacks something it needs because a decision chose another output is left out too, and so is what only feeds
 nodes left out: nothing is computed that nobody will use. Two nodes say that they can go on without a branch: a
@@ -39,8 +40,8 @@ def _is_table(edge: Mapping[str, Any]) -> bool:
 
 @dataclass(frozen=True)
 class Omission:
-    """Why a node is left out: ``decision`` chose another output than ``port``. ``inside``: the decision next to the
-    node is one of those left out, so that nobody asked it."""
+    """Why a node is left out: ``decision`` chose another output than ``port``, or is a loop that gave nothing there.
+    ``inside``: the decision next to the node is one of those left out, so that nobody asked it."""
 
     decision: str
     port: str
@@ -56,7 +57,7 @@ class Branches:
 
     def __init__(self, nodes: Mapping[str, Mapping[str, Any]], order: Sequence[str], into: Edges,
                  planned: Iterable[str], asked: Iterable[str] = (), shown: Optional[str] = None):
-        self._nodes, self._order, self._into = nodes, order, into
+        self.nodes, self._order, self._into = nodes, order, into
         self._asked, self._shown = set(asked), shown
         self._users: Dict[str, List[str]] = {node_id: [] for node_id in planned}
         for node_id in self._users:
@@ -64,24 +65,34 @@ class Branches:
                 if edge["from"]["node"] in self._users:
                     self._users[edge["from"]["node"]].append(node_id)
         self.chosen: Dict[str, str] = {}  # decision -> the output it chose
-        self._supposed: Dict[str, str] = {}  # the same, where the preview goes on as if it were another
+        self._empty: Dict[str, Set[str]] = {}  # loop -> its outputs that gave nothing
+        self._supposed: Dict[str, str] = {}  # the same as ``chosen``, where the preview goes on as if it were another
         self._left: Dict[str, Omission] = {}
         self._really: Dict[str, Omission] = {}
 
     def undecided(self) -> "Branches":
         """The same, when nothing is known of what the decisions choose."""
         found = copy.copy(self)
-        found.chosen, found._supposed, found._left, found._really = {}, {}, {}, {}
+        found.chosen, found._empty, found._supposed, found._left, found._really = {}, {}, {}, {}, {}
         return found
 
     def decided(self, node_id: str, port: str) -> None:
         """A decision chose one of its outputs."""
         self.chosen[node_id] = port
+        self._update()
+
+    def gave_nothing(self, node_id: str, ports: Iterable[str]) -> None:
+        """A loop is done, and none of its rounds gave anything for some of its outputs."""
+        self._empty[node_id] = set(ports)
+        self._update()
+
+    def _update(self) -> None:
         before = dict(self._supposed)
         lost = self._lacking({**self.chosen, **self._supposed})
         while self._shown in lost:
             omission = lost[self._shown]
-            if omission.decision in self._supposed:  # it would need two branches of the same decision
+            if omission.decision in self._supposed or omission.decision in self._empty:
+                # it would need two branches of the same decision, or something that there is not
                 self._supposed = before
                 lost = self._lacking({**self.chosen, **self._supposed})
                 break
@@ -102,18 +113,20 @@ class Branches:
         """Whether something comes through a connection."""
         return self._lost(edge, self._left, {**self.chosen, **self._supposed}) is None
 
-    @staticmethod
-    def _lost(edge: Mapping[str, Any], left: Mapping[str, Omission], chosen: Mapping[str, str]) -> Optional[Omission]:
+    def _lost(self, edge: Mapping[str, Any], left: Mapping[str, Omission],
+              chosen: Mapping[str, str]) -> Optional[Omission]:
         origin, port = edge["from"]["node"], edge["from"]["port"]
         if origin in left:
             return left[origin]
+        if port in self._empty.get(origin, ()):
+            return Omission(origin, port)
         return Omission(origin, port) if origin in chosen and chosen[origin] != port else None
 
     def _lacking(self, chosen: Mapping[str, str]) -> Dict[str, Omission]:
         """The nodes that lack something they need."""
         found: Dict[str, Omission] = {}
         for node_id in self._order:
-            node = self._nodes[node_id]
+            node = self.nodes[node_id]
             tables: List[Optional[Omission]] = []
             omission: Optional[Omission] = None
             for edge in self._into.get(node_id, ()):
