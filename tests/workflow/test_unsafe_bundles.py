@@ -216,14 +216,16 @@ def test_a_wrong_manifest_is_told(tmp_path, manifest, code):
     refused(craft(tmp_path / "x.broomflow", **manifest), code, tmp_path)
 
 
-@pytest.mark.parametrize("content", [b"", b"a,b\n1,2\n", b"PK\x03\x04 and nothing else", b"PK\x05\x06" + b"\0" * 18])
+@pytest.mark.parametrize("content", [b"", b"a,b\n1,2\n", b"PK\x03\x04 and nothing else", b"PK\x05\x06" + b"\0" * 18],
+                         ids=["empty", "a table", "cut", "an empty ZIP"])
 def test_what_is_not_a_bundle_is_told(tmp_path, content):
     (tmp_path / "x.broomflow").write_bytes(content)
     refused(tmp_path / "x.broomflow", "not_a_bundle", tmp_path)
 
 
 @pytest.mark.parametrize("content, code", [(b"\xff\xfe", "invalid_bundle"), (b"[1]", "not_a_bundle"),
-                                           (b"[" * 100_000, "invalid_bundle"), (b"{", "invalid_bundle")])
+                                           (b"[" * 100_000, "invalid_bundle"), (b"{", "invalid_bundle")],
+                         ids=["no text", "a list", "too deep", "cut"])
 def test_a_manifest_that_cannot_be_read_is_told(tmp_path, content, code):
     with zipfile.ZipFile(tmp_path / "x.broomflow", "w") as made:
         made.writestr("manifest.json", content)
