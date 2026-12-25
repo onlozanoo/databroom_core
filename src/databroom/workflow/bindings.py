@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 
 from databroom.core import custom, macros, pipeline_io, registry
-from databroom.core.expr import bind_names, free_names
-from databroom.workflow.decisions import DATUM, DATUM_TYPES, DECISION_KINDS, names_of
+from databroom.core.expr import ExpressionError, bind_names, free_names, parse_expression
+from databroom.workflow.decisions import DATUM, DATUM_TYPES, DECISION_KINDS, expressions_of, names_of
 from databroom.workflow.model import PARAMETER_TYPES, type_of
 
 ASSERT = "assert"
@@ -168,6 +168,22 @@ def _taken_to_look(node: Mapping[str, Any]) -> Takes:
 
     change_checks(node["config"].get("checks"), collect)
     return Takes(None, {}, frozenset(), frozenset(names))
+
+
+def unreadable(node: Mapping[str, Any]) -> Optional[str]:
+    """What is wrong with the first expression that cannot be read of a node that decides or checks: its names are not
+    known."""
+    texts: List[str] = []
+    if node["kind"] in DECISION_KINDS:
+        texts = expressions_of(node)
+    elif node["kind"] == ASSERT:
+        change_checks(node["config"].get("checks"), lambda text: (texts.append(text), text)[1])
+    for text in texts:
+        try:
+            parse_expression(text)
+        except ExpressionError as exc:
+            return str(exc)
+    return None
 
 
 def takes(node: Mapping[str, Any]) -> Optional[Takes]:

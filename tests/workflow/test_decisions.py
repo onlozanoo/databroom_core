@@ -8,7 +8,7 @@ import pytest
 
 from databroom import workflow as wf
 from tests.workflow.bound import declared, of, param, value
-from tests.workflow.branching import (ROWS, branch, by_conditions, by_value, failed, if_, measured, ran, run)
+from tests.workflow.branching import (ROWS, assert_, branch, by_conditions, by_value, failed, if_, measured, ran, run)
 from tests.workflow.graphs import codes, edge, flow, join, operation, output, source
 from tests.workflow.runs import loans, statuses
 
@@ -110,6 +110,14 @@ def test_a_wrong_configuration(node, code):
     workflow = flow([source("s"), node], [edge("s", "d")])
     found = [item for item in codes(workflow)]
     assert found == ([] if code is None else [(code, "d")])
+
+
+@pytest.mark.parametrize("node", [
+    if_("d", "n_rows >", n_rows=ROWS), by_conditions("d", {"n_rows": ROWS}, a="n_rows > 1", b="n_rows = 2"),
+    assert_("d", {"type": "table", "expr": "n_rows >", "severity": "critical"}, n_rows=ROWS)])
+def test_what_cannot_be_read_is_said_before_its_values(node):
+    problem, = wf.check_graph(flow([source("s"), node], [edge("s", "d")]))
+    assert problem.code == "invalid_config" and "yntax" in problem.message and "nothing uses" not in problem.message
 
 
 def test_a_measure_is_only_for_nodes_that_look_at_their_table():

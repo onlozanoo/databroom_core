@@ -284,7 +284,8 @@ def take_snapshot(result: Any, node_id: str, folder: Any, *, base_dir: Any = Non
         base_dir: the folder of the workflow's file: ``path`` is relative to it. Without it, ``path`` is absolute.
 
     Raises:
-        WorkflowError: ``invalid_request`` (a preview, an output or a node that gave a snapshot already), ``no_data`` or
+        WorkflowError: ``invalid_request`` (a preview, a node that gives the table it gets, as an output or one that
+            decides or checks, or one that gave a snapshot already), ``no_data`` or
             ``not_kept`` (see :meth:`RunResult.data`), ``fallback_used`` (the node, or one before it, failed and
             something else was used in its place), ``changed`` (a file it comes from is not the one that was read) or
             ``snapshot_failed`` (the table cannot be written).
@@ -295,6 +296,9 @@ def take_snapshot(result: Any, node_id: str, folder: Any, *, base_dir: Any = Non
         raise WorkflowError("invalid_request", "A snapshot holds every row: take it from a full run", node_id)
     if node.get("kind") == "output":
         raise WorkflowError("invalid_request", f"Node '{node_id}': an output gives the table it gets; freeze the node "
+                                               "before it", node_id)
+    if node.get("kind") in (*DECISION_KINDS, ASSERT):
+        raise WorkflowError("invalid_request", f"Node '{node_id}' has to look at the table each time; freeze the node "
                                                "before it", node_id)
     if "snapshot" in node:
         raise WorkflowError("invalid_request", f"Node '{node_id}' gave its snapshot in this run: run it live to take "

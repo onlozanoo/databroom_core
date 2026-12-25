@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import pandas as pd
 
 from databroom.core.expr import ExpressionError, bind_names, columns_used, evaluate_pandas, free_names, parse_expression
-from databroom.workflow.bindings import SAMPLES, accepted_types, literal, takes, with_values
+from databroom.workflow.bindings import SAMPLES, accepted_types, literal, takes, unreadable, with_values
 from databroom.workflow.model import (WorkflowDefinition, WorkflowError, parse_parameters, parse_workflow, type_of,
                                       value_problem)
 
@@ -196,6 +196,9 @@ def target_types(node: Mapping[str, Any], target: str) -> Optional[Tuple[str, ..
                                                   "can", node["id"])
         return types
     if target not in found.names:
+        problem = unreadable(node)
+        if problem is not None:
+            raise WorkflowError("invalid_config", f"Node '{node['id']}': {problem}", node["id"])
         raise WorkflowError("invalid_config", f"Node '{node['id']}': nothing uses the value given to '{target}': it is "
                                               "neither a parameter of the operation nor a name in its expressions",
                             node["id"])
