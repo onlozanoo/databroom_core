@@ -122,8 +122,12 @@ def parse_workflow(document: Mapping[str, Any]) -> WorkflowDefinition:
 
 def load_workflow(path) -> WorkflowDefinition:
     """Read a workflow file. A newer format version raises ``unsupported_version``; the file is never changed."""
+    content = Path(path).read_bytes()
+    if content.startswith(b"PK\x03\x04"):
+        raise WorkflowError("invalid_format", f"'{path}' is not a workflow file but a bundle, or another ZIP: take out "
+                                              "what it has first (databroom workflow extract)")
     try:
-        document = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        document = json.loads(content.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise WorkflowError("invalid_format", f"Not a workflow file: {exc}") from exc
     return parse_workflow(document)

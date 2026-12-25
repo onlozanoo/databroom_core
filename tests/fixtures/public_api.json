@@ -110,6 +110,17 @@
    "<input_file>",
    "<pipeline_file>"
   ],
+  "workflow bundle": [
+   "--component",
+   "--data",
+   "--input",
+   "--output",
+   "--overwrite",
+   "--snapshots",
+   "-i",
+   "-o",
+   "<workflow_file>"
+  ],
   "workflow code": [
    "--allow-partial-code",
    "--component",
@@ -130,6 +141,13 @@
    "-o",
    "-p",
    "<workflow_file>"
+  ],
+  "workflow extract": [
+   "<bundle_file>",
+   "<folder>"
+  ],
+  "workflow inspect": [
+   "<bundle_file>"
   ],
   "workflow run": [
    "--allow-partial",
@@ -4313,6 +4331,80 @@
    }
   },
   "databroom.workflow": {
+   "BUNDLE_SUFFIX": {
+    "kind": "constant",
+    "type": "str",
+    "value": "'.broomflow'"
+   },
+   "Bundle": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, source, kind, name, main, files, created_at='', written_by=<factory>, requires=(), functions=(), python=None, packages=())"
+     },
+     "created_at": {
+      "kind": "attribute",
+      "value": "''"
+     },
+     "functions": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "missing_packages": {
+      "kind": "method",
+      "signature": "(self)"
+     },
+     "packages": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "python": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "read": {
+      "kind": "method",
+      "signature": "(self, path, max_bytes=20000000)"
+     },
+     "requires": {
+      "kind": "attribute",
+      "value": "()"
+     },
+     "size_bytes": {
+      "kind": "property"
+     },
+     "to_dict": {
+      "kind": "method",
+      "signature": "(self)"
+     }
+    }
+   },
+   "BundleFile": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, path, role, bytes, sha256)"
+     }
+    }
+   },
+   "BundleItem": {
+    "bases": [],
+    "kind": "class",
+    "members": {
+     "__init__": {
+      "kind": "method",
+      "signature": "(self, path, role, content, sha256=None)"
+     },
+     "sha256": {
+      "kind": "attribute",
+      "value": "None"
+     }
+    }
+   },
    "CACHE_POLICIES": {
     "kind": "constant",
     "type": "tuple",
@@ -4834,6 +4926,18 @@
      }
     }
    },
+   "bundle_path": {
+    "kind": "function",
+    "signature": "(folder, name, taken=())"
+   },
+   "bundle_workflow": {
+    "kind": "function",
+    "signature": "(workflow, path, *, base_dir=None, inputs=None, components=None, data=False, snapshots=False, extra=(), written_by=None, overwrite=False, cancel=None)"
+   },
+   "bundled_workflow": {
+    "kind": "function",
+    "signature": "(bundle)"
+   },
    "check_graph": {
     "kind": "function",
     "signature": "(workflow, node_ids=None)"
@@ -4861,6 +4965,10 @@
    "export_order": {
     "kind": "function",
     "signature": "(workflow, *, scope='all', targets=())"
+   },
+   "extract_bundle": {
+    "kind": "function",
+    "signature": "(path, folder, *, cancel=None)"
    },
    "graph_notices": {
     "kind": "function",
@@ -4926,6 +5034,10 @@
     "kind": "function",
     "signature": "(result, node_id, folder, *, allow_partial=False)"
    },
+   "read_bundle": {
+    "kind": "function",
+    "signature": "(path)"
+   },
    "read_component": {
     "kind": "function",
     "signature": "(path)"
@@ -4982,6 +5094,10 @@
     "kind": "function",
     "signature": "(workflow, node_id, content, *, component_id=None, mode='pinned', name=None)"
    },
+   "used_packages": {
+    "kind": "function",
+    "signature": "(sources)"
+   },
    "validate_graph": {
     "kind": "function",
     "signature": "(workflow, node_ids=None)"
@@ -4994,6 +5110,10 @@
     "kind": "function",
     "signature": "(workflow, language='python', *, inputs=None, parameters=None, scope='all', targets=(), strict=True, engine=None, base_dir=None, components=None, project_parameters=None, global_parameters=None, sql_tables=None, sql_order_column=None, names=None, default_engine=None, cancel=None)"
    },
+   "workflow_files": {
+    "kind": "function",
+    "signature": "(workflow, *, base_dir=None, inputs=None, components=None)"
+   },
    "workflow_schema": {
     "kind": "function",
     "signature": "()"
@@ -5001,6 +5121,10 @@
    "working_engine": {
     "kind": "function",
     "signature": "(engine, inputs)"
+   },
+   "write_bundle": {
+    "kind": "function",
+    "signature": "(path, items, *, kind, name, main, requires=(), functions=(), python=None, packages=(), written_by=None, overwrite=False, cancel=None)"
    }
   }
  },

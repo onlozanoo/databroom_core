@@ -2,7 +2,7 @@
 
 import json
 import sys
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
@@ -225,6 +225,113 @@ def code_command(
         typer.echo(f"Note: {note}", err=True)
     if output is not None:
         console.print(f"Written: {escape(str(output))}", style="green", soft_wrap=True)
+
+
+def _size(count: int) -> str:
+    size, unit = float(count), "bytes"
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if size < 1000 or unit == "GB":
+            break
+        size /= 1000
+    return f"{size:.0f} {unit}" if unit == "bytes" else f"{size:.1f} {unit}"
+
+
+_NEEDED = {"data": "the data '{name}'", "snapshot": "the snapshot of '{name}'",
+           "component": "the latest version of '{name}' (--component {id}=PATH)",
+           "parameter": "a value for the parameter '{name}' (--param {name}=VALUE)"}
+
+
+def _describe(bundle, missing: bool) -> None:
+    """What a bundle has and what it needs. ``missing``: say which packages are not installed here too."""
+    table = Table(title=escape(f"{bundle.name} ({bundle.kind})"))
+    for title in ("File", "What it is", "Size"):
+        table.add_column(title, justify="right" if title == "Size" else "left", overflow="fold")
+    for file in bundle.files:
+        table.add_row(escape(file.path), escape(file.role), _size(file.bytes))
+    console.print(table)
+    lines = []
+    for item in bundle.requires:
+        name, file = str(item["name"]), item.get("file")
+        if item.get("kind") == "data" and not file:
+            text = f"the data '{name}' (--input {name}=PATH)"
+        else:
+            text = _NEEDED.get(str(item.get("kind")), "'{name}'").format(name=name, id=item.get("id"))
+        lines.append(text + (f": {file}" if file else ""))
+    if lines:
+        console.print("It does not have, and needs:", style="yellow")
+        for line in lines:
+            console.print(f"  - {escape(line)}", soft_wrap=True)
+    if bundle.functions:
+        names = ", ".join(str(item["name"]) for item in bundle.functions)
+        console.print(escape(f"It carries Python functions, which only run with --trust-code: {names}"),
+                      style="yellow", soft_wrap=True)
+    lost = [str(item["module"] or item["name"]) for item in bundle.missing_packages()] if missing else []
+    if lost and bundle.functions:
+        console.print(escape(f"Packages they use that are not installed here: {', '.join(lost)}"), style="yellow",
+                      soft_wrap=True)
+
+
+@contextmanager
+def _explained():
+    from databroom.workflow import WorkflowError
+
+    try:
+        yield
+    except WorkflowError as exc:
+        console.print(f"Error ({exc.code}): {escape(exc.message)}", style="red", soft_wrap=True)
+        raise typer.Exit(1) from exc
+    except OSError as exc:
+        console.print(f"Error: {escape(str(exc))}", style="red", soft_wrap=True)
+        raise typer.Exit(1) from exc
+
+
+@workflow_app.command("bundle")
+def bundle_command(
+    workflow_file: Path = typer.Argument(..., help="Workflow file (databroom-workflow JSON)"),
+    output: Path = typer.Option(..., "--output", "-o", help="The bundle: a .broomflow file"),
+    input_: Optional[List[str]] = typer.Option(None, "--input", "-i", help="Data of a source: NAME=PATH (repeatable)"),
+    component: Optional[List[str]] = typer.Option(None, "--component",
+                                                  help="Latest version of a pipeline, function or macro the workflow "
+                                                       "follows, to put it in: ID=PATH (repeatable)"),
+    data: bool = typer.Option(False, "--data", help="Put in the files that its sources read"),
+    snapshots: bool = typer.Option(False, "--snapshots",
+                                   help="Put in the snapshots of its nodes and those that its pipelines carry"),
+    overwrite: bool = typer.Option(False, "--overwrite", help="Replace the bundle if it exists"),
+):
+    """Put a workflow in one file, to send it. Its data only goes in when it is asked."""
+    from databroom import workflow as wf
+
+    inputs, versions = _pairs(input_, "--input"), _pairs(component, "--component")
+    with _explained():
+        bundle = wf.bundle_workflow(
+            wf.load_workflow(workflow_file), output, base_dir=workflow_file.parent, inputs=inputs, data=data,
+            components={key: wf.read_component(path) for key, path in versions.items()}, snapshots=snapshots,
+            overwrite=overwrite)
+        _describe(bundle, missing=False)
+        console.print(f"Written: {escape(str(output))} ({_size(output.stat().st_size)})", style="green", soft_wrap=True)
+
+
+@workflow_app.command("inspect")
+def inspect_command(bundle_file: Path = typer.Argument(..., help="Bundle (.broomflow)")):
+    """Say what a bundle has and what it needs. Nothing in it is run or written."""
+    from databroom import workflow as wf
+
+    with _explained():
+        _describe(wf.read_bundle(bundle_file), missing=True)
+
+
+@workflow_app.command("extract")
+def extract_command(bundle_file: Path = typer.Argument(..., help="Bundle (.broomflow) of a workflow"),
+                    folder: Path = typer.Argument(..., help="Folder for its files: a new one, or empty")):
+    """Take the files of a bundle out to a folder, once they are checked. Nothing in it is run."""
+    from databroom import workflow as wf
+
+    with _explained():
+        bundle = wf.read_bundle(bundle_file)
+        wf.bundled_workflow(bundle)  # a project is for Databroom GUI
+        bundle = wf.extract_bundle(bundle_file, folder)
+        _describe(bundle, missing=True)
+        console.print(f"Written: {escape(str(folder / bundle.main))}", style="green", soft_wrap=True)
 
 
 def _check_file(path: Path, what: str, others: List, overwrite: bool) -> None:

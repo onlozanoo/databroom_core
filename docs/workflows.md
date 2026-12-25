@@ -921,6 +921,73 @@ flow = workflow.with_export_order(flow, "assisted", ["n_loans"])     # another w
   that had to wait for something they depend on. `changed` says whether there was any.
 - The nodes inside a loop go in the automatic order.
 
+## Bundles
+
+A **bundle** (`.broomflow`) is a workflow in one file, to send it or to keep it. It has the workflow with the pipelines,
+macros and functions of its nodes, each at its exact version, and only when you ask for it the data:
+
+```bash
+databroom workflow bundle monthly.json -o monthly.broomflow                      # the workflow alone
+databroom workflow bundle monthly.json -o monthly.broomflow --data --snapshots -i loans=loans.csv
+databroom workflow inspect monthly.broomflow        # what it has, what it needs and the code it carries
+databroom workflow extract monthly.broomflow may/   # to a new folder; then: databroom workflow run may/workflow.json
+```
+
+```python
+workflow.workflow_files(flow, base_dir="flows")     # the files that could go in it, with their size
+sent = workflow.bundle_workflow(flow, "monthly.broomflow", base_dir="flows", data=True, snapshots=True)
+sent.requires                                       # what it does not have, such as a file that was not there
+
+got = workflow.read_bundle("monthly.broomflow")     # nothing is written, run or installed
+got.files, got.requires, got.functions, got.missing_packages()
+workflow.bundled_workflow(got)                      # the workflow, to look at it
+workflow.extract_bundle("monthly.broomflow", "may") # every file is checked; may/workflow.json is ready to run
+```
+
+| | What it is | Goes in it |
+|---|---|---|
+| `workflow` | the workflow, with what its nodes carry | always |
+| `data` | the files that its sources and their histories read | with `data=True` |
+| `snapshot` | the snapshots of frozen nodes, and those that pipelines and histories carry | with `snapshots=True` |
+
+- **What is left out** is in `requires`: `data` and `snapshot` with the place in the bundle where the `file` would be (put
+  it there once the bundle is taken out, or give another one with `inputs`), a live `component` whose version was not
+  given in `components`, and a `parameter` without a value. The folders of your computer are not written.
+- **Never in one:** permissions to run code, caches, environments, and pickle files, which run code when they are read.
+  Look at what the workflow itself says before you send it: the values of its parameters, its notes and the code of its
+  functions go with it.
+- `packages` lists what its functions import, with the versions they were used with. Nothing is installed:
+  `missing_packages()` says which ones are not here.
+
+**A bundle that comes from somewhere else** is not trusted. Opening it runs nothing, and its functions still need
+[permission](custom-operations.md) (`--trust-code`). It is refused whole, and nothing is left on the disk, when:
+
+- a name leads out of the folder, is hidden, is one that Windows keeps for itself or is the same as another one, or
+  something in it is not a plain file (`unsafe_bundle`);
+- it has a file that its manifest does not list, or would unpack to far more than it takes (`unsafe_bundle`);
+- its workflow reads a file that is not in its folder, such as `C:\…` or `\\server\…` (`unsafe_bundle`);
+- a file is missing, or is not the one that was listed, by its SHA-256 (`invalid_bundle`);
+- it is of a newer format (`unsupported_version`).
+
+It is taken out only to a new or empty folder. The SHA-256 says that it is as it was written, not who wrote it.
+
+### The file
+
+It is a ZIP with a `manifest.json` that lists every other file:
+
+```json
+{"format": "databroom-bundle", "version": 1, "kind": "workflow", "name": "Monthly", "created_at": "2026-12-25T16:40:00.000+00:00",
+ "written_by": {"databroom": "1.0.2"}, "main": "workflow.json",
+ "files": [{"path": "workflow.json", "role": "workflow", "bytes": 5120, "sha256": "5a…"},
+           {"path": "data/loans.csv", "role": "data", "bytes": 81920, "sha256": "c1…"}],
+ "requires": [{"kind": "data", "name": "clients", "file": "data/clients.csv", "nodes": ["n_clients"]}],
+ "functions": [{"name": "clean_phone", "sha256": "77…"}],
+ "python": "3.11.9", "packages": [{"name": "scikit-learn", "module": "sklearn", "version": "1.5.0"}]}
+```
+
+`write_bundle` writes one of any other `kind` (Databroom GUI has one for whole projects), with the same checks when it is
+read.
+
 ## Errors
 
 `workflow.WorkflowError` is a `ValueError` with a `code` and, when it is about one of them, its `node_id` and
@@ -938,4 +1005,5 @@ connection:
 | Planning and running | `invalid_request`, `unsupported_capability`, `unresolved_source`, `snapshot_missing`, `no_data`, `not_kept`; a node that fails is `execution_failed` in the result, or `checks_failed` when its table does not meet a critical rule. `run_round`: also `no_rounds`, `unknown_round`, `inputs_failed`, `cancelled` |
 | Taking a snapshot | `invalid_request`, `no_data`, `not_kept`, `fallback_used`, `changed`, `snapshot_failed` |
 | Writing its code | `untranslatable` (its `problems` are the nodes and the reasons), `invalid_order`, `cancelled` and the codes of planning |
+| Bundles | `not_a_bundle`, `unsafe_bundle`, `invalid_bundle`, `unsupported_version`, `file_exists`, `invalid_target`, `protected_path`, `changed` (a snapshot is not the one that was recorded), `invalid_request`, `cancelled` |
 | Publishing | `not_publishable`, `unknown_output`, `invalid_target`, `protected_path`, `file_exists`, `cancelled`, `write_failed`, `partial_publish`; `publish_table`: `not_publishable`, `no_data`, `not_kept`, `snapshot_failed` |
