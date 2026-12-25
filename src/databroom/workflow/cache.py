@@ -12,14 +12,14 @@ import json
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Dict, Hashable, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Hashable, List, Mapping, Optional, Sequence, Tuple
 
 from databroom.core import engine as eng
 from databroom.core import memory
 from databroom.core.memory import frame_buffers
 from databroom.workflow.bindings import links
 from databroom.workflow.limits import AUTO, DISK, MB, MEMORY, RunLimits
-from databroom.workflow.model import WorkflowDefinition
+from databroom.workflow.model import FOR_EACH, WorkflowDefinition
 from databroom.workflow.parameters import own_values
 
 if TYPE_CHECKING:
@@ -53,13 +53,32 @@ def _followed(node: Dict[str, Any]) -> Dict[str, Any]:
     return {"component": component["id"]} if component.get("mode") == "live" else {}
 
 
+def _nodes(nodes: Sequence[Dict[str, Any]]) -> List[List[Any]]:
+    """What the nodes of a graph do, in the order of their ids."""
+    return sorted(([node["id"], node["kind"], config_of(node), node.get("bindings") or {},
+                    *_alternative(node).values(),
+                    *([{"snapshot": node["snapshot"]["sha256"]}] if "snapshot" in node else []),
+                    *([_followed(node)] if _followed(node) else [])]
+                   for node in nodes), key=lambda item: item[0])
+
+
+def config_of(node: Mapping[str, Any]) -> Dict[str, Any]:
+    """What the configuration of a node says that it does: of a loop, what is inside too, without how many times each
+    node is tried, where its result is kept or the order in which they are written."""
+    config = node["config"]
+    if node["kind"] != FOR_EACH or not isinstance(config.get("body"), dict):
+        return config
+    body = config["body"]
+    edges = sorted(body["edges"], key=lambda edge: (edge["to"]["node"], edge["to"]["port"], edge.get("order", 0),
+                                                    edge["id"]))
+    return {**config, "body": {"nodes": _nodes(body["nodes"]), "edges": [
+        [edge["from"]["node"], edge["from"]["port"], edge["to"]["node"], edge["to"]["port"]] for edge in edges]}}
+
+
 def semantic_digest(workflow: WorkflowDefinition) -> str:
     """Identity of what a workflow computes: its nodes, connections, parameters and engine, and the content of its
     snapshots. Names, positions, notes, groups and export preferences are not part of it."""
-    nodes = sorted(([node["id"], node["kind"], node["config"], node.get("bindings") or {}, *_alternative(node).values(),
-                     *([{"snapshot": node["snapshot"]["sha256"]}] if "snapshot" in node else []),
-                     *([_followed(node)] if _followed(node) else [])]
-                    for node in workflow.nodes), key=lambda item: item[0])
+    nodes = _nodes(workflow.nodes)
     edges = sorted([edge["from"]["node"], edge["from"]["port"], edge["to"]["node"], edge["to"]["port"],
                     edge.get("order", 0)] for edge in workflow.edges)
     parameters = [{key: value for key, value in parameter.items() if key not in ("description", "locked")}
@@ -97,7 +116,7 @@ def node_digests(workflow: WorkflowDefinition) -> Dict[str, str]:
             inputs = sorted([edge["to"]["port"], edge.get("order", 0), edge["id"] if edge.get("order") is None else "",
                              edge["from"]["port"], found.get(edge["from"]["node"], edge["from"]["node"])]
                             for edge in into[node_id])
-            found[node_id] = digest({"id": node_id, "kind": node["kind"], "config": node["config"],
+            found[node_id] = digest({"id": node_id, "kind": node["kind"], "config": config_of(node),
                                      "bindings": node.get("bindings") or {}, "inputs": inputs,
                                      "engine": engine, **_alternative(node), **_followed(node)})
         waiting = [node_id for node_id in waiting if node_id not in found]

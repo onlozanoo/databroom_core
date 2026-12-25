@@ -155,7 +155,11 @@ def db_if_else(cond, a, b):
 
 
 def db_isin(x, values):
-    return x.is_in(list(values)).fill_null(False)
+    values = list(values)
+    if values and all(isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 2**53 for v in values):
+        # whole and decimal numbers are the same here: exact, because a larger one cannot round to any of these
+        x, values = (x * 1.0).cast(pl.Float64), [float(v) for v in values]
+    return x.is_in(values).fill_null(False)
 
 
 def db_between(x, lo, hi):

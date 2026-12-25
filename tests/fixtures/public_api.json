@@ -4401,7 +4401,7 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, cached_in=None, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, failures=<factory>, fallback=None, snapshot=None, component=None, values=<factory>, value=None, decision=None, omitted_by=None, branches=None, checks=None, warnings=<factory>, error=None)"
+      "signature": "(self, node_id, status, rows=None, columns=None, sample=False, approximate=False, cached=False, cached_in=None, engine=None, conversions=<factory>, seconds=0.0, code=None, message=None, failures=<factory>, fallback=None, snapshot=None, component=None, values=<factory>, value=None, decision=None, omitted_by=None, branches=None, checks=None, warnings=<factory>, shown=None, rounds=None, outputs=None, error=None)"
      },
      "approximate": {
       "kind": "attribute",
@@ -4447,6 +4447,9 @@
       "kind": "attribute",
       "value": "None"
      },
+     "failed_rounds": {
+      "kind": "property"
+     },
      "fallback": {
       "kind": "attribute",
       "value": "None"
@@ -4456,6 +4459,14 @@
       "value": "None"
      },
      "omitted_by": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "outputs": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "rounds": {
       "kind": "attribute",
       "value": "None"
      },
@@ -4470,6 +4481,10 @@
      "seconds": {
       "kind": "attribute",
       "value": "0.0"
+     },
+     "shown": {
+      "kind": "attribute",
+      "value": "None"
      },
      "snapshot": {
       "kind": "attribute",
@@ -4553,11 +4568,15 @@
     "members": {
      "__init__": {
       "kind": "method",
-      "signature": "(self, run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files, seconds=0.0, started_at='', error_policy='fail_fast', engine='auto', sources=<factory>, artifacts=<factory>, parameters=<factory>, skipped_outputs=<factory>)"
+      "signature": "(self, run_id, workflow_id, digest, mode, scope, targets, status, nodes, outputs, source_files, seconds=0.0, started_at='', error_policy='fail_fast', engine='auto', sources=<factory>, artifacts=<factory>, parameters=<factory>, skipped_outputs=<factory>, loop=None)"
+     },
+     "collection": {
+      "kind": "method",
+      "signature": "(self, node_id, port=None)"
      },
      "data": {
       "kind": "method",
-      "signature": "(self, node_id, offset=0, limit=None, port=None)"
+      "signature": "(self, node_id, offset=0, limit=None, port=None, round_number=None)"
      },
      "engine": {
       "kind": "attribute",
@@ -4574,6 +4593,14 @@
      "kept": {
       "kind": "method",
       "signature": "(self, node_id)"
+     },
+     "loop": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "round_tables": {
+      "kind": "method",
+      "signature": "(self, node_id, port=None, form='dict')"
      },
      "seconds": {
       "kind": "attribute",
@@ -4647,6 +4674,14 @@
       "kind": "method",
       "signature": "(self, code, message, node_id=None, edge_id=None)"
      },
+     "inside": {
+      "kind": "attribute",
+      "value": "None"
+     },
+     "inside_edge": {
+      "kind": "attribute",
+      "value": "None"
+     },
      "published": {
       "kind": "attribute",
       "value": "{}"
@@ -4692,6 +4727,10 @@
    "load_workflow": {
     "kind": "function",
     "signature": "(path)"
+   },
+   "loop_body": {
+    "kind": "function",
+    "signature": "(workflow, node_id)"
    },
    "new_workflow": {
     "kind": "function",
@@ -4765,9 +4804,13 @@
     "kind": "function",
     "signature": "(workflow, *, parameters=None, project_parameters=None, global_parameters=None)"
    },
+   "run_round": {
+    "kind": "function",
+    "signature": "(workflow, node_id, *, targets=(), inputs=None, mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None, limits=None, default_limits=None, interrupt=None, components=None, parameters=None, project_parameters=None, global_parameters=None, loop_rounds=None)"
+   },
    "run_workflow": {
     "kind": "function",
-    "signature": "(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None, error_policy=None, limits=None, default_limits=None, keep='all', interrupt=None, components=None, parameters=None, project_parameters=None, global_parameters=None)"
+    "signature": "(workflow, *, inputs=None, scope='all', targets=(), mode='full', sample_rows=1000, engine=None, default_engine=None, cache=None, cancel=None, base_dir=None, progress=None, error_policy=None, limits=None, default_limits=None, keep='all', interrupt=None, components=None, parameters=None, project_parameters=None, global_parameters=None, loop_rounds=None, on_round=None)"
    },
    "save_workflow": {
     "kind": "function",

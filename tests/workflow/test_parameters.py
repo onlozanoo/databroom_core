@@ -169,7 +169,7 @@ LITERAL = {"float": 1.5, "integer": 2, "string": "loan_id", "bool": True, "date"
 
 
 @pytest.mark.parametrize("node, target, accepted", [
-    (operation("n", "sort_rows"), "by", ()),
+    (operation("n", "sort_rows"), "by", ("list<string>",)),
     (operation("n", "sort_rows", by=["loan_id"]), "nulls_last", ("bool",)),
     (operation("n", "math_transform", column="balance", function="round"), "digits", ("integer",)),
     (operation("n", "ratio", numerator="balance", denominator=2, alias="r"), "scale", ("float", "integer")),

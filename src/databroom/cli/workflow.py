@@ -12,6 +12,7 @@ from rich.table import Table
 from .console import make_console
 
 console = make_console()
+MAX_GATHERED = 500  # characters shown of a collection
 
 workflow_app = typer.Typer(help="[bold green]Run workflows[/bold green] (graphs of operations on several datasets)",
                            rich_markup_mode="rich", context_settings={"help_option_names": ["-h", "--help"]})
@@ -173,9 +174,10 @@ def _publish(result, targets: Dict[str, str], overwrite: bool, allow_partial: bo
             left_out = [node_id for node_id, name in result.skipped_outputs.items() if key in (node_id, name)]
             if left_out and key not in result.outputs and key not in result.outputs.values():
                 stays = f"; '{targets[key]}' stays as it was" if Path(targets[key]).exists() else ""
-                console.print(f"Not written: '{escape(key)}' is in a branch that "
-                              f"'{escape(result.nodes[left_out[0]].omitted_by['node'])}' did not choose{escape(stays)}",
-                              style="yellow", soft_wrap=True)
+                origin = result.nodes[left_out[0]].omitted_by["node"]
+                why = (f"is in a branch that '{origin}' did not choose" if result.nodes[origin].rounds is None else
+                       f"has nothing: no round of '{origin}' gave it anything")
+                console.print(escape(f"Not written: '{key}' {why}{stays}"), style="yellow", soft_wrap=True)
                 del targets[key]
     if result.status == "partial" and allow_partial:
         done = {key: path for key, path in targets.items() if key in result.outputs or key in result.outputs.values()}
@@ -226,6 +228,55 @@ def _report_branches(result, flow) -> None:
         console.print(escape(text), style="cyan", soft_wrap=True)
 
 
+def _show(where: str, shown: Mapping[str, Any]) -> None:
+    """What a node shows: its text, and the first rows of its table."""
+    if shown["text"] is not None:
+        console.print(escape(f"{where}: {shown['text']}"), soft_wrap=True, highlight=False)
+    if shown["table"] is not None:
+        rows, total = shown["table"]["rows"], shown["table"]["total"]
+        # not the title of the table, which is broken in lines as wide as it
+        console.print(escape(f"{where}: {len(rows)} of {total} rows"), soft_wrap=True, highlight=False)
+        table = Table()
+        for name in shown["table"]["columns"]:
+            table.add_column(escape(name))
+        for row in rows:
+            table.add_row(*("" if cell is None else escape(str(cell)) for cell in row))
+        console.print(table)
+
+
+def _report_loops(result) -> None:
+    """How the rounds of each loop went, what they showed and what they gathered; and the nodes that show something."""
+    from databroom.workflow.show import said
+
+    for node in result.nodes.values():
+        if node.shown is not None:
+            _show(f"Node '{node.node_id}'", node.shown)
+        if node.rounds is None:
+            continue
+        ran, failed = node.rounds["ran"], len(node.failed_rounds)
+        console.print(escape(f"Node '{node.node_id}': {len(ran)} of {node.rounds['total']} rounds"
+                             + (f", {failed} failed" if failed else "")), style="yellow" if failed else "cyan",
+                      soft_wrap=True)
+        for item in ran:
+            where = f"Node '{node.node_id}', round {item['number']} ('{said(item['value'])}')"
+            for shown in item["shown"]:
+                _show(f"{where}, '{shown['node']}'", shown)
+            if item["status"] == "failed" and node.status == "success":  # if not, it is the message of the node
+                inside = f" in '{item['node']}'" if item["node"] else ""
+                console.print(escape(f"{where}: it failed{inside}: {item['message']}"), style="yellow", soft_wrap=True)
+        for given in (node.outputs or {}).values():
+            if given["type"] != "dataset":
+                text = said(given["value"])
+                console.print(escape(f"Node '{node.node_id}': '{given['name']}' is "
+                                     f"{text if len(text) <= MAX_GATHERED else text[:MAX_GATHERED] + '…'}"),
+                              style="dim", soft_wrap=True, highlight=False)
+        after = [other.node_id for other in result.nodes.values()
+                 if other.status == "skipped" and other.omitted_by["node"] == node.node_id]
+        if after:
+            console.print(escape(f"Node '{node.node_id}': no round gave anything to {', '.join(after)}"),
+                          style="cyan", soft_wrap=True)
+
+
 def _report_checks(result) -> None:
     """The rules that are not met. What the critical ones say is the message of the node that failed."""
     from databroom.workflow.checks import said
@@ -265,6 +316,7 @@ def _report(result, flow) -> None:
             console.print(f"Node '{escape(node.node_id)}': its snapshot{escape(str(taken))} is used, nothing is "
                           "computed", style="cyan", soft_wrap=True)
     _report_branches(result, flow)
+    _report_loops(result)
     _report_checks(result)
     for node in result.nodes.values():
         if node.component is not None:

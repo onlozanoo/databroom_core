@@ -49,14 +49,19 @@ def free_names(text: Any) -> Set[str]:
     return {name for name, _, _ in _bare_names(text.strip())} if isinstance(text, str) else set()
 
 
+def _written(value: Any) -> str:
+    return f"[{', '.join(map(literal_text, value))}]" if isinstance(value, list) else literal_text(value)
+
+
 def bind_names(text: str, values: Mapping[str, Any]) -> str:
-    """The expression with ``values`` (numbers, texts, booleans, dates or ``None``) in the place of the names they are
-    given for. The rest of the text stays as it is; one that uses none of them, or cannot be read, does not change."""
+    """The expression with ``values`` (numbers, texts, booleans, dates, ``None``, or a list of them to use with ``in``)
+    in the place of the names they are given for. The rest of the text stays as it is; one that uses none of them, or
+    cannot be read, does not change."""
     names = [item for item in _bare_names(text.strip()) if item[0] in values]
     if not names:
         return text
     source, parts, end = text.strip().encode("utf-8"), [], 0
     for name, start, after in names:
-        parts += [source[end:start], f"({literal_text(values[name])})".encode("utf-8")]
+        parts += [source[end:start], f"({_written(values[name])})".encode("utf-8")]
         end = after
     return b"".join([*parts, source[end:]]).decode("utf-8")

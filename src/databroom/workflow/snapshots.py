@@ -20,20 +20,23 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from databroom.core import engine as eng
 from databroom.core import pipeline_io
+from databroom.core.expr import free_names
 from databroom.core.snapshots import FILE_TYPE, SUFFIX, SnapshotError, file_sha256, write_snapshot
-from databroom.workflow import checks
+from databroom.workflow import checks, loops
 from databroom.workflow.branches import EXPECTED, SELECT, joins_branches
 from databroom.workflow.cache import digest
+from databroom.workflow.collected import COLLECTION
 from databroom.workflow.decisions import DECISION_KINDS
 from databroom.workflow.graph import frozen_nodes, incoming
 from databroom.workflow.limits import DISK, MEMORY, resolve_cache_policies
-from databroom.workflow.model import WorkflowDefinition, WorkflowError, parse_workflow
+from databroom.workflow.model import FOR_EACH, WorkflowDefinition, WorkflowError, parse_workflow
 from databroom.workflow.parameters import own_values
-from databroom.workflow.registry import ASSERT, FALLBACK, VALUE
+from databroom.workflow.registry import ASSERT, EACH_TABLE, FALLBACK, VALUE
+from databroom.workflow.show import SHOW
 from databroom.workflow.sources import Source, resolve_source, utc
 
 
@@ -92,9 +95,13 @@ def _does(steps: Sequence[Any]) -> List[Any]:
 
 
 class _Fingerprints:
-    """The fingerprint of the nodes of a workflow, from what its ``sources`` read (``None``: not known)."""
+    """The fingerprint of the nodes of a workflow, from what its ``sources`` read (``None``: not known). Of those
+    inside a loop, from what goes ``into_round`` and the name of its value, the ``variable``."""
 
-    def __init__(self, workflow: WorkflowDefinition, sources: Mapping[str, Optional[Source]]):
+    def __init__(self, workflow: WorkflowDefinition, sources: Mapping[str, Optional[Source]],
+                 into_round: Optional[Mapping[str, str]] = None, variable: Optional[str] = None):
+        self.into_round = into_round or {}
+        self.variable = variable
         self.workflow = workflow
         self.nodes = {node["id"]: node for node in workflow.nodes}
         self.into = incoming(workflow)
@@ -102,14 +109,24 @@ class _Fingerprints:
         self.found: Dict[str, Optional[str]] = {}
 
     def of(self, node_id: str) -> Optional[str]:
-        """What the node would give if it were live."""
-        if node_id not in self.found:
-            self.found[node_id] = None  # for a cycle, which gives nothing
+        """What the node would give if it were live: a loop, by the first of its tables."""
+        node = self.nodes[node_id]
+        if node["kind"] == FOR_EACH:
+            return self._by(node, loops.main_output(node))
+        return self._once(node_id, lambda: self._made(node))
+
+    def _once(self, name: str, make: Callable[[], Optional[str]]) -> Optional[str]:
+        if name not in self.found:
+            self.found[name] = None  # for a cycle, which gives nothing
             try:
-                self.found[node_id] = self._made(self.nodes[node_id])
+                self.found[name] = make()
             except (KeyError, TypeError, ValueError, AttributeError):  # its configuration is not finished
                 pass
-        return self.found[node_id]
+        return self.found[name]
+
+    def _by(self, node: Dict[str, Any], port: str) -> Optional[str]:
+        """What a loop gives by one of its outputs."""
+        return self._once(f"{node['id']}\0{port}", lambda: self._looped(node, port))
 
     def given(self, node_id: str) -> Optional[str]:
         """What the node gives to the ones after it."""
@@ -122,6 +139,8 @@ class _Fingerprints:
         """What comes out of one of the outputs of a node. An ``assert`` lets its table go by, or nothing."""
         node_id, port = end["node"], end["port"]
         kind = self.nodes.get(node_id, {}).get("kind")
+        if kind == FOR_EACH and "snapshot" not in self.nodes[node_id]:
+            return self._by(self.nodes[node_id], port)
         if kind == ASSERT and port != checks.REPORT:
             name = f"{node_id}\0{port}"
             if name not in self.found:
@@ -132,24 +151,58 @@ class _Fingerprints:
         given = self.given(node_id)
         return digest({"port": port, "of": given}) if given and kind in (*DECISION_KINDS, ASSERT) else given
 
+    def _looped(self, node: Dict[str, Any], port: str) -> Optional[str]:
+        config, over = node["config"], node["config"]["over"]
+        gets = {name: [self._through(edge["from"]) for edge in edges]
+                for name, edges in self.into[node["id"]].items()}
+        if not gets or any(given is None for found in gets.values() for given in found):
+            return None
+        names = loops.table_names(node, self.nodes, self.into[node["id"]][EACH_TABLE.name]) if (
+            over["kind"] == loops.TABLES) else None
+        each = digest({"rounds": {key: value for key, value in over.items() if key != "names"}, "names": names,
+                       "of": gets.get("input", gets.get(EACH_TABLE.name))})
+        inside = _Fingerprints(loops.body_of(self.workflow, node), {}, {
+            loops.ROUND: each, **{name: given[0] for name, given in gets.items() if name.startswith(loops.TABLE)}},
+            config["variable"])
+        giving = [inner for inner in loops.inner_nodes(node) if inner["kind"] in loops.GIVING_KINDS]
+        if port != loops.SUMMARY:
+            giving = [inner for inner in giving if loops.OUT + inner["id"] == port]
+        found = [[None if inner["kind"] == SHOW else {
+            key: value for key, value in inner["config"].items() if key != "name" or port == loops.SUMMARY},
+                  inside.of(inner["id"])] for inner in giving]
+        if not found or any(given is None for _, given in found):
+            return None
+        return digest({"loop": each, "gives": sorted(found, key=str), "summary": port == loops.SUMMARY})
+
+    def _of_round(self, source: Mapping[str, Any]) -> bool:
+        """Whether a value that is not known yet is that of the round, or is made from it."""
+        names = {source["parameter"]} if "parameter" in source else free_names(source["expression"])
+        return self.variable is not None and names <= {self.variable}
+
     def _made(self, node: Dict[str, Any]) -> Optional[str]:
         config = node["config"]
         if node["kind"] == "source":
             return self._read(self.sources.get(node["id"]))
+        if node["kind"] == loops.LOOP_INPUT:
+            return self.into_round.get(config.get("input", loops.ROUND))
         bound = node.get("bindings") or {}
-        if any("parameter" in source or "expression" in source for source in bound.values()):  # it has no value
+        waiting = {target: source for target, source in bound.items()
+                   if "parameter" in source or "expression" in source}
+        if not all(map(self._of_round, waiting.values())):  # it has no value
             return None
         inputs = [[port, self._through(edge["from"])]
                   for port, edges in sorted(self.into[node["id"]].items()) if port != FALLBACK
                   for edge in edges]
-        if not inputs or any(given is None for _, given in inputs):
+        inputs += [[f"round:{target}", source.get("expression", "")] for target, source in sorted(waiting.items())]
+        if any(given is None for _, given in inputs) or not inputs and node["kind"] not in (COLLECTION, SHOW):
             return None
         if node["kind"] == "output":  # the table it gets
             return inputs[0][1]
-        if node["kind"] in DECISION_KINDS or node["kind"] == ASSERT:
-            # the names of the nodes that give it values are not part of what it does
+        if node["kind"] in (*DECISION_KINDS, ASSERT, COLLECTION, SHOW):
+            # the names of the nodes that give it values, and of what it gives, are not part of what it does
             values = {target: source for target, source in bound.items() if "node" not in source}
-            return digest({"looks": [node["kind"], config], "bindings": values, "inputs": inputs})
+            does_it = {key: value for key, value in config.items() if key != "name" or node["kind"] != COLLECTION}
+            return digest({"looks": [node["kind"], does_it], "bindings": values, "inputs": inputs})
         if node["kind"] == SELECT:
             return digest({"select": [bool(config.get("optional")), config.get(EXPECTED)], "inputs": inputs})
         if node["kind"] == VALUE:
@@ -267,6 +320,13 @@ def _kept(result: Any, node_id: str, folder: Any, base_dir: Any, fingerprint: Op
             "origin": {"fingerprint": fingerprint, "run_id": result.run_id}}
 
 
+def _table(result: Any, node_id: str) -> Any:
+    """The table of a node: of a loop, always the first of those it gives."""
+    node: Dict[str, Any] = next((item for item in result._ran[0].nodes if item["id"] == node_id), {})
+    live = node.get("kind") == FOR_EACH and "snapshot" not in node
+    return result.data(node_id, port=loops.main_output(node) if live else None)
+
+
 def _read_otherwise(result: Any, origin: str) -> bool:
     """Whether the files of a source are not the ones the run read."""
     sources = result._ran[1]
@@ -285,10 +345,10 @@ def take_snapshot(result: Any, node_id: str, folder: Any, *, base_dir: Any = Non
 
     Raises:
         WorkflowError: ``invalid_request`` (a preview, a node that gives the table it gets, as an output or one that
-            decides or checks, or one that gave a snapshot already), ``no_data`` or
-            ``not_kept`` (see :meth:`RunResult.data`), ``fallback_used`` (the node, or one before it, failed and
-            something else was used in its place), ``changed`` (a file it comes from is not the one that was read) or
-            ``snapshot_failed`` (the table cannot be written).
+            decides or checks, a loop that gives more than one table, or one that gave a snapshot already), ``no_data``
+            or ``not_kept`` (see :meth:`RunResult.data`), ``fallback_used`` (the node, or one before it, failed and
+            something else was used in its place, or some rounds of a loop failed), ``changed`` (a file it comes from
+            is not the one that was read) or ``snapshot_failed`` (the table cannot be written).
     """
     workflow, sources = result._ran
     node = next((item for item in workflow.nodes if item["id"] == node_id), {})
@@ -303,8 +363,18 @@ def take_snapshot(result: Any, node_id: str, folder: Any, *, base_dir: Any = Non
     if "snapshot" in node:
         raise WorkflowError("invalid_request", f"Node '{node_id}' gave its snapshot in this run: run it live to take "
                                                "another", node_id)
-    table = result.data(node_id)
+    if node.get("kind") == FOR_EACH:
+        if list(loops.given_types(node).values()) != ["dataset", "dataset"]:
+            raise WorkflowError("invalid_request", f"Node '{node_id}': a snapshot holds one table, so only a loop that "
+                                                   "gives a single table can be frozen", node_id)
+        if any(edge["from"] == {"node": node_id, "port": loops.SUMMARY} for edge in workflow.edges):
+            raise WorkflowError("invalid_request", f"Node '{node_id}': another node uses its summary, which would not "
+                                                   "be there if it were frozen", node_id)
+    table = _table(result, node_id)
     for origin in _before(workflow, node_id):
+        if result.nodes[origin].failed_rounds:
+            raise WorkflowError("fallback_used", f"Some rounds of '{origin}' failed: what it gave is only a part of "
+                                                 "what the workflow says", origin)
         if result.nodes[origin].fallback is not None:
             raise WorkflowError("fallback_used", f"Node '{origin}' failed and something else was used in its place: it "
                                                  "is not what the workflow says", origin)
@@ -319,7 +389,7 @@ def publish_table(result: Any, node_id: str, folder: Any, *, allow_partial: bool
     content, to use it as data outside the workflow. Returns what :func:`take_snapshot` does, with the whole ``path``.
     ``origin.fingerprint`` is the one :func:`node_fingerprint` gives with ``live=False`` while the node would give that
     same table; it is ``None`` when that will not be possible to tell, because something else was used in the place of
-    a node that failed, or a file it comes from changed after the run.
+    a node that failed, some rounds of a loop failed, or a file it comes from changed after the run.
 
     Args:
         allow_partial: also from a ``"partial"`` run, where something the node does not depend on failed.
@@ -330,10 +400,10 @@ def publish_table(result: Any, node_id: str, folder: Any, *, allow_partial: bool
     """
     if result.mode != "full" or result.status != "success" and not (allow_partial and result.status == "partial"):
         raise WorkflowError("not_publishable", "Only the results of a successful full run are published", node_id)
-    table = result.data(node_id)
+    table = _table(result, node_id)
     workflow, sources = result._ran
     made_from = [node_id] if node_id in frozen_nodes(workflow) else _before(workflow, node_id)
-    exact = not any(result.nodes[origin].fallback is not None or _read_otherwise(result, origin)
-                    for origin in made_from)
+    exact = not any(result.nodes[origin].fallback is not None or result.nodes[origin].failed_rounds
+                    or _read_otherwise(result, origin) for origin in made_from)
     return _kept(result, node_id, folder, None, _Fingerprints(workflow, sources).given(node_id) if exact else None,
                  table)

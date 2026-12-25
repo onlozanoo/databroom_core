@@ -27,7 +27,11 @@ def names(ports):
 def test_the_catalog_is_json_and_has_the_node_kinds():
     json.dumps([wf.describe_nodes(), wf.port_types()])
     assert set(catalog()) == {"source", "operation", "combine", "validation", "custom",
-                               "subpipeline", "value", "if", "switch", "select", "assert", "output"}
+                               "subpipeline", "value", "if", "switch", "select", "assert", "output", "for_each",
+                               "loop_input", "collection", "show"}
+    places = {kind: item["places"] for kind, item in catalog().items()}
+    assert {kind for kind, own in places.items() if own == ["workflow"]} == {"source", "for_each"}
+    assert {kind for kind, own in places.items() if own == ["loop"]} == {"loop_input", "collection"}
 
 
 def test_every_catalog_operation_is_in_the_kind_its_registry_kind_says():
@@ -103,8 +107,12 @@ def test_every_language_that_translates_an_example_is_declared(guide):
 
 def test_port_types():
     types = {item["name"]: item["accepts"] for item in wf.port_types()}
-    assert set(types) == {"dataset", "float", "integer", "string", "bool", "date"}
+    single = {"float", "integer", "string", "bool", "date"}
+    assert set(types) == {"dataset", *single, *(f"list<{kind}>" for kind in single),
+                          *(f"dict<{key},{kind}>" for key in single for kind in single)}
     assert types["float"] == ["float", "integer"] and types["dataset"] == ["dataset"]
+    assert types["list<float>"] == ["list<float>", "list<integer>"] and types["list<integer>"] == ["list<integer>"]
+    assert types["dict<date,float>"] == ["dict<date,float>", "dict<date,integer>"]
 
 
 def test_a_new_port_type_needs_no_change_in_the_checks(monkeypatch):
