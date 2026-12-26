@@ -1,0 +1,57 @@
+{
+ "status": "success",
+ "nodes": {
+  "clients": "success",
+  "loans": "success",
+  "known": "success",
+  "by_amount": "success",
+  "out_kept": "success",
+  "rates": "success",
+  "by_file": "success",
+  "by_segment": "success",
+  "codes": "success",
+  "out_codes": "success",
+  "out_due": "success",
+  "out_heads": "success",
+  "out_rounds": "success",
+  "out_wide": "success"
+ },
+ "decisions": {},
+ "values": {},
+ "shown": {
+  "by_amount": [],
+  "by_file": [],
+  "by_segment": [
+   "Retail: 2 loans, 995.50",
+   "Pymes: 2 loans, 4,250.00",
+   "Banca Móvil: 2 loans, 120.00"
+  ]
+ },
+ "collections": {
+  "by_amount.out:counts": {
+   "as": "list",
+   "items": [
+    4,
+    2,
+    0
+   ]
+  },
+  "by_segment.out:tops": {
+   "as": "dict",
+   "items": [
+    [
+     "Retail",
+     1000.5
+    ],
+    [
+     "Pymes",
+     4000.0
+    ],
+    [
+     "Banca Móvil",
+     120.0
+    ]
+   ]
+  }
+ }
+}

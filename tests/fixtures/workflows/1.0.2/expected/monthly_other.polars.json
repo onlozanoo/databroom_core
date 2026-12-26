@@ -1,0 +1,21 @@
+{
+ "status": "success",
+ "nodes": {
+  "clients": "success",
+  "loans": "success",
+  "large": "success",
+  "joined": "success",
+  "top": "success",
+  "part": "success",
+  "by_month": "success",
+  "checked": "success",
+  "detail": "success",
+  "totals": "success"
+ },
+ "decisions": {},
+ "values": {
+  "top": 4000.0
+ },
+ "shown": {},
+ "collections": {}
+}

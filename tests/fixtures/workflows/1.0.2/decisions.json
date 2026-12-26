@@ -1,0 +1,481 @@
+{
+  "format": "databroom-workflow",
+  "version": 1,
+  "id": "wf_decisions",
+  "name": "The decisions",
+  "definition": {
+    "parameters": [
+      {
+        "id": "segment",
+        "type": "string",
+        "default": "Pymes",
+        "choices": [
+          "Pymes",
+          "Retail",
+          "Other"
+        ]
+      }
+    ],
+    "nodes": [
+      {
+        "id": "loans",
+        "kind": "source",
+        "config": {
+          "source": "loans",
+          "definition": {
+            "path": "../data/loans.csv",
+            "read_options": {
+              "sep": ";"
+            },
+            "steps": [
+              {
+                "id": "types",
+                "function": "cast_types",
+                "kwargs": {
+                  "types": {
+                    "opened": "datetime"
+                  }
+                }
+              },
+              {
+                "id": "unique",
+                "function": "drop_duplicates",
+                "kwargs": {}
+              }
+            ],
+            "datasets": {}
+          }
+        }
+      },
+      {
+        "id": "enough",
+        "kind": "if",
+        "config": {
+          "condition": "n_rows > 2 and total > low"
+        },
+        "bindings": {
+          "n_rows": {
+            "measure": "size",
+            "type": "integer"
+          },
+          "total": {
+            "measure": "sum",
+            "column": "balance",
+            "type": "float"
+          },
+          "low": {
+            "value": 10.5
+          }
+        }
+      },
+      {
+        "id": "which",
+        "kind": "switch",
+        "config": {
+          "mode": "value",
+          "cases": [
+            {
+              "id": "c1",
+              "label": "Companies",
+              "values": [
+                "Pymes",
+                "Corporate"
+              ]
+            },
+            {
+              "id": "c2",
+              "values": [
+                "Retail"
+              ]
+            }
+          ]
+        },
+        "bindings": {
+          "value": {
+            "parameter": "segment"
+          }
+        }
+      },
+      {
+        "id": "companies",
+        "kind": "operation",
+        "config": {
+          "operation": "filter_rows",
+          "kwargs": {
+            "where": "segment == 'Pymes'"
+          }
+        }
+      },
+      {
+        "id": "people",
+        "kind": "operation",
+        "config": {
+          "operation": "derive",
+          "kwargs": {
+            "expressions": {
+              "fee": "1.5"
+            }
+          }
+        }
+      },
+      {
+        "id": "others",
+        "kind": "operation",
+        "config": {
+          "operation": "drop_duplicates",
+          "kwargs": {}
+        }
+      },
+      {
+        "id": "either",
+        "kind": "select",
+        "config": {
+          "optional": false,
+          "expected_columns": [
+            {
+              "name": "loan_id",
+              "type": "integer"
+            },
+            {
+              "name": "fee",
+              "type": "float"
+            }
+          ]
+        }
+      },
+      {
+        "id": "size",
+        "kind": "switch",
+        "config": {
+          "mode": "conditions",
+          "cases": [
+            {
+              "id": "big",
+              "condition": "n_rows > 1000"
+            },
+            {
+              "id": "some",
+              "condition": "n_rows > 1"
+            },
+            {
+              "id": "one",
+              "condition": "n_rows > 0"
+            }
+          ]
+        },
+        "bindings": {
+          "n_rows": {
+            "measure": "size",
+            "type": "integer"
+          }
+        }
+      },
+      {
+        "id": "first",
+        "kind": "operation",
+        "config": {
+          "operation": "filter_rows",
+          "kwargs": {
+            "where": "loan_id == 1"
+          }
+        }
+      },
+      {
+        "id": "tagged",
+        "kind": "operation",
+        "config": {
+          "operation": "derive",
+          "kwargs": {
+            "expressions": {
+              "some": "True"
+            }
+          }
+        }
+      },
+      {
+        "id": "again",
+        "kind": "combine",
+        "config": {
+          "operation": "concat",
+          "kwargs": {
+            "align": "union"
+          },
+          "allow_skipped": true
+        }
+      },
+      {
+        "id": "ready",
+        "kind": "assert",
+        "config": {
+          "checks": [
+            {
+              "type": "table",
+              "name": "It has rows",
+              "expr": "n_rows > 0",
+              "severity": "critical"
+            },
+            {
+              "type": "unique",
+              "columns": [
+                "loan_id"
+              ]
+            },
+            {
+              "type": "not_null",
+              "column": "balance",
+              "limits": {
+                "warning": 50,
+                "critical": 90
+              }
+            }
+          ]
+        },
+        "bindings": {
+          "n_rows": {
+            "measure": "size",
+            "type": "integer"
+          }
+        }
+      },
+      {
+        "id": "chosen",
+        "kind": "output",
+        "config": {
+          "name": "Chosen"
+        }
+      },
+      {
+        "id": "rules",
+        "kind": "output",
+        "config": {
+          "name": "Rules"
+        }
+      },
+      {
+        "id": "few",
+        "kind": "output",
+        "config": {
+          "name": "Few"
+        }
+      },
+      {
+        "id": "side",
+        "kind": "output",
+        "config": {
+          "name": "Side"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "from": {
+          "node": "loans",
+          "port": "dataset"
+        },
+        "to": {
+          "node": "enough",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e2",
+        "from": {
+          "node": "enough",
+          "port": "true"
+        },
+        "to": {
+          "node": "which",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e3",
+        "from": {
+          "node": "enough",
+          "port": "false"
+        },
+        "to": {
+          "node": "few",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e4",
+        "from": {
+          "node": "which",
+          "port": "case:c1"
+        },
+        "to": {
+          "node": "companies",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e5",
+        "from": {
+          "node": "which",
+          "port": "case:c2"
+        },
+        "to": {
+          "node": "people",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e6",
+        "from": {
+          "node": "which",
+          "port": "other"
+        },
+        "to": {
+          "node": "others",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e7",
+        "from": {
+          "node": "companies",
+          "port": "result"
+        },
+        "to": {
+          "node": "either",
+          "port": "inputs"
+        },
+        "order": 0
+      },
+      {
+        "id": "e8",
+        "from": {
+          "node": "people",
+          "port": "result"
+        },
+        "to": {
+          "node": "either",
+          "port": "inputs"
+        },
+        "order": 1
+      },
+      {
+        "id": "e9",
+        "from": {
+          "node": "others",
+          "port": "result"
+        },
+        "to": {
+          "node": "either",
+          "port": "inputs"
+        },
+        "order": 2
+      },
+      {
+        "id": "e10",
+        "from": {
+          "node": "either",
+          "port": "result"
+        },
+        "to": {
+          "node": "ready",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e11",
+        "from": {
+          "node": "ready",
+          "port": "data"
+        },
+        "to": {
+          "node": "chosen",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e12",
+        "from": {
+          "node": "ready",
+          "port": "report"
+        },
+        "to": {
+          "node": "rules",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e13",
+        "from": {
+          "node": "loans",
+          "port": "dataset"
+        },
+        "to": {
+          "node": "size",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e14",
+        "from": {
+          "node": "size",
+          "port": "case:big"
+        },
+        "to": {
+          "node": "first",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e15",
+        "from": {
+          "node": "size",
+          "port": "case:some"
+        },
+        "to": {
+          "node": "tagged",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e16",
+        "from": {
+          "node": "first",
+          "port": "result"
+        },
+        "to": {
+          "node": "again",
+          "port": "inputs"
+        },
+        "order": 0
+      },
+      {
+        "id": "e17",
+        "from": {
+          "node": "tagged",
+          "port": "result"
+        },
+        "to": {
+          "node": "again",
+          "port": "inputs"
+        },
+        "order": 1
+      },
+      {
+        "id": "e18",
+        "from": {
+          "node": "again",
+          "port": "result"
+        },
+        "to": {
+          "node": "side",
+          "port": "input"
+        }
+      }
+    ]
+  },
+  "metadata": {
+    "description": "Préstamos del mes"
+  },
+  "of_someone_else": {
+    "kept": true
+  }
+}

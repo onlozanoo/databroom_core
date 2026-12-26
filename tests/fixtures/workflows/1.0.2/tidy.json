@@ -1,0 +1,26 @@
+{
+ "format": "databroom-macro",
+ "version": 1,
+ "name": "tidy",
+ "title": "Tidy",
+ "steps": [
+  {
+   "function": "filter_rows",
+   "kwargs": {
+    "where": "balance > 0"
+   }
+  }
+ ],
+ "fields": [
+  {
+   "name": "condition",
+   "default": "balance > 0",
+   "targets": [
+    {
+     "step": 0,
+     "param": "where"
+    }
+   ]
+  }
+ ]
+}

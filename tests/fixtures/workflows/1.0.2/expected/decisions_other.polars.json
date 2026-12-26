@@ -1,0 +1,40 @@
+{
+ "status": "success",
+ "nodes": {
+  "loans": "success",
+  "enough": "success",
+  "few": "skipped",
+  "size": "success",
+  "first": "skipped",
+  "tagged": "success",
+  "again": "success",
+  "side": "success",
+  "which": "success",
+  "companies": "skipped",
+  "others": "skipped",
+  "people": "success",
+  "either": "success",
+  "ready": "success",
+  "chosen": "success",
+  "rules": "success"
+ },
+ "decisions": {
+  "enough": {
+   "port": "true",
+   "also": []
+  },
+  "size": {
+   "port": "case:some",
+   "also": [
+    "case:one"
+   ]
+  },
+  "which": {
+   "port": "case:c2",
+   "also": []
+  }
+ },
+ "values": {},
+ "shown": {},
+ "collections": {}
+}

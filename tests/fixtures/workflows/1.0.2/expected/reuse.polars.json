@@ -1,0 +1,17 @@
+{
+ "status": "success",
+ "nodes": {
+  "kept": "success",
+  "frozen": "success",
+  "loans": "success",
+  "regions": "success",
+  "tidy": "success",
+  "twice": "success",
+  "may_fail": "success",
+  "result": "success"
+ },
+ "decisions": {},
+ "values": {},
+ "shown": {},
+ "collections": {}
+}

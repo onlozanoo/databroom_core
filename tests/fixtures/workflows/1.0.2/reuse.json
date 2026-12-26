@@ -1,0 +1,296 @@
+{
+  "format": "databroom-workflow",
+  "version": 1,
+  "id": "wf_reuse",
+  "name": "The reuse",
+  "definition": {
+    "parameters": [],
+    "nodes": [
+      {
+        "id": "loans",
+        "kind": "source",
+        "config": {
+          "source": "loans",
+          "definition": {
+            "path": "../data/loans.csv",
+            "read_options": {
+              "sep": ";"
+            },
+            "steps": [
+              {
+                "id": "types",
+                "function": "cast_types",
+                "kwargs": {
+                  "types": {
+                    "opened": "datetime"
+                  }
+                }
+              },
+              {
+                "id": "unique",
+                "function": "drop_duplicates",
+                "kwargs": {}
+              },
+              {
+                "id": "city",
+                "function": "join",
+                "kwargs": {
+                  "other": "cities",
+                  "on": [
+                    "client_id"
+                  ]
+                }
+              },
+              {
+                "id": "late",
+                "function": "filter_rows",
+                "kwargs": {
+                  "where": "status == 'late'"
+                }
+              }
+            ],
+            "datasets": {
+              "cities": {
+                "path": "snapshots/cities.parquet",
+                "file_type": "parquet",
+                "read_options": {},
+                "sha256": "aecae01eba9aa8ff3edc800845207d8b4648d7c2df4fec9ee7aa16b99661deed"
+              }
+            }
+          },
+          "state": {
+            "step": "city"
+          }
+        }
+      },
+      {
+        "id": "regions",
+        "kind": "subpipeline",
+        "config": {
+          "pipeline": {
+            "format": "databroom-pipeline",
+            "version": 2,
+            "datasets": {
+              "regions": {
+                "path": "snapshots/regions.parquet",
+                "file_type": "parquet",
+                "read_options": {},
+                "sha256": "9633eda1a9d4f79d825d89c55e8bf229efbe119eb37264ad8400aaed42b66e03"
+              }
+            },
+            "steps": [
+              {
+                "function": "join",
+                "args": [],
+                "kwargs": {
+                  "other": "regions",
+                  "on": [
+                    "city"
+                  ],
+                  "how": "left"
+                },
+                "comment": "By **city**"
+              },
+              {
+                "function": "sort_rows",
+                "args": [],
+                "kwargs": {
+                  "by": [
+                    "loan_id"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "label": "With its region",
+        "component": {
+          "id": "pl_regions",
+          "mode": "pinned",
+          "digest": "88deed67b8cdc7e4f379a199368d1498afb703a0b8e4f3129ca5594d133a6329",
+          "name": "Regions"
+        }
+      },
+      {
+        "id": "tidy",
+        "kind": "custom",
+        "config": {
+          "operation": "macro",
+          "kwargs": {
+            "params": {}
+          }
+        },
+        "component": {
+          "id": "mc_tidy",
+          "mode": "live",
+          "name": "Tidy"
+        }
+      },
+      {
+        "id": "twice",
+        "kind": "custom",
+        "config": {
+          "operation": "custom_function",
+          "kwargs": {
+            "name": "times",
+            "source": "import pandas as pd\n\n\ndef times(df: pd.DataFrame, factor: int = 2) -> pd.DataFrame:\n    df[\"balance\"] = df[\"balance\"] * factor\n    return df\n",
+            "params": {
+              "factor": 3
+            }
+          }
+        }
+      },
+      {
+        "id": "may_fail",
+        "kind": "operation",
+        "config": {
+          "operation": "drop_columns",
+          "kwargs": {
+            "columns": [
+              "not_there"
+            ]
+          }
+        },
+        "on_error": {
+          "retries": 1,
+          "wait_seconds": 0,
+          "fallback": "input"
+        }
+      },
+      {
+        "id": "kept",
+        "kind": "operation",
+        "config": {
+          "operation": "aggregate",
+          "kwargs": {
+            "group_by": [
+              "status"
+            ],
+            "aggs": [
+              {
+                "column": "balance",
+                "func": "sum",
+                "alias": "total"
+              }
+            ]
+          }
+        },
+        "snapshot": {
+          "path": "snapshots/7f8cd50bb848aff2b2349b387806eb4c3098916793f974fba51f0656cb71f394.parquet",
+          "file_type": "parquet",
+          "sha256": "7f8cd50bb848aff2b2349b387806eb4c3098916793f974fba51f0656cb71f394",
+          "rows": 2,
+          "columns": 2,
+          "engine": "pandas",
+          "taken_at": "2026-12-26T04:24:11.529+00:00",
+          "origin": {
+            "fingerprint": "b1ce45868718bd42d002cc729342703e59f57ae28f86837cecc38b65ae4db4d2",
+            "run_id": "run_bd99b1f777d1"
+          }
+        }
+      },
+      {
+        "id": "result",
+        "kind": "output",
+        "config": {
+          "name": "Result"
+        }
+      },
+      {
+        "id": "frozen",
+        "kind": "output",
+        "config": {
+          "name": "Frozen"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "from": {
+          "node": "loans",
+          "port": "dataset"
+        },
+        "to": {
+          "node": "regions",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e2",
+        "from": {
+          "node": "regions",
+          "port": "result"
+        },
+        "to": {
+          "node": "tidy",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e3",
+        "from": {
+          "node": "tidy",
+          "port": "result"
+        },
+        "to": {
+          "node": "twice",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e4",
+        "from": {
+          "node": "twice",
+          "port": "result"
+        },
+        "to": {
+          "node": "may_fail",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e5",
+        "from": {
+          "node": "may_fail",
+          "port": "result"
+        },
+        "to": {
+          "node": "result",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e6",
+        "from": {
+          "node": "loans",
+          "port": "dataset"
+        },
+        "to": {
+          "node": "kept",
+          "port": "input"
+        }
+      },
+      {
+        "id": "e7",
+        "from": {
+          "node": "kept",
+          "port": "result"
+        },
+        "to": {
+          "node": "frozen",
+          "port": "input"
+        }
+      }
+    ]
+  },
+  "metadata": {
+    "description": "Préstamos del mes"
+  },
+  "of_someone_else": {
+    "kept": true
+  },
+  "execution": {
+    "error_policy": "fail_branch"
+  }
+}
