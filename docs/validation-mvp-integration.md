@@ -2,8 +2,10 @@
 
 Working note of the Validation module while it is being built. It says what exists, where the next parts go in the
 real code of both repositories, and what was decided on the way. The names in the `__all__` of `databroom.validation` are
-in [public-api.md](public-api.md) since V06; no version was published with them, so until the release they can still change
-on purpose. Each layer on its own (`match_records`, `compare_content`...) and the work by parts are internal.
+in [public-api.md](public-api.md) since V06. Databroom 1.0.2 is the first version that has them, as **provisional**
+([compatibility.md](compatibility.md#provisional)): they can still change on purpose until the module is finished, and the
+release notes of that version have to say what changed. Each layer on its own (`match_records`, `compare_content`...) and
+the work by parts are internal.
 
 ## State
 

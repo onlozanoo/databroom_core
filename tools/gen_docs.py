@@ -35,6 +35,10 @@ PACKAGE_TEXT = {
 }
 
 
+# Modules that may still change in any version (docs/compatibility.md)
+PROVISIONAL = ("databroom.validation",)
+
+
 def _cell(text):
     return str(text).replace("|", "\\|").replace("\n", " ")
 
@@ -219,6 +223,9 @@ def public_api_md() -> str:
     for name in MODULES:
         module = importlib.import_module(name)
         out += ["", f"### `{name}`", "", PACKAGE_TEXT.get(name) or _summary(module), ""]
+        if name in PROVISIONAL:
+            out += ["**Provisional**: all of it may still change in any version ([compatibility.md]"
+                    "(compatibility.md#provisional)).", ""]
         for item in module.__all__:
             obj = getattr(module, item)
             out += _entry(item, obj, seen)

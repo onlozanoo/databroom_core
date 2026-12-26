@@ -9,6 +9,10 @@ pipeline that the version can run, saves the pipeline with ``save_pipeline`` and
 
 Use a throwaway environment: its ``databroom`` is replaced by each tag. The fixtures are written once per tag; a later
 run only adds tags that are missing, unless --force.
+
+The fixtures of a release go in its own tag, so they are written before it exists, from the commit that has the version:
+
+    python tools/pipeline_fixtures.py --python <env>/python --tags databroom-v1.0.2 --rev HEAD
 """
 
 import argparse
@@ -25,7 +29,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "pipelines"
 TAGS = [
     "v0.5.0", "v0.6.0", "databroom-v0.7.0", "databroom-v0.7.1", "databroom-v0.8.0",
     "databroom-v0.9.0", "databroom-v0.9.1", "databroom-v0.9.2", "databroom-v0.9.3", "databroom-v1.0.0",
-    "databroom-v1.0.1",
+    "databroom-v1.0.1", "databroom-v1.0.2",
 ]
 
 # Runs inside the environment with the old version installed. Only uses what every version since 0.5 has
@@ -204,28 +208,32 @@ def extract(tag: str, folder: Path) -> None:
         tar.extractall(folder, filter="data") if sys.version_info >= (3, 12) else tar.extractall(folder)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def write(fixtures: Path, tags: list, scripts: dict, description: str) -> None:
+    """Run ``writer.py`` (of ``scripts``: name -> text) with each version, to fill its folder in ``fixtures``."""
+    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--python", required=True, help="python of a throwaway environment with the dependencies")
-    parser.add_argument("--tags", nargs="*", default=TAGS)
+    parser.add_argument("--tags", nargs="*", default=tags)
+    parser.add_argument("--rev", help="with one tag that does not exist yet: the commit to take that version from")
     parser.add_argument("--force", action="store_true", help="write again the tags that already have fixtures")
     args = parser.parse_args()
+    if args.rev and len(args.tags) != 1:
+        parser.error("--rev is for a single tag")
     with tempfile.TemporaryDirectory(prefix="databroom-fixtures-") as tmp:
         tmp = Path(tmp)
-        (tmp / "writer.py").write_text(WRITER, encoding="utf-8")
-        (tmp / "own_function.py").write_text(OWN_FUNCTION, encoding="utf-8")
+        for name, text in scripts.items():
+            (tmp / name).write_text(text, encoding="utf-8")
         for tag in args.tags:
-            out = FIXTURES / version_of(tag)
+            out = fixtures / version_of(tag)
             if out.exists() and not args.force:
                 print(f"{tag}: already written ({out.relative_to(ROOT)})")
                 continue
             source = tmp / tag
-            extract(tag, source)
+            extract(args.rev or tag, source)
             subprocess.run([args.python, "-m", "pip", "install", "-q", "--no-deps", "--force-reinstall", str(source)],
                            check=True)
             if out.exists():
                 shutil.rmtree(out)
-            result = subprocess.run([args.python, "-I", str(tmp / "writer.py"), str(out), str(FIXTURES / "data")],
+            result = subprocess.run([args.python, "-I", str(tmp / "writer.py"), str(out), str(fixtures / "data")],
                                     cwd=tmp, capture_output=True, text=True, encoding="utf-8")
             if result.returncode != 0:
                 sys.exit(f"{tag} failed:\n{result.stderr}")
@@ -233,4 +241,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    write(FIXTURES, TAGS, {"writer.py": WRITER, "own_function.py": OWN_FUNCTION}, __doc__)

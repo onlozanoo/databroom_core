@@ -43,6 +43,44 @@ Prefer a visual workspace, with projects, a full table and editable steps?
 [Databroom GUI](https://pypi.org/project/databroom-gui/) is a parallel project built on this package:
 `pip install "databroom[gui]"` (or `pip install databroom-gui`), then `databroom gui`.
 
+## What's new in 1.0.2
+
+Existing code, pipelines and scripts keep working, and Databroom GUI 1.0.2 needs this version. Results only change where
+they were wrong: see the fixes at the end.
+
+- **Workflows**: a graph of operations over several files, in one JSON file. Each file is cleaned on its own, joined or
+  concatenated with others, and there can be as many results as needed. A workflow can have parameters, checks, branches
+  (If, Switch), loops over groups, values or tables, parts that are used again and rules for when a step fails. It runs
+  with `databroom.workflow` or `databroom workflow run`, within limits of memory and disk, and without computing again
+  what did not change ([guide](https://github.com/onlozanoo/databroom_core/blob/main/docs/workflows.md)). Databroom GUI
+  1.0.2 draws them.
+- **The code of a workflow**: `databroom workflow code` writes it as a script or a notebook, with Databroom, pandas,
+  polars, R or SQL Server. What a language cannot do is said, with its reason, and never written in another way.
+- **Bundles**: `databroom workflow bundle` puts a workflow in one `.broomflow` file, with its data if you ask for it.
+  `inspect` says what a file that you were sent has and needs, and `extract` takes it out once it is checked. Neither runs
+  anything.
+- **Comparing a dataset with a reference** (`databroom.validation`), **provisional**: structure, types, records by their
+  key and values with tolerances. It is unfinished and its names, parameters and documents may still change in any
+  version, so do not build on it yet.
+
+Fixes in the results:
+
+- With polars, `drop_duplicates` and `handle_missing` (`ffill`, `bfill`) with `order_by` put missing values first; now they
+  go last, as with pandas.
+- With pandas 3, a date compared with a list of texts (`day in ['2024-02-29']`) was never found.
+- With polars, `join` failed with a table that only has its keys, and so did `in` with whole and decimal numbers together.
+- A text with backticks inside an expression was changed: ``concat(name, ' `a` ')``.
+
+Fixes in the generated scripts, which did not run or gave something else than the steps. Generate again those that use:
+
+- **R**: a division by a number, `remove_n_rows`, the `unique` rule or `concat` side by side; the order of texts and the
+  names of the months, which followed the language of the computer; dates of a Parquet file; a date compared with a text.
+- **SQL Server**: a date compared with a text; `least`, `greatest` and `aggregate` with `sort_by` on texts, which followed
+  the order of the server; `drop_duplicates` with `keep="last"` and `bfill`, with `order_by` and missing values.
+- **pandas**: `filter_rows` with a condition without columns. On Windows, the Python scripts stopped when the table they
+  print was sent to a file and had characters its encoding lacks.
+- **R and SQL Server** now refuse a text or a date used as a condition, instead of failing when the script runs.
+
 ## What's new in 1.0.1
 
 Additive: existing code, pipelines and generated scripts do not change.
@@ -299,6 +337,7 @@ broom.save("clean.parquet")
 | `databroom clean` | Apply operations to a file, save the result, the generated code and the pipeline |
 | `databroom run` | Run a saved pipeline (JSON) on another file |
 | `databroom convert` | Convert a data file to Parquet |
+| `databroom workflow` | Run a graph of operations over several files (`run`), write its code (`code`), or put it in one file and open it (`bundle`, `inspect`, `extract`) |
 | `databroom list` | List operations by category, or explain one (`--demo` runs its examples) |
 | `databroom catalog` | Show the 44-item coverage catalog (`--check` runs every example on both engines) |
 | `databroom gui` | Open Databroom GUI, when installed (`--port`, `--no-browser`) |

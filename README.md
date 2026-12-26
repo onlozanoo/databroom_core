@@ -492,6 +492,8 @@ src/databroom/
 │   ├── expr/            # Safe expression engine (parser, pandas, polars, printers)
 │   ├── catalog.py       # 44-item coverage catalog with runnable examples
 │   └── guides.py        # Explanations and runnable scenarios of every operation
+├── workflow/            # Graphs of operations over several datasets: file, checks, runs, code and bundles
+├── validation/          # Comparing a dataset with a reference (provisional)
 ├── generators/          # Code generation
 │   ├── base.py          # CodeGenerator (python, pandas, polars, r, sql)
 │   ├── emitters/        # One emitter per target language
@@ -574,8 +576,8 @@ locally (`DATABROOM_MSSQL`).
 
 Databroom is **stable** since 1.0 and published on [PyPI](https://pypi.org/project/databroom/). The public API, the
 operations and their parameters, pipeline files, the CLI and the expression language keep working in every 1.x version
-([docs/compatibility.md](docs/compatibility.md), [docs/public-api.md](docs/public-api.md)). Pipelines saved by earlier
-versions are migrated when they are loaded. What changed in each version, with migration notes for 1.0, is on the PyPI
+([docs/compatibility.md](docs/compatibility.md), [docs/public-api.md](docs/public-api.md)). Pipelines and
+workflows saved by earlier versions keep working. `databroom.validation` is provisional. What changed in each version, with migration notes for 1.0, is on the PyPI
 page.
 
 ---

@@ -8,11 +8,15 @@ in any version:
 - names that a listed module does not put in its `__all__`;
 - names that start with `_`.
 
+One module is **provisional**: `databroom.validation` is listed here because it can be used, but it is unfinished, and it may
+change in any version ([compatibility.md](compatibility.md#provisional)).
+
 Besides the Python names, these are public too, with the same promise:
 
 - the **operations**: their ids, parameters and results ([operations.md](operations.md));
 - the **pipeline file** (format v2) and the migration of older files ([pipelines.md](pipelines.md));
-- the **workflow file** (format v1), the graph of operations over several datasets ([workflows.md](workflows.md));
+- the **workflow file** (format v1), the graph of operations over several datasets ([workflows.md](workflows.md)), and its
+  **bundles** ([workflows.md](workflows.md#bundles));
 - the **command line**: `databroom` with its commands and options (`databroom --help`);
 - the **expression language** of `derive`, `filter_rows` and the other operations that take expressions, with its
   functions ([operations.md](operations.md#expression-language));
@@ -32,7 +36,7 @@ and parameters, CLI options and expression functions.
 | Read, write and run graphs of operations over several datasets | `databroom.workflow`, `databroom workflow run` ([workflows.md](workflows.md)) |
 | Write the code of a graph, in five languages | `databroom.workflow.workflow_code(...)`, `databroom workflow code` ([workflows.md](workflows.md#the-code-of-a-workflow)) |
 | Send a graph with its data, or open one that you were sent | `databroom.workflow.bundle_workflow(...)`, `read_bundle`, `extract_bundle`, `databroom workflow bundle` ([workflows.md](workflows.md#bundles)) |
-| Compare a dataset with a reference (types, records, values with tolerances) | `databroom.validation`: `open_dataset(...)`, `ValidationSpec`, `validate(...)` |
+| Compare a dataset with a reference (types, records, values with tolerances) | Provisional. `databroom.validation`: `open_dataset(...)`, `ValidationSpec`, `validate(...)` |
 | Build an interface on top of Core | `databroom.core.execution`, `history`, `snapshots`, `file_io`, `folders`, `engine`, `cells`, `registry`, `guides`, `i18n` (what Databroom GUI uses) |
 | Your own operations | `databroom.core.custom`, `databroom.core.macros` and the types in `databroom.custom` ([custom-operations.md](custom-operations.md)) |
 
@@ -47,7 +51,7 @@ Every error of Databroom is a `ValueError`, so `except ValueError` catches them 
 | `MacroError` | `macros` | A macro document is not valid (an `OperationError`) |
 | `StepExecutionError` | `execution` | `run_steps` stopped at a step; it says which one |
 | `WorkflowError` | `workflow` | A workflow cannot be read or run; it has a `code`, `node_id` and `edge_id` |
-| `ValidationError` | `validation` | A validation cannot be read or run; it has a `code` and the `path` in the document. Differences are not errors |
+| `ValidationError` | `validation` | (Provisional.) A validation cannot be read or run; it has a `code` and the `path` in the document. Differences are not errors |
 | `HistoryError` | `history` | An edit of a step list refers to a step that does not exist or would leave the list invalid |
 | `PipelineFormatError` | `pipeline_io` | A file is not a Databroom pipeline, or it was written by a newer version |
 | `SnapshotError` | `snapshots` | A snapshot is missing or its content is not the one recorded (SHA-256) |
@@ -563,6 +567,8 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 ### `databroom.validation`
 
 Compare a dataset with a reference, layer by layer: structure, types, profile, records and values.
+
+**Provisional**: all of it may still change in any version ([compatibility.md](compatibility.md#provisional)).
 
 - `validate(reference, working, spec, *, context=None, revisions=None, data_coverage='full')`: Compare ``working`` with ``reference`` as ``spec`` says, and tell what was found, layer by layer.
 - `plan_validation(reference, working, spec, *, context=None)`: What :func:`validate` would do with these datasets now. It looks at the schema, at the number of rows and, for a full run, at the first rows, to tell how much memory putting them together takes. A mapping with columns that are not there is refused (``invalid_mapping``), because every layer depends on it; a problem with the key is only told.

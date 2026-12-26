@@ -1,4 +1,4 @@
-"""Pipelines saved by every version from 0.5.0 to 1.0.1 still load, migrate to format v2 and give the result those
+"""Pipelines saved by every version from 0.5.0 to 1.0.2 still load, migrate to format v2 and give the result those
 versions gave, with pandas and with polars (docs/compatibility.md).
 
 Each folder of tests/fixtures/pipelines/ was written by that version (tools/pipeline_fixtures.py): the pipelines it
@@ -8,7 +8,6 @@ One change of 1.0 is allowed: with polars, an integer column that had missing va
 it (docs/engines.md). The values are the same.
 """
 
-import io
 import json
 from pathlib import Path
 
@@ -17,25 +16,12 @@ import pytest
 
 from databroom import Broom
 from databroom.core import pipeline_io
+from tests.old_files import comparable, through_parquet
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "pipelines"
 ORDERS = FIXTURES / "data" / "orders.csv"
 VERSIONS = ["0.5.0", "0.6.0", "0.7.0", "0.7.1", "0.8.0", "0.9.0", "0.9.1", "0.9.2", "0.9.3", "1.0.0",
-            "1.0.1"]
-
-
-def _comparable(df):
-    """The data without what depends on the pandas version that holds it, not on Databroom: the time unit of dates
-    (pandas 3 reads microseconds) and how text is stored (``object`` or the ``str`` dtype of pandas 3)."""
-    columns = {}
-    for name in df.columns:
-        column = df[name]
-        if pd.api.types.is_datetime64_any_dtype(column):
-            column = column.astype("datetime64[ns]")
-        elif column.dtype == object or isinstance(column.dtype, pd.StringDtype):
-            column = column.astype(object).where(column.notna(), None)
-        columns[name] = column
-    return pd.DataFrame(columns)
+            "1.0.1", "1.0.2"]
 
 
 def _with_the_types_of_1_0(expected, result, pandas_expected):
@@ -78,15 +64,12 @@ def test_an_old_pipeline_gives_the_same_result(folder, name, engine):
 
     broom = Broom.from_file(str(ORDERS), engine=engine)
     broom.run_pipeline(path=str(path), trust_code=True)
-    # through Parquet like the expected data, which stores a missing text as None (NaN in memory)
-    buffer = io.BytesIO()
-    broom.get_df(as_="pandas").reset_index(drop=True).to_parquet(buffer, index=False)
-    result = pd.read_parquet(buffer)
+    result = through_parquet(broom.get_df(as_="pandas"))
     expected = pd.read_parquet(folder / "expected" / f"{name}.{engine}.parquet")
     if engine == "polars":
         pandas_expected = pd.read_parquet(folder / "expected" / f"{name}.pandas.parquet")
         expected = _with_the_types_of_1_0(expected, result, pandas_expected)
-    pd.testing.assert_frame_equal(_comparable(result), _comparable(expected))
+    pd.testing.assert_frame_equal(comparable(result), comparable(expected))
 
 
 def test_the_comments_of_a_saved_pipeline_are_kept(tmp_path):

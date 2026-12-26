@@ -1,0 +1,9 @@
+loan_id;client_id;balance;segment;opened;status
+1;10;1000.5;Retail;2025-01-03;paid
+2;20;250;Pymes;2025-01-04;late
+3;10;-5;Retail;2025-02-10;paid
+4;30;;Banca Móvil;2025-02-11;late
+4;30;;Banca Móvil;2025-02-11;late
+5;40;4000;Pymes;2025-03-01;paid
+6;20;750.25;;2025-03-15;paid
+7;30;120;Banca Móvil;2025-03-31;paid
