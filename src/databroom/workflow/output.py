@@ -15,13 +15,14 @@ from typing import Any, Callable, Dict, Iterable, Mapping, Optional
 from databroom.core import file_io
 from databroom.workflow.executor import PARTIAL, SUCCESS, RunResult
 from databroom.workflow.model import WorkflowError
+from databroom.workflow.paths import real_path
 from databroom.workflow.sources import utc
 
 OUTPUT_SUFFIXES = (".csv", ".xlsx", ".json", ".parquet", ".pq")
 
 
 def _same_name(path: Path) -> str:
-    return os.path.normcase(os.path.realpath(path))
+    return os.path.normcase(real_path(path))
 
 
 def _is_one_of(path: Path, others: Iterable[Any]) -> bool:

@@ -25,6 +25,7 @@ from databroom.workflow.archive import Bundle, BundleItem, bundle_path, installe
 from databroom.workflow.components import LIVE, every_node, resolve_components
 from databroom.workflow.model import WorkflowDefinition, WorkflowError, parse_workflow
 from databroom.workflow.parameters import parameter_values
+from databroom.workflow.paths import real_path
 from databroom.workflow.sources import resolve_source
 
 WORKFLOW = "workflow"
@@ -33,14 +34,16 @@ DATA, SNAPSHOT, COMPONENT, PARAMETER = "data", "snapshot", "component", "paramet
 _FOLDERS = {DATA: "data", SNAPSHOT: "snapshots"}
 
 
-class _Place(NamedTuple):
-    """Where a workflow names a file. ``entry`` is the object whose ``path`` says which one."""
+class NamedFile(NamedTuple):
+    """Where a workflow names a file with data. ``role``: ``"data"`` or ``"snapshot"``. ``name``: what the workflow
+    calls it. ``node``: the one it is for; of what is inside a loop, the loop. ``entry``: the object of the document
+    whose ``path`` says which file it is. ``needed``: whether the workflow does not run without it."""
 
     role: str
     name: str
     node: str
     entry: Dict[str, Any]
-    needed: bool  # whether it does not run without it
+    needed: bool
 
 
 def _entry(holder: Any, key: str) -> Optional[Dict[str, Any]]:
@@ -51,18 +54,25 @@ def _entry(holder: Any, key: str) -> Optional[Dict[str, Any]]:
     return entry if isinstance(entry, dict) and isinstance(entry.get("path"), str) else None
 
 
-def _places(document: Dict[str, Any]) -> Iterator[_Place]:
-    """Every file a workflow names. A frozen node needs only that of its snapshot; the others are to go back to what it
-    does."""
+def named_files(document: Dict[str, Any]) -> List[NamedFile]:
+    """
+    Every place where a workflow (its ``document``) names a file with data, to check them or to change their paths. A
+    frozen node needs only that of its snapshot; the others are to go back to what it does. A path that is written alone
+    becomes ``{"path": …}`` in the document.
+    """
+    return list(_places(document))
+
+
+def _places(document: Dict[str, Any]) -> Iterator[NamedFile]:
     for loop, node in every_node(document["definition"]["nodes"]):
         config, live, shown = node["config"], "snapshot" not in node, loop or node["id"]
         if not live:
-            yield _Place(SNAPSHOT, node.get("label") or node["id"], shown, node["snapshot"], True)
+            yield NamedFile(SNAPSHOT, node.get("label") or node["id"], shown, node["snapshot"], True)
         holder: Any = None
         if node["kind"] == "source":
             entry = _entry(config, "definition")
             if entry is not None:
-                yield _Place(DATA, str(config.get("source")), shown, entry, live)
+                yield NamedFile(DATA, str(config.get("source")), shown, entry, live)
             holder = config.get("definition")
         elif node["kind"] == "subpipeline":
             holder = config.get("pipeline")
@@ -72,8 +82,8 @@ def _places(document: Dict[str, Any]) -> Iterator[_Place]:
             if entry is not None:
                 kept = bool(entry.get("sha256"))
                 # without a hash, a pipeline gets that dataset from its connections
-                yield _Place(SNAPSHOT if kept else DATA, alias, shown, entry,
-                             live and (kept or node["kind"] == "source"))
+                yield NamedFile(SNAPSHOT if kept else DATA, alias, shown, entry,
+                                live and (kept or node["kind"] == "source"))
 
 
 def _file_name(path: str) -> str:
@@ -94,7 +104,7 @@ def _steps(document: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
             yield {"function": config["operation"], "kwargs": config.get("kwargs") or {}}
         for holder in (config.get("definition"), config.get("pipeline")):
             steps = holder.get("steps") if isinstance(holder, dict) else holder if isinstance(holder, list) else None
-            yield from (step for step in steps or [] if isinstance(step, Mapping))
+            yield from (step for step in (steps if isinstance(steps, list) else []) if isinstance(step, Mapping))
 
 
 def _requires(document: Dict[str, Any], inside: Collection[str]) -> List[Dict[str, Any]]:
@@ -157,7 +167,7 @@ def _with_inputs(workflow: WorkflowDefinition, inputs: Mapping[str, Any], base: 
     used = set()
     for node in document["definition"]["nodes"]:
         config = node["config"]
-        key = next((key for key in (node["id"], config.get("source")) if key in inputs), None)
+        key = next((key for key in (node["id"], config.get("source")) if isinstance(key, str) and key in inputs), None)
         if node["kind"] != "source" or key is None:
             continue
         used.add(key)
@@ -182,7 +192,7 @@ def _whole(workflow: WorkflowDefinition, base_dir: Any, inputs: Optional[Mapping
     document = resolve_components(_with_inputs(workflow, inputs or {}, base), components or {}).document
     found: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for place in _places(document):
-        origin = os.path.realpath(base / place.entry["path"])
+        origin = real_path(base / place.entry["path"])
         item = found.setdefault((place.role, os.path.normcase(origin)), {
             "role": place.role, "name": place.name, "nodes": [], "path": origin, "bytes": None, "needed": False,
             "refused": None, "sha256": None, "entries": []})

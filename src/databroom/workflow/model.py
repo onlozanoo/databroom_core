@@ -45,6 +45,7 @@ COMPONENT_MODES = ("pinned", "live")
 BINDING_SOURCES = ("value", "parameter", "node", "expression", "measure")
 FOR_EACH = "for_each"  # the kind of the nodes that have others inside
 MAX_PARALLEL = 16
+MAX_DEPTH = 100  # lists and objects of a document, one inside another
 _EXECUTION = {"mode": EXECUTION_MODES, "error_policy": ERROR_POLICIES, "engine": ENGINES,
               "cache_policy": CACHE_POLICIES}
 _SECTIONS = ("execution", "presentation", "export_preferences", "metadata")
@@ -128,7 +129,7 @@ def load_workflow(path) -> WorkflowDefinition:
                                               "what it has first (databroom workflow extract)")
     try:
         document = json.loads(content.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise WorkflowError("invalid_format", f"Not a workflow file: {exc}") from exc
     return parse_workflow(document)
 
@@ -175,6 +176,17 @@ def _copy(value: Any) -> Any:
     return json.loads(json.dumps(value))
 
 
+def _is_deeper(value: Any, most: int) -> bool:
+    """Whether there are more than ``most`` lists or objects one inside another."""
+    level = [value]
+    for _ in range(most + 1):
+        level = [inner for item in level if isinstance(item, (dict, list))
+                 for inner in (item.values() if isinstance(item, dict) else item)]
+        if not level:
+            return False
+    return True
+
+
 def _invalid(message: str, node_id: Optional[str] = None) -> WorkflowError:
     return WorkflowError("invalid_format", message, node_id)
 
@@ -203,7 +215,7 @@ def _items(values: list, what: str) -> Dict[str, Dict[str, Any]]:
     """The objects of ``values`` by their id, which each one must have and no other repeat."""
     found: Dict[str, Dict[str, Any]] = {}
     for index, item in enumerate(values):
-        if not isinstance(item, dict) or not _text(item.get("id")):
+        if not isinstance(item, dict) or not _text(item.get("id")) or "\0" in item["id"]:
             raise _invalid(f"{what} {index + 1} must be an object with an 'id'")
         if item["id"] in found:
             raise WorkflowError("duplicate_id", f"Two {what.lower()}s have the id '{item['id']}'")
@@ -222,8 +234,10 @@ def _checked(document: Any) -> Dict[str, Any]:
                                                    f"databroom version (max {FORMAT_VERSION}). Upgrade databroom.")
     try:
         document = json.loads(json.dumps(dict(document), allow_nan=False))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, RecursionError) as exc:
         raise _invalid(f"A workflow holds JSON values only: {exc}") from exc
+    if _is_deeper(document, MAX_DEPTH):  # nobody writes one by hand, and what reads it goes one inside another
+        raise _invalid(f"A workflow cannot have more than {MAX_DEPTH} lists or objects one inside another")
     if not _text(document.get("id")):
         raise _invalid("'id' must be a non-empty string")
     if not _text(document.get("name")):
@@ -442,7 +456,7 @@ def parse_parameters(parameters: Any) -> List[Dict[str, Any]]:
     them) and give a copy of it."""
     try:
         found = json.loads(json.dumps(_list(parameters, "'parameters'"), allow_nan=False))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, RecursionError) as exc:
         if isinstance(exc, WorkflowError):
             raise
         raise _invalid(f"Parameters hold JSON values only: {exc}") from exc

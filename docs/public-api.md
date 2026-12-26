@@ -555,6 +555,9 @@ Workflows: graphs of data operations kept in a JSON file (format ``databroom-wor
 - class `BundleItem(path, role, content, sha256=None)`: A file to put in a bundle. ``content``: its bytes, or the path of the file they are read from. ``sha256``: what they have to be, when it is known.
 - `write_bundle(path, items, *, kind, name, main, requires=(), functions=(), python=None, packages=(), written_by=None, overwrite=False, cancel=None)`: Write a bundle of any kind (:func:`bundle_workflow` writes that of a workflow). It is written apart and then moved into place, so a failure leaves the file there was.
 - `bundle_path(folder, name, taken=())`: A name in ``folder`` for a file called ``name`` that is not in ``taken`` and is right on every system.
+- `name_problem(path)`: Why a name cannot be that of a file in a bundle (``None``: it can): it has to be one inside a folder on every system.
+- `named_files(document)`: Every place where a workflow (its ``document``) names a file with data, to check them or to change their paths. A frozen node needs only that of its snapshot; the others are to go back to what it does. A path that is written alone becomes ``{"path": …}`` in the document.
+- class `NamedFile`: Where a workflow names a file with data. ``role``: ``"data"`` or ``"snapshot"``. ``name``: what the workflow calls it. ``node``: the one it is for; of what is inside a loop, the loop. ``entry``: the object of the document whose ``path`` says which file it is. ``needed``: whether the workflow does not run without it.
 - `used_packages(sources)`: The packages that Python code (each of ``sources``) imports, and databroom, pandas and polars, with the version of each one that is installed here (``None``: it is not): ``{"name", "module", "version"}``. The code is read, never run.
 
 ### `databroom.validation`

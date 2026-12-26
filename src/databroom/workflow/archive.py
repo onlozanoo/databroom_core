@@ -153,7 +153,8 @@ def _same(path: str) -> str:
 
 
 def name_problem(path: Any) -> Optional[str]:
-    """Why a name cannot be that of a file in a bundle: it has to be one inside a folder on every system."""
+    """Why a name cannot be that of a file in a bundle (``None``: it can): it has to be one inside a folder on every
+    system."""
     if not isinstance(path, str) or not path or len(path) > MAX_PATH:
         return f"a name has up to {MAX_PATH} characters"
     if _FORBIDDEN.search(path):

@@ -1,8 +1,9 @@
 """Workflows: graphs of data operations kept in a JSON file (format ``databroom-workflow``)."""
 
-from databroom.workflow.archive import BUNDLE_SUFFIX, Bundle, BundleFile, BundleItem, bundle_path, write_bundle
-from databroom.workflow.bundles import (bundle_workflow, bundled_workflow, extract_bundle, read_bundle, used_packages,
-                                        workflow_files)
+from databroom.workflow.archive import (BUNDLE_SUFFIX, Bundle, BundleFile, BundleItem, bundle_path, name_problem,
+                                        write_bundle)
+from databroom.workflow.bundles import (NamedFile, bundle_workflow, bundled_workflow, extract_bundle, named_files,
+                                        read_bundle, used_packages, workflow_files)
 from databroom.workflow.cache import DEFAULT_CACHE_BYTES, MemoryCache, node_digests, semantic_digest
 from databroom.workflow.code import CodeSpan, UntranslatableWorkflowError, WorkflowCode, workflow_code
 from databroom.workflow.collapse import collapse_to_subpipeline
@@ -41,5 +42,6 @@ __all__ = [
     "ORDER_MODES", "ExportOrder", "export_order", "with_export_order",
     "workflow_code", "WorkflowCode", "CodeSpan", "UntranslatableWorkflowError",
     "BUNDLE_SUFFIX", "bundle_workflow", "workflow_files", "read_bundle", "bundled_workflow", "extract_bundle", "Bundle",
-    "BundleFile", "BundleItem", "write_bundle", "bundle_path", "used_packages",
+    "BundleFile", "BundleItem", "write_bundle", "bundle_path", "name_problem", "named_files", "NamedFile",
+    "used_packages",
 ]

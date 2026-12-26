@@ -424,3 +424,40 @@ def test_a_project_is_not_taken_out_from_the_command_line(here, there):
     assert "Mine (project)" in command("inspect", here / "p.broomflow")
     command("extract", here / "p.broomflow", there, code=1)
     assert not there.exists()
+
+
+# -- the files a workflow names ----------------------------------------------------------------------------------
+
+def test_every_file_a_workflow_names_can_be_checked_and_changed(here):
+    document = whole(here).document
+    found = wf.named_files(document)
+    assert [(item.role, item.name, item.node, item.needed) for item in found] == [
+        ("data", "loans", "s", True), ("snapshot", "clients", "s", True), ("snapshot", "regions", "regions", True),
+        ("snapshot", "kept", "kept", True)]
+    for item in found:
+        item.entry["path"] = f"moved/{item.entry['path']}"
+    assert {item.entry["path"].split("/")[0] for item in wf.named_files(wf.parse_workflow(document).document)} == {
+        "moved"}
+
+
+def test_a_file_named_by_a_text_alone_is_found_too(here):
+    loans = source("s", "loans")
+    loans["config"]["definition"] = "loans.csv"
+    document = flow([loans, output("out")], [edge("s", "out")]).document
+    [found] = wf.named_files(document)
+    found.entry["path"] = "other.csv"
+    assert document["definition"]["nodes"][0]["config"]["definition"] == {"path": "other.csv"}
+
+
+def test_what_a_frozen_node_would_read_is_not_needed(here):
+    loans = source("s", "loans")
+    loans["config"]["definition"] = {"path": "loans.csv"}
+    loans["snapshot"] = {"path": "kept.parquet", "sha256": "0" * 64}
+    found = wf.named_files(flow([loans, output("out")], [edge("s", "out")]).document)
+    assert [(item.role, item.needed) for item in found] == [("snapshot", True), ("data", False)]
+
+
+@pytest.mark.parametrize("name", ["../x.csv", "/x.csv", "C:/x.csv", "a\\b.csv", "//server/x.csv", ".hidden/x.csv",
+                                  "nul", ""])
+def test_a_name_that_leads_out_of_a_folder_has_a_problem(name):
+    assert wf.name_problem(name) and wf.name_problem("data/loans.csv") is None
